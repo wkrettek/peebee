@@ -3,6 +3,9 @@ namespace peebee.native
 
 /// No poster gets more dots than this, which is three for each point of a card.
 const WIDEST: u64 = 450
+/// The shape of a poster, and of the wide pictures on home, whose address says so.
+const POSTER: (u64, u64) = (2, 3)
+const WIDE: (u64, u64) = (16, 9)
 
 /// A picture that is ready to draw. No pixels means that there is none to be had.
 struct Poster { url: str, pixels: Vec<u8> = [], w: u64 = 0, h: u64 = 0 }
@@ -20,9 +23,10 @@ priv const CAPS: image.Caps = image.Caps { max_pixels: 40_000_000 }
 /// Fetches a picture. Posters need no sign-in, and a sheet has it in its address. A sheet stays `whole`.
 /// A poster is kept in `folder`: its address has a tag that changes when the picture does.
 fn picture(url: str, whole: bool, folder: str) -> Poster needs { http.Client, std.sys.Fs } fails { http.ClientError, image.Error } {
+    let shape = if url.contains("&wide") { WIDE } else { POSTER }
     let at = if !whole && url.contains("tag=") { "$folder/${std.enc.hex_str(std.crypto.sha256(url))}" } else { "" }
     if !at.is_empty() && (try std.sys.Fs.read(at)) is .Ok(old) && (try image.decode(old, CAPS)) is .Ok(p) {
-        let (pixels, w, h) = fit(p.pixels, p.w.to_u64(), p.h.to_u64())
+        let (pixels, w, h) = fit(p.pixels, p.w.to_u64(), p.h.to_u64(), shape)
         return Poster { url: url.clone(), pixels, w, h }
     }
     let answer = http.Client.execute(http.ClientRequest.get(url))?
@@ -35,7 +39,7 @@ fn picture(url: str, whole: bool, folder: str) -> Poster needs { http.Client, st
         std.sys.Fs.make_dir_all(folder) ?? ()
         std.sys.Fs.write_atomic(at, answer.body.view_of()) ?? ()
     }
-    let (pixels, w, h) = fit(p.pixels, w, h)
+    let (pixels, w, h) = fit(p.pixels, w, h, shape)
     Poster { url: url.clone(), pixels, w, h }
 }
 
@@ -80,19 +84,22 @@ priv fn end_old(want: std.sync.Shared<std.sync.Mutex<Ahead>>, ends: std.sync.Cha
     while (try ends.recv()).is_ok() { std.sync.Shared.with_mutex(want, { mut w => if w.busy != 0 && w.busy != w.n { http.ClientReactorCtrl.cancel_all() } }) }
 }
 
-/// The middle of a `w` by `h` picture in a poster's shape, two wide and three high, and how large it is. The
+/// The middle of a `w` by `h` picture in the shape `(across, down)`, and how large it is. The
 /// server sent it in the size that is shown. If it is larger all the same, each point is the average of the
 /// part it stands for, so that small letters stay readable.
-fn fit(rgba: [u8], w: u64, h: u64) -> (Vec<u8>, u64, u64) {
+fn fit(rgba: [u8], w: u64, h: u64, shape: (u64, u64)) -> (Vec<u8>, u64, u64) {
     if w == 0 || h == 0 || rgba.len() < w * h * 4 { return ([], 0, 0) }
     // The largest part with that shape.
-    let wide = w * 3 > h * 2
-    let cw = if wide { std.num.max(h * 2 / 3, 1) } else { w }
-    let ch = if wide { h } else { std.num.max(w * 3 / 2, 1) }
+    let (across, down) = shape
+    let wide = w * down > h * across
+    let cw = if wide { std.num.max(h * across / down, 1) } else { w }
+    let ch = if wide { h } else { std.num.max(w * down / across, 1) }
     let left = (w - cw) / 2
     let top = (h - ch) / 2
-    let to_w = std.num.min(cw, WIDEST)
-    let to_h = std.num.min(ch, WIDEST * 3 / 2)
+    // As high as a poster at most.
+    let most = WIDEST * 3 / 2
+    let to_h = std.num.min(ch, most)
+    let to_w = std.num.min(cw, most * across / down)
     let out: Vec<u8> = Vec.with_capacity(to_w * to_h * 4)
     for y in 0..to_h {
         let y0 = top + y * ch / to_h
@@ -118,14 +125,14 @@ test "a picture is cropped to its middle and keeps its colours" {
     // Four points wide and three high: a red, two green and a blue one in each line.
     let row: Vec<u8> = []
     for _ in 0..3 { for c in [255u8, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255] { row.push(c) } }
-    let (out, w, h) = fit(row, 4, 3)
+    let (out, w, h) = fit(row, 4, 3, POSTER)
     assert w == 2 && h == 3 && out.len() == 24
     for n in 0..6 { assert out[n * 4] == 0 && out[n * 4 + 1] == 255 && out[n * 4 + 2] == 0 && out[n * 4 + 3] == 255 }
     // Two points become one if it is larger than any screen needs.
     let big: Vec<u8> = []
     for n: u64 in 0..900 * 1350 { for c: u64 in 0..4 { big.push(if c == 3 || n % 2 == 0 { 200 } else { 100 }) } }
-    let (small, sw, sh) = fit(big, 900, 1350)
+    let (small, sw, sh) = fit(big, 900, 1350, POSTER)
     assert sw == 450 && sh == 675 && small[0] == 150 && small[3] == 200
-    let (none, _, _) = fit(row, 0, 1)
+    let (none, _, _) = fit(row, 0, 1, POSTER)
     assert none.is_empty()
 }

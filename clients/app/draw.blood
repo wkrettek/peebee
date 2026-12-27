@@ -356,30 +356,6 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
 /// The same on a phone.
 const WRONG: str = "Wrong?"
 
-fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
-    v.col("home", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
-        top(a, "Home", mut v)
-        note(a, t, mut v)
-        let room = v.width() - 2.0 * EDGE
-        let names: Vec<str> = []
-        for x in a.views { names.push(x.name.clone()) }
-        let lines = on_lines(mut v, names, room)
-        v.col("views", ui.Box { gap: 8.0 }) { mut v =>
-            for n in 0..lines.len() {
-                v.row_ix(n, ui.Box { gap: BESIDE }) { mut v =>
-                    for i in lines[n].0..lines[n].1 { named_button(mut v, a.views[i].id, a.views[i].name, room, t, .Open(i)) }
-                }
-            }
-        }
-        if a.finding {
-            quiet(mut v, "finding", "Looking for what is in the new library…", t)
-            v.describe(0, STATUS)
-        }
-        search_box(a, t, mut v)
-        rows(a, t, mut v)
-    }
-}
-
 /// Another server than ours: a box with two drives in it.
 fn machine(mut v: ui.View<Msg>, key: str, size: f32, t: ui.Theme) {
     v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>

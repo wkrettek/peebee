@@ -88,6 +88,13 @@ const jobs = {
 // them out and paint them again for every frame.
 const pictures = new Map(), frames = document.getElementById('pictures'), hung = new Map(), sheets = new Map()
 let lastPicture = 0
+// What the app draws over pictures, which would hide it on the canvas, and the logo, which needs shapes that the canvas has only
+// with WebGPU. The numbers are those in home.blood.
+const drawn = (box, inside) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}" preserveAspectRatio="none">${inside}</svg>`)}`
+for (const [id, src] of [[4e9, 'favicon.svg'], [4e9 + 1, drawn('0 0 40 40', '<circle cx="20" cy="20" r="20" fill="#0f1d1d" opacity=".82"/><path d="M16 12L29 20L16 28Z" fill="#fbebcb"/>')],
+  [4e9 + 2, drawn('0 0 1 1', '<path d="M0 0H1V1H0Z" fill="#0f1d1d" opacity=".82"/>')], [4e9 + 3, drawn('0 0 1 1', '<path d="M0 0H1V1H0Z" fill="#e0506b"/>')]]) {
+  const img = new Image(); img.alt = ''; img.className = 'sign'; img.src = src; pictures.set(id, img)
+}
 const ahead = new Set()
 function sheet(x, y, w, h) {
   const key = w || h ? `${x} ${y} ${w} ${h}` : ''

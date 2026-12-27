@@ -1,7 +1,7 @@
 /// How everything looks. The colours are those of the icon: a sandwich of peanut butter and jelly on a teal plate.
 namespace peebee.app
 
-fn paint(hex: u32) -> ui.Color { ui.Color { r: ((hex >> 16) & 255).to_f32() / 255.0, g: ((hex >> 8) & 255).to_f32() / 255.0, b: (hex & 255).to_f32() / 255.0, a: 1.0 } }
+fn paint(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 
 const NIGHT: u32 = 0x0f1d1d
 const PLATE: u32 = 0x2f7a78
