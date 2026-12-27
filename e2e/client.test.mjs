@@ -1986,4 +1986,11 @@ scenario('APP-36 the arrow keys move through a list, and End and Home scroll it'
 scenario('APP-35 a screen reader hears what went wrong', async () => {
   await signIn(USER, 'wrong'); await app.see('Wrong name or password', { role: 'alert' })
   await home(); await app.fill('Search', 'zzzz'); await app.see('Nothing found', { role: 'status' })
+  if (CLIENT === 'web') {
+    // A second copy in a live region would still tell a screen reader there was no result.
+    const notice = app.page.getByText('Nothing found', { exact: true })
+    assert.equal(await notice.count(), 1)
+    await app.fill('Search', 'tren'); await app.see('Deep Trench', { role: 'button' })
+    assert.equal(await notice.count(), 0)
+  }
 })
