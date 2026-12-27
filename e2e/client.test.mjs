@@ -1702,7 +1702,17 @@ if (CLIENT === 'web') {
     await until('the name', async () => (await app.find('Name', 'textbox')).value === USER); assert.equal((await app.find('Name', 'textbox')).focused, true)
     await app.key('enter'); await app.see('Movies', { role: 'button' })
   })
-  scenario("APP-150 the app can't be had", async () => {
+  scenario("APP-150 getting the app and saying when it can't be had", async () => {
+    if (TARGET === 'peebee') {
+      const get = how => api.get('/web/surface.wasm', { anonymous: true, headers: { 'Accept-Encoding': how } })
+      const plain = await get('identity')
+      assert.equal(plain.status, 200); assert.equal(plain.headers.get('content-encoding'), null)
+      for (const [how, coding] of [['gzip, br', 'br'], ['br;q=0.5, gzip', 'gzip'], ['br;q=0, gzip;q=0', null]]) {
+        const r = await get(how)
+        assert.equal(r.headers.get('vary'), 'Accept-Encoding'); assert.equal(r.headers.get('content-encoding'), coding)
+        assert.ok(r.buf.equals(plain.buf), 'the same app')
+      }
+    }
     const at = '**/surface.wasm'
     for (const [answer, why] of [[r => r.fulfill({ status: 502, contentType: 'text/html', body: '502' }), /could not start: .*HTTP/], [r => r.abort(), /could not start: ./]]) {
       await app.page.route(at, answer); await app.page.reload(); await app.page.getByRole('alert').filter({ hasText: why }).waitFor(); await app.page.unroute(at)

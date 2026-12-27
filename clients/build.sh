@@ -20,6 +20,9 @@ for what in "$@"; do
       cp pkg/LICENSE "$out/web.new/LICENSE-blood-ui.txt"; cp font/OFL.txt "$out/web.new/LICENSE-figtree.txt"
       # Browsers that take gzip get these, a third of the size.
       gzip -9kn "$out/web.new/surface.wasm" "$out/web.new"/*.js "$out/web.new/ui.wgsl"
+      # The app itself accounts for most of the first visit. Compress it once, at build time.
+      node -e 'const fs = require("node:fs"), app = process.argv[1]
+        fs.writeFileSync(app + ".br", require("node:zlib").brotliCompressSync(fs.readFileSync(app)))' "$out/web.new/surface.wasm"
       rm -rf "$out/web"; mv "$out/web.new" "$out/web" ;;
     native)
       [ -d native ] || continue
