@@ -5,7 +5,7 @@ fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("settings", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
         top(a, "Settings", mut v)
         note(a, t, mut v)
-        v.scroll("list", ui.Box { h: .Fill }) { mut v => v.col("in", MIDDLE) { mut v =>
+        v.scroll("list", ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: if low(mut v) { 4.0 } else { 8.0 }, align: .Center }) { mut v =>
             // So that somebody at a shared computer sees whose password it is.
             section(mut v, "me", "Signed in as ${a.me.name}", t)
             door(mut v, "password", "Change password", "Your other devices are signed out then", "", t, .EditPassword)

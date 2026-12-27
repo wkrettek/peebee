@@ -197,8 +197,8 @@ fn person(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             v.col("age", ui.Box { max_w: SHEET }) { mut v => lines(mut v, "is", if p.age() is .Some(most) { "Sees films and shows rated up to $most. Those whose rating isn't known are hidden." } else { "Sees films and shows of every rating" }, font, room) }
             if !listed(p.policy, "BlockedTags").is_empty() || !listed(p.policy, "AllowedTags").is_empty() || p.policy.get_view("AccessSchedules") is .Some(h) && h.len() > 0 || p.policy.get_view("EnableAllDevices") is .Some(.Bool(false)) || p.policy.get_view("MaxActiveSessions") is .Some(n) && (n.as_i64() ?? 0) > 0 { v.col("more", ui.Box { max_w: SHEET }) { mut v => lines(mut v, "lines", "There are limits by tags, hours or devices too. They count, but can't be changed here yet.", font, room) } }
             if id != a.me.user || a.may_remove(id) { section(mut v, "account", "The account", t) }
-            if id != a.me.user { door(mut v, "reset", "Reset password", "Signs them out on every device", "", t, .EditPassword) }
-            if a.may_remove(id) { door(mut v, "remove-person", "Remove person", "It asks once more", "", t, .RemovePerson(id.clone())) }
+            if id != a.me.user { door(mut v, "reset", "Reset password", "", "", t, .EditPassword) }
+            if a.may_remove(id) { door(mut v, "remove-person", "Remove person", "", "", t, .RemovePerson(id.clone())) }
         } }
     }
 }
