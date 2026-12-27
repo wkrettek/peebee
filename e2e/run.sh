@@ -28,6 +28,7 @@
 #   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only KIND]   the real apps, on a line that cuts and lies
 #   e2e/run.sh hasty [--for SECONDS] [--seed N] [--visits N] [--line]   impatient hands on our own Linux player, films that carry their numbers
 #   e2e/run.sh shows [--for SECONDS] [--seed N] [--line]   the same with shows: the next episode, leaving, going on, and what Home says
+#   e2e/run.sh close [--for SECONDS] [--seed N] [--hands N] [--overtaking | --far]   the Linux app closed at any moment: gone at once, the place kept
 #   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady] [--verbose]   many people at the same moment
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
 #   e2e/run.sh loans                     check shared film blocks across jumps in the Linux player model
@@ -73,6 +74,7 @@ case "$what" in
   loans) node fuzz/loans.mjs ;;
   hasty) node fuzz/hasty.mjs "$@" ;;
   shows) node fuzz/shows.mjs "$@" ;;
+  close) node fuzz/close.mjs "$@" ;;
   play) TARGET=peebee node fuzz/play.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
   sound) run sound.test.mjs ;;
