@@ -31,7 +31,8 @@ for what in "$@"; do
     *) echo "try-app: what is $what?" >&2; exit 1 ;;
   esac
   if ! printf 'FROM %s\nRUN %s\n' "$from" "$how" | docker build -q --network host --build-arg HTTPS_PROXY --build-arg HTTP_PROXY -t "peebee-app-$what" - >/dev/null; then echo "✖ $what: no such system here"; bad=1; continue; fi
-  box=$(docker run -d --network host --pid host -v /tmp:/tmp "peebee-app-$what" sleep 3600); pid=$(docker inspect -f '{{.State.Pid}}' "$box")
+  # The tests read in /dev/shm what is on the app's screen.
+  box=$(docker run -d --network host --pid host -v /tmp:/tmp -v /dev/shm:/dev/shm "peebee-app-$what" sleep 3600); pid=$(docker inspect -f '{{.State.Pid}}' "$box")
   if docker exec "$box" sh -c "command -v ffmpeg || ldd $app/bin/peebee-native $app/bin/peebee-film | grep 'not found'"; then echo "✖ $what: see above"; bad=1; docker rm -f "$box" >/dev/null; box=; continue; fi
   # The same process goes on inside, so the tests find its window. With --pid host it finds itself, too.
   # Our own environment names a graphics driver by a file that other systems call otherwise.
