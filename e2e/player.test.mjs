@@ -234,6 +234,10 @@ test('APP-5871 going on from Home while the server is slow', { timeout: 90000 },
     const place = async () => (await api.movies()).Items.find(i => i.Id === it.Id).UserData.PlaybackPositionTicks / 1e7
     await app.key('Escape'); await app.see('Resume Again', { role: 'button' }); await until('its new place', async () => await place() > 50, 5000); const left = await place(); door.lag(/PlaybackInfo/i, 15000); door.told.length = 0; eye.seen.length = 0
     await app.click('Resume Again', 'button'); await until('two seconds of it', () => seen().length > 48, 8000); await app.key('Escape'); await until('its last place', async () => await place() > left + 1, 5000); assert.ok(!door.told.some(x => JSON.parse(x.body).PlaySessionId), 'the server had answered')
+    // The server says no two seconds later: the library was taken from them, say. The film ends, and the next press shows nothing of it.
+    const says = async () => await app.find("Can't play this") || await app.find(/file is missing/)
+    await app.see('Resume Again', { role: 'button' }); door.lag(/PlaybackInfo/i, 2000, 404); eye.seen.length = 0; await app.click('Resume Again', 'button'); await until('the first picture', () => seen().length > 0, 3000); await until('it says so', says, 5000); await sleep(300); const n = seen().length; await sleep(700); assert.equal(seen().length, n, 'it goes on after a no') // sleep: it would play
+    await app.key('Escape'); await app.see('Resume Again', { role: 'button' }); eye.seen.length = 0; await app.click('Resume Again', 'button'); await until('it says so again', says, 5000); assert.equal(seen().length, 0, 'it is shown after a no')
   } finally { door.lag(null); door.always({}); await door.open(); await app.key('Escape'); await app.see('Resume Again', { role: 'button', ms: 1500 }).catch(() => app.key('Escape')); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' }); await api.watched(it.Id, false); await api.post('/System/Configuration', usual) }
 })
 

@@ -399,6 +399,10 @@ fn App.looked_for_file(mut a: App, item: str, status: u64) {
 
 fn App.cannot_play(mut a: App) {
     if !a.player.open { return }
+    // Whatever was known of it, the server is asked first from now on.
+    let item = a.player.item.clone()
+    a.how.retain { k => k.item != item }
+    a.player.early = false
     a.player.failed = true
     a.player.going = false
     a.player.waiting = false
