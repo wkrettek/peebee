@@ -447,8 +447,8 @@ test "an answer that comes late doesn't replace a newer one" {
 test "a list that didn't come is said, whatever else comes, and tried again with the others" {
     let a = signed_in()
     let all = asked(mut a)
-    assert all.len() == 4
-    for n in 0..4u64 { a.hear(.Reply { id: all[n].0, status: if n == 1 || n == 2 { 0 } else { 200 }, body: r#"{"Items":[]}"# }) }
+    assert all.len() == 5
+    for n in 0..5u64 { a.hear(.Reply { id: all[n].0, status: if n == 1 || n == 2 { 0 } else { 200 }, body: r#"{"Items":[]}"# }) }
     assert a.note == "Can't reach the server"
     press(mut a, .Retry)
     let again = asked(mut a)

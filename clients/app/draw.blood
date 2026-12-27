@@ -36,8 +36,15 @@ fn any_button(mut v: ui.View<Msg>, key: str, label: str, main: bool, move msg: M
 }
 /// The one that a whole form is for, as wide as the form.
 fn wide_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
-    let face = button_look(label, true, v.scope_id().child(key), look(), mut v)
-    v.button_box(key, label, .Fill, .Fixed(FIELD_H), face, move msg)
+    // On Linux the words of a button that fills its place aren't in its middle, so they are put there.
+    let face = v.style(ui.Style { bg: .Some(paint(PEANUT)), color: .Some(ui.Color.clear()), radius: ROUND, hover_bg: .Some(ui.Color.over_srgb(paint(PEANUT), paint(0xffffff), 0.18)), pressed_bg: .Some(ui.Color.over_srgb(paint(PEANUT), paint(INK), 0.16)), focus_for: v.scope_id().child(key).child("open") })
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed(FIELD_H) }) { mut v =>
+        v.button_box("open", label, .Fill, .Fill, face, move msg)
+        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            say(mut v, "words", label, ui.Style { color: .Some(paint(INK)), font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center) })
+            v.decorative()
+        }
+    }
 }
 fn button_look(label: str, main: bool, id: ui.Id, t: ui.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
     let (face, words, over) = if main { (paint(PEANUT), paint(INK), paint(0xffffff)) } else { (t.surface, t.text, paint(BREAD)) }
@@ -235,7 +242,7 @@ fn brand(a: App, words: str, mut v: ui.View<Msg>) {
     // A window that is low has to have room for the form.
     let big = v.height() >= 640.0 && !a.busy_first()
     v.col("brand", ui.Box { w: .Fill, align: .Center, gap: if big { 14.0 } else { 8.0 }, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: if big { 14.0 } else { 4.0 }, specified: true } }) { mut v =>
-        logo(mut v, "logo", if big { 96.0 } else { 56.0 })
+        logo(a, mut v, "logo", if big { 96.0 } else { 56.0 })
         say(mut v, "title", words, ui.Style { font: ui.Font.aligned(if big { 34.0 } else { 26.0 }, ui.FACE_BOLD, .Center), color: .Some(look().text) })
         v.describe(0, HEADING)
     }
@@ -287,7 +294,7 @@ fn servers(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             v.stack(f.address, ui.Box { w: .Fixed(room), h: .Fixed(54.0) }) { mut v =>
                 v.button_box("open", f.label(), .Fill, .Fill, face, .Choose(f.address.clone()))
                 v.row("front", ui.Box { h: .Fill, align: .Center, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) }) }) { mut v =>
-                    if f.name == "Peebee" { logo(mut v, "logo", 32.0) } else { machine(mut v, "logo", 32.0, t) }
+                    if f.name == "Peebee" { logo(a, mut v, "logo", 32.0) } else { machine(mut v, "logo", 32.0, t) }
                     v.col("face", ui.Box { gap: 2.0 }) { mut v =>
                         for (key, words, ink, size) in [("title", f.title(), t.text, font), ("place", f.place(), t.muted, ui.Font.sized(13.0, ui.FACE_REGULAR))] {
                             say(mut v, key, wrap(mut v, words, size, room - 84.0, 1)[0], ui.Style { color: .Some(ink), font: size })

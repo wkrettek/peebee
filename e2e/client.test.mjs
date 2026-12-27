@@ -859,16 +859,21 @@ scenario('APP-1970 a jump in a recording goes where it should', async () => {
     }
   } finally { await api.del('/Library/VirtualFolders?name=Recordings'); rmSync(dir, { recursive: true, force: true }) }
 })
-scenario('APP-28 a film that cannot be played says so', async () => {
+scenario('APP-28 APP-5321 a film that cannot be played says so, and why if its file is gone', async () => {
   const dir = join(person.home, 'broken'), name = 'Lost Reel (1999)'; mkdirSync(join(dir, name), { recursive: true })
   const f = join(dir, name, `${name}.mp4`); writeFileSync(f, readFileSync(`${MEDIA}/movies/Blue Reef (2021)/Blue Reef (2021).mp4`))
   assert.equal((await addLibrary(api, 'Lost', 'movies', dir)).status, 204)
   try {
-    await scan(api, 'Lost Reel', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Lost Reel' && i.RunTimeTicks > 0)); rmSync(f)
+    await scan(api, 'Lost Reel', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Lost Reel' && i.RunTimeTicks > 0)); writeFileSync(f, Buffer.alloc(readFileSync(f).length))
     // A good film first: a client that can't play anything would say the same.
     await home(); await play('Red Tide'); await shows('Red Tide'); app = await person.reopen(); await app.see('Lost', { role: 'button' })
     await library('Lost'); await app.click('Lost Reel', 'button'); await app.click('Play', 'button')
-    await app.see("Can't play this", { ms: 20000 }); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
+    // The file is there, and holds nothing that is a film.
+    await app.see("Can't play this", { ms: 20000 }); assert.ok(!(await app.text()).join(' ').includes('missing')); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
+    // Now it is gone. Nobody waits for one attempt after another to convert it.
+    rmSync(f); await app.click('Play', 'button'); await app.see("This film's file is missing", { ms: 4000 }); assert.match((await app.text()).join(' '), /moved or deleted, or its drive isn't connected/); assert.equal(await app.find("Can't play this"), undefined)
+    // The drive is back.
+    writeFileSync(f, readFileSync(`${MEDIA}/movies/Blue Reef (2021)/Blue Reef (2021).mp4`)); await app.click('Try again', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves(); await app.click('Back', 'button')
   } finally { await api.del('/Library/VirtualFolders?name=Lost&refreshLibrary=true') }
 })
 scenario('APP-1990 a film that failed can be tried again', async () => {

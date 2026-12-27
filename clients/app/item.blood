@@ -24,7 +24,7 @@ pub struct Item {
     /// The poster's path on the server, or empty. An episode has its show's.
     pub poster: str = ""
     /// A wide picture's path, or the poster's where there is none, and where an episode is in its show, as `S1 E3`.
-    pub wide: str = "", pub spot: str = ""
+    pub glimpse: str = "", pub spot: str = ""
     /// Whether this person may delete it, which only its own page says.
     deletes: bool = false
     /// How many of the same come before it in its list.
@@ -129,14 +129,14 @@ fn item_in(v: std.json.Value) -> Item {
     }
     // Twice as wide as it is drawn, for screens with small pixels.
     if !tag.is_empty() { i.poster = "/Items/$of/Images/Primary?tag=$tag" }
-    i.wide = wide_in(v, i)
+    i.glimpse = glimpse_in(v, i)
     if i.kind == "Episode" && number(v, "IndexNumber") > 0 { i.spot = "S${number(v, "ParentIndexNumber")} E${number(v, "IndexNumber")}" }
     if v.get_view("UserData") is .Some(u) { i.watch(u) }
     i
 }
 
 /// Its backdrop or its show's, or a picture from the episode, or else the poster.
-fn wide_in(v: std.json.Value, i: Item) -> str {
+fn glimpse_in(v: std.json.Value, i: Item) -> str {
     for (tags, of) in [("BackdropImageTags", i.id.clone()), ("ParentBackdropImageTags", text(v, "ParentBackdropItemId"))] {
         if v.get_view(tags) is .Some(list) && list.at_view(0) is .Some(tag) && tag.as_str() is .Some(tag) && !of.is_empty() { return "/Items/$of/Images/Backdrop/0?tag=$tag&wide" }
     }
