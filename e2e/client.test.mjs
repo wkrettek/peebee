@@ -1591,8 +1591,20 @@ scenario('APP-1220 the keys and the click that people know from other players', 
   const jump = async (key, by) => { const a = await app.position(); await app.key(key); await until(`a jump of ${by} s`, async () => Math.abs((await app.position()) - a - by) <= 2, 6000) }
   await jump('l', 10); await jump('j', -10); await moves()
   // Pressing the film doesn't make it a stop for the Tab key. In a browser, the page itself is one after the last control.
-  const tabs = async key => { const all = []; for (let i = 0; i < 8; i++) { await app.key(key); await sleep(120); all.push((await app.controls()).find(c => c.focused && c.role !== 'application')?.name) } return all }
-  if (CLIENT === 'native') for (const key of ['tab', 'shift+tab']) { const all = await tabs(key); assert.ok(all.every(Boolean) && all.includes('Back') && all.includes('Forward 10 seconds'), `${key}: ${all.map(n => n ?? '(nothing)').join(', ')}`) }
+  if (CLIENT === 'native') for (const key of ['tab', 'shift+tab']) {
+    const all = []
+    for (let i = 0; i < 8; i++) {
+      const was = await focused()
+      await app.key(key)
+      // X11 can return before the app publishes the new focus. Wait for this one press before sending the next.
+      const now = await until(`${key} to move from ${was?.name ?? 'the film'}`, async () => {
+        const next = await focused()
+        return next && (next.name !== was?.name || next.role !== was?.role) && next
+      }, 3000)
+      all.push(now.name)
+    }
+    assert.ok(all.every(Boolean) && all.includes('Back') && all.includes('Forward 10 seconds'), `${key}: ${all.map(n => n ?? '(nothing)').join(', ')}`)
+  }
 })
 scenario('APP-1223 the volume stays as it was', async () => {
   const level = async () => (await app.see('Volume', { role: 'slider' })).value, is = want => until(`the volume at ${want}`, async () => await level() === want, 3000)
