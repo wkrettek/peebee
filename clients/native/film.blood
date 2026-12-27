@@ -347,6 +347,7 @@ fn Own.show(mut f: Own, p: peebee.film.Picture) -> bool needs { peebee.film.Join
         // Without a word about it, small pictures have the colours of old television.
         matrix: match p.matrix { 1 => 1, 9 | 10 => 2, 5 | 6 => 0, _ => if h < 720 { 0 } else { 1 } }
         full: if p.range == 2 { 1 } else { 0 }
+        light: match p.transfer { 16 => 1, 18 => 2, _ => 0 }
         turn: (p.turn / 90).to_u32()
         // An odd number of rows cut off at the top swaps the halves.
         field: if p.field == 0 { 0 } else { ((p.field - 1 + p.top) % 2 + 1).to_u32() }
