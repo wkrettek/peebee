@@ -499,10 +499,11 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
         .Piece { plan, n } => {
             let joined = plan.joined
             let i = m.stream(move plan)
-            if joined {
+            if joined && m.streams[i].joined != .Some(n) {
                 m.streams[i].joined = .Some(n)
-                m.leave_others(i)
+                m.begin_anew(i, n)
             }
+            if joined { m.leave_others(i) }
             let .Some(w) = move waiter else { return }
             if n >= m.streams[i].cuts.len() { return m.refuse(move w, 404) }
             // Players ask for one after another, and now and then for the same again.
@@ -894,6 +895,18 @@ priv fn Media.give_up(mut m: Media, i: u64, code: u16) {
     for w in move std.mem.take(mut m.streams[i].waiting) {
         let Waiting { n: _, since: _, waiter, head: _ } = move w
         m.refuse(move waiter, code)
+    }
+}
+
+/// Forgets what stream `i` made from piece `n` on when it was watched before. The ffmpeg that goes on after the last of it
+/// would begin without the sound that has to overlap.
+priv fn Media.begin_anew(mut m: Media, i: u64, n: u64) needs { std.sys.Fs, std.sys.Process } {
+    if m.streams[i].run is .Some(r) { kill(r.pid) }
+    m.streams[i].run = .None
+    for k in n..m.streams[i].made.len() {
+        if !m.streams[i].made[k] { continue }
+        std.sys.Fs.remove("${m.streams[i].dir}/$k.${m.streams[i].ending()}") ?? ()
+        m.streams[i].made[k] = false
     }
 }
 
