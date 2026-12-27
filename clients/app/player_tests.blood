@@ -14,6 +14,13 @@ fn watching(from: f64, answer: str) -> App {
 const FILE: str = r#"{"PlaySessionId":"p1","MediaSources":[{"Id":"f1","RunTimeTicks":4000000000,"SupportsDirectPlay":true,"DefaultSubtitleStreamIndex":3,"MediaStreams":[{"Type":"Video","Index":0},{"Type":"Subtitle","Index":2,"DisplayTitle":"French","DeliveryUrl":"/fr.vtt"},{"Type":"Subtitle","Index":3,"DisplayTitle":"English","DeliveryUrl":"/en.vtt"},{"Type":"Subtitle","Index":4,"DisplayTitle":"Pictures"}]}]}"#
 const STREAM: str = r#"{"PlaySessionId":"p2","MediaSources":[{"Id":"f1","RunTimeTicks":4000000000,"SupportsDirectPlay":false,"TranscodingUrl":"/videos/f1/master.m3u8?x=1"}]}"#
 
+/// The server answers what it was told about playing. Until then it is told nothing more.
+fn heard(mut a: App) {
+    let _ = a.take()
+    for w in a.waiting.clone() { if w.tells() { a.hear(.Reply { id: w.id, status: 204, body: "" }) } }
+    let _ = a.take()
+}
+
 /// What the app asks of the host's player, and what it tells the server, in a few words each.
 fn wishes(mut a: App) -> Vec<str> {
     let out: Vec<str> = []
@@ -80,7 +87,7 @@ test "a film that failed can be tried again, from where it was" {
     let _ = a.take()
     for w in a.waiting.clone() { if w.want is .Stream { a.hear(.Reply { id: w.id, status: 502, body: "" }) } }
     assert a.player.failed
-    let _ = a.take()
+    heard(mut a)
     press(mut a, .PlayAgain)
     assert !a.player.failed && a.screen() == .Player
     let asked = wishes(mut a)
@@ -116,18 +123,25 @@ test "the server hears of the start, every ten seconds, each pause and jump, and
     a.hear(.Media { now: .Playing, at: 0.0 })
     // It also asks which previews there are, once.
     assert wishes(mut a) == ["http://s/Items/f1?userId=u1", "http://s/Sessions/Playing 0"]
+    heard(mut a)
     a.hear(.Media { now: .Playing, at: 9.9 })
     assert wishes(mut a).is_empty()
     a.hear(.Media { now: .Playing, at: 10.0 })
     assert wishes(mut a) == ["http://s/Sessions/Playing/Progress 100000000"]
+    heard(mut a)
     press(mut a, .Toggle)
     assert wishes(mut a) == ["pause", "http://s/Sessions/Playing/Progress 100000000"]
     press(mut a, .Toggle)
-    let _ = a.take()
+    heard(mut a)
     press(mut a, .Skip(10.0))
     press(mut a, .Skip(10.0))
     assert a.player.at == 30.0
-    assert wishes(mut a) == ["seek 20.0", "http://s/Sessions/Playing/Progress 200000000", "seek 30.0", "http://s/Sessions/Playing/Progress 300000000"]
+    assert wishes(mut a) == ["seek 20.0", "http://s/Sessions/Playing/Progress 200000000", "seek 30.0"]
+    // One after the other, in the order in which it happened.
+    let first = a.waiting.find_index({ w => w.tells() }) ?? 0
+    a.hear(.Reply { id: a.waiting[first].id, status: 204, body: "" })
+    assert wishes(mut a) == ["http://s/Sessions/Playing/Progress 300000000"]
+    heard(mut a)
     a.hear(.Media { now: .Ended, at: 399.9 })
     assert a.screen() == .Home && wishes(mut a) == ["stop", "http://s/Sessions/Playing/Stopped 4000000000"]
 }
@@ -135,13 +149,13 @@ test "the server hears of the start, every ten seconds, each pause and jump, and
 test "a film that breaks off wasn't seen to the end" {
     let a = watching(0.0, FILE)
     a.hear(.Media { now: .Playing, at: 180.0 })
-    let _ = a.take()
+    heard(mut a)
     a.hear(.Media { now: .Ended, at: 180.5 })
     assert a.screen() == .Home && wishes(mut a) == ["stop", "http://s/Sessions/Playing/Stopped 1805000000"]
     // Some players don't say where they are any more.
     let b = watching(0.0, FILE)
     b.hear(.Media { now: .Playing, at: 395.0 })
-    let _ = b.take()
+    heard(mut b)
     b.hear(.Media { now: .Ended, at: -1.0 })
     assert wishes(mut b) == ["stop", "http://s/Sessions/Playing/Stopped 4000000000"]
 }
@@ -182,6 +196,7 @@ test "closing the window keeps the place, and coming back starts again" {
     let _ = a.take()
     a.hear(.Closing)
     assert wishes(mut a) == ["pause", "http://s/Sessions/Playing/Stopped 420000000"]
+    heard(mut a)
     a.hear(.Media { now: .Paused, at: 42.0 })
     assert wishes(mut a).is_empty()
     press(mut a, .Toggle)
@@ -204,6 +219,7 @@ test "subtitles start with the usual one, show on time, and turn off after the l
     press(mut a, .Subtitles)
     let (_, _, second, _, _) = request(mut a)
     assert second == "http://s/fr.vtt"
+    heard(mut a)
     press(mut a, .Subtitles)
     let last = wishes(mut a)
     assert last.len() == 2 && last[0].starts_with("keep ") && last[1] == "http://s/Sessions/Playing/Progress 30000000" && a.likes.subtitles.is_empty()
