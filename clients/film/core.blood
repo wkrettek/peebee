@@ -226,13 +226,15 @@ fn Core.sooner(c: Core, block: u64, ahead: u64, i: u64) -> bool {
 }
 
 /// Which block has to be fetched next, and into which slot. It counts as on its way from now on.
-pub fn Core.want(mut c: Core) -> Option<(u64, u64)> {
+pub fn Core.want(mut c: Core) -> Option<(u64, u64)> { c.want_of([]) }
+/// The same, but only one of `these`, if there are any. They are had at once, whatever the others wait for.
+pub fn Core.want_of(mut c: Core, these: [u64]) -> Option<(u64, u64)> {
     let wanted: Vec<(u64, u64, u64)> = []
     for ahead in 0..c.ahead() { for i in 0..2 { if c.readers[i] is .Some(r) { if !c.beyond(r.next + ahead) { wanted.push((r.next + ahead, ahead, i)) } } } }
     // Soonest first. What is needed later has to make room for what is needed now, or a small store would stand still.
     for n in 0..wanted.len() {
         let (block, ahead, reader) = wanted[n]
-        if c.places.contains(block) { continue }
+        if c.places.contains(block) || these.len > 0 && !these.any({ n => n == block }) { continue }
         let best: Option<u64> = .None
         for i in 0..c.slots.len() {
             let s = c.slots[i]

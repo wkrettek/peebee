@@ -59,7 +59,8 @@ priv fn media(v: std.json.Value) -> peebee.Media {
         let dots = ratio(text_at(s, "sample_aspect_ratio").replace(":", "/"))
         // A film that says nothing gives 0:1, and what no screen has is damage.
         if dots > 0.1 && dots < 10.0 { t.dots = dots }
-        t.laced = match text_at(s, "field_order") { "tt" | "bb" | "tb" | "bt" => true, _ => false }
+        // A tape is, but its file says so only in the pictures themselves. Only those with 720 lines never are.
+        t.laced = match text_at(s, "field_order") { "tt" | "bb" | "tb" | "bt" => true, _ => t.codec == "dvvideo" && t.height != 720 }
         t.channels = int_at(s, "channels")
         t.rate = int_at(s, "sample_rate")
         t.bitrate = int_at(s, "bit_rate")
@@ -88,7 +89,7 @@ priv fn media(v: std.json.Value) -> peebee.Media {
 /// opens a film says so to ffmpeg. It goes by what is in a file, and some kinds are only a list of other
 /// files or addresses, which it would open: a few lines of text called `Film.mp4` could show any film on
 /// the disk.
-pub const CONTAINERS: str = "mov,mp4,matroska,webm,avi,mpegts,mpeg,mpegvideo,asf,flv,ogg,mxf,rm,wtv"
+pub const CONTAINERS: str = "mov,mp4,matroska,webm,avi,mpegts,mpeg,mpegvideo,asf,flv,ogg,mxf,rm,wtv,dv"
 
 /// Whether this is the first file of a DVD's title, `VTS_02_1.VOB`. No other VOB is ever listed.
 pub fn is_dvd(path: str) -> bool { std.text.ascii_lower_str(path).ends_with("_1.vob") }
