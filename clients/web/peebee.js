@@ -281,6 +281,8 @@ function deviceId() {
 const browser = () => (navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\//)?.[1] ?? 'Browser').replace('Edg', 'Edge')
 
 try {
+  // The host closes the app on pagehide. Give it a chance to save the place first.
+  addEventListener('pagehide', () => { if (ui) { leaving = true; hear('Closing') } })
   const app = await start({ captureScroll: true, onFrame })
   ;({ ui, send, announce } = app)
   // Where this tab was before a reload, or where the address leads.
@@ -305,7 +307,6 @@ try {
     // Held down, it goes on through a list, and louder, but a film moves once.
     if (!playing || !e.repeat || /Up|Down/.test(e.key)) send(EV.key, 0, key)
   }, true)
-  addEventListener('pagehide', () => { leaving = true; hear('Closing') })
   addEventListener('pageshow', () => { leaving = false })
   // Another tab signed out or in. Tabs are one device to the server, so that ended this tab's sign-in too.
   addEventListener('storage', () => { if (read('peebee.saved') !== mine) location.reload() })
