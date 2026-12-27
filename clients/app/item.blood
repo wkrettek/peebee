@@ -40,7 +40,10 @@ pub struct Item {
 }
 
 /// A list the server gave, kept by name: `latest`, `library/ID`, `page/ID`, `show/ID`.
-pub struct Shelf { pub key: str, pub items: Vec<Item>, partial: bool = false }
+pub struct Shelf { pub key: str, pub items: Vec<Item>, partial: bool = false
+    /// Whether it is only what was known before, and the server is still being asked.
+    old: bool = false
+}
 
 /// What the person last chose for an item. An answer to request `upto` or an earlier one may be older
 /// than the change, so it doesn't count.
@@ -238,6 +241,7 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
     if a.screen() is .Player && key.starts_with("page/") && a.shelves[a.shelves.len() - 1].items.any({ i => i.kind == "Series" }) { a.missed = true }
     if !a.whole.is_empty() { a.start_whole() }
     if again { a.enter() }
+    if key == "resume" { a.put_place_right() }
     if key == "next" || key == "resume" { a.lay_next() }
 }
 
@@ -260,7 +264,10 @@ fn App.part_after(a: App, id: str) -> Option<Item> {
     .None
 }
 
-fn App.ask_for(mut a: App, key: str, path: str) { a.ask(.Shelf { key: key.clone() }, "GET", path, "") }
+fn App.ask_for(mut a: App, key: str, path: str) {
+    a.recall(key, path)
+    a.ask(.Shelf { key: key.clone() }, "GET", path, "")
+}
 
 /// Goes to a screen. Never from a film, which would play on behind it: a press can be meant for the
 /// screen before, when the film's own isn't drawn yet.
@@ -304,6 +311,7 @@ fn App.enter(mut a: App) {
         .InLists { id } => a.ask_lists(id)
         .Home => {
             a.shelves.retain { s => !s.key.contains("/") }
+            a.recall("views", "/UserViews?$user")
             a.ask(.Views, "GET", "/UserViews?$user", "")
             a.ask_reports()
             a.ask_for("resume", "/UserItems/Resume?$user&limit=12&mediaTypes=Video")

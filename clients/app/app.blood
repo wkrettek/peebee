@@ -49,6 +49,13 @@ pub enum Do {
     Unready
     /// Of all that [[Do.Ready]] kept on the disk, only the starts of these may stay.
     Only { urls: Vec<str> }
+    /// Keep `text` as the list `name` in `folder`, or remove it if the text is empty. Signing out removes them all.
+    /// Only for hosts that said they can, like the next two.
+    Shelve { folder: str, name: str, text: str }
+    /// Answer at once with [[Event.Recalled]] and what was kept there, if there is something.
+    Recall { folder: str, name: str, key: str, path: str }
+    /// Of the lists in `folder` that begin with `library`, only these may stay.
+    Libraries { folder: str, names: Vec<str> }
     /// Send an [[Event.Media]] as soon as the film reaches `at`, once. A later one replaces it.
     Alert { at: f64 }
     /// Stop playing and let go of it.
@@ -73,6 +80,8 @@ pub enum Do {
 pub enum Event {
     /// `status` is 0 when no answer came at all.
     Reply { id: u64, status: u64, body: str }
+    /// What [[Do.Shelve]] kept, for a [[Do.Recall]].
+    Recalled { folder: str, key: str, path: str, text: str }
     /// The time of a [[Do.Wake]] is over.
     Awake
     /// The addresses that servers on the network gave.
@@ -140,6 +149,8 @@ pub struct Host {
     pub reports: bool = false, pub crashed: bool = false
     /// Whether it gets a film ready while its page is open.
     pub readies: bool = false
+    /// Whether it keeps lists between starts.
+    pub recalls: bool = false
     /// Whether it can play faster and slower.
     pub quick: bool = false
     /// Whether it plays any sound that a file has, and can change to another in between. If not, the server makes a
@@ -478,6 +489,8 @@ pub struct App {
     usual: Usual = Usual {}
     /// How films would be played, the starts that are kept since the app began, and the one whose turn it is.
     how: Vec<Known> = [], laid: Set<str> = Set.new(), laying: str = ""
+    /// What was last kept of each list, by its name.
+    kept_sums: Map<str, [u8; 32]> = Map.new()
     /// Where that one goes on. Other lists may still know an older place.
     laying_at: i64 = 0
 }
@@ -519,6 +532,7 @@ pub fn App.hear(mut a: App, move e: Event) {
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
         .Awake => a.awake()
+        .Recalled { folder, key, path, text: kept } => a.recalled(folder, key, path, kept)
         .Nearby { addresses } => a.nearby(addresses)
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
@@ -724,6 +738,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.only_mine = false
     a.doomed = ""
     a.shelves = []
+    a.kept_sums = Map.new()
     a.parts = []
     a.genres_of = ""
     a.genres = []
@@ -915,6 +930,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         } else if w.want is .Added && status == 400 {
             a.note = "Couldn’t add the library. Check its name and folder."
         } else {
+            if (status == 403 || status == 404) && w.want is .Shelf { key } { a.forget_list(key, w.path) }
             a.note = "Server error ($status)"
             a.failed.push(w)
             // A proxy in front says so while the server starts again.
@@ -978,16 +994,15 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             }
             .Views => {
                 let items = v.get("Items")?
-                a.views = []
                 // An older version saved the sign-in without this.
                 if a.asks_server() && a.me.id.is_empty() && items.at_view(0) is .Some(x) && !text(x, "ServerId").is_empty() {
                     a.me.id = text(x, "ServerId")
                     a.known = true
                     a.remember()
                 }
-                for i in 0..items.len() {
-                    if items.at_view(i) is .Some(x) { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
-                }
+                a.views = views_in(v)
+                a.keep_list("views", w.path, body)
+                a.keep_libraries()
                 if a.music && a.screen() is .Library { name, .. } && name.is_empty() { a.enter() }
                 // One that was opened by its address has no name until now.
                 for v in a.views { for s in mut a.screens { if s is .Library { id: of, name } && of == v.id && name != v.name { s = .Library { id: v.id.clone(), name: v.name.clone() } } } }
@@ -995,6 +1010,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Shelf { key } => {
                 let total = if w.path.ends_with("&limit=$FIRST") { number(v, "TotalRecordCount") } else { 0 }
                 a.stock_page(key, items_in(v), id, total)
+                a.keep_list(key, w.path, body)
             }
             .Genres { library } => a.got_genres(library, v)
             .Found { term, episodes } => a.found(term, episodes, items_in(v), id)
@@ -1012,6 +1028,13 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         std.json.Bad { .. } => a.note = "Unexpected server response"
         std.NotFound { .. } => a.note = "Unexpected server response"
     }
+}
+
+/// The libraries in the server's list of them.
+fn views_in(v: std.json.Value) -> Vec<View> {
+    let out: Vec<View> = []
+    if v.get_view("Items") is .Some(items) { for i in 0..items.len() { if items.at_view(i) is .Some(x) { out.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) } } }
+    out
 }
 
 /// A string in a JSON object, or empty.

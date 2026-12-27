@@ -43,7 +43,7 @@ fn wishes(mut a: App) -> Vec<str> {
             .Keep { text } => out.push("keep $text")
             .FullScreen { on } => out.push("full $on")
             .Sound { stream } => out.push("sound $stream")
-            .Save { .. } | .Forget | .Wake { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } => {}
+            .Save { .. } | .Forget | .Wake { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } => {}
         }
     }
     out
