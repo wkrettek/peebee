@@ -307,7 +307,7 @@ if (CLIENT === 'native') {
       assert.equal((await app.find('Server', 'textbox')).value, 'http://localhost:8098'); await signIn(); await app.see('Movies', { role: 'button' })
       if (!port) return
       // The same server is saved, local and advertised on the network. It only appears once.
-      await out(); await backArrow(); await app.see('Saved servers')
+      await out(); await ready('Password'); await backArrow(); await app.see('Saved servers')
       const saved = await savedAction('http://localhost:8098', true)
       assert.ok(!(await app.buttons()).some(b => b.endsWith(door.url.slice(7))))
       // Forget it, so now only the network knows of it.
