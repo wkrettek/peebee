@@ -2594,7 +2594,12 @@ describe('backup, restart and shutdown', 60000, ({ test, before, after }) => {
 
 describe('who may call what', 60000, ({ test, before }) => {
   before(filled)
-  test('AUTH-11 every call, by everybody', async () => {
+  test('AUTH-11 every call, by everybody', async t => {
+    // Posting {} puts Jellyfin back on 8096 at the next restart (SYS-5).
+    if (TARGET === 'jellyfin') {
+      const path = '/System/Configuration/network', settings = (await api.get(path)).json
+      t.after(async () => assert.equal((await api.post(path, settings)).status, 204))
+    }
     const password = 'caller-Pass', { status, json: made } = await api.post('/Users/New', { Name: 'caller', Password: password }); assert.equal(status, 200)
     const user = await api.as('caller', 'caller', password), admin = await api.as('caller-admin'), ended = await api.as('caller-ended')
     assert.equal((await ended.post('/Sessions/Logout')).status, 204)
@@ -3276,7 +3281,7 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     db.exec('ANALYZE'); db.close(); return d
   }
   const start = async (data, ...more) => {
-    await stop(); port ||= 20000 + process.pid % 20000; log = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, data), '--port', `${port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d })
+    await stop(); port ||= await freePort(); log = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, data), '--port', `${port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d })
     const gone = new Promise(r => proc.on('exit', r)); await Promise.race([gone, until('the server', async () => (await fetch(`http://127.0.0.1:${port}/System/Ping`)).ok, 15000)]); return proc.exitCode
   }
   const stop = async () => { if (proc && proc.exitCode === null) { const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone } }
