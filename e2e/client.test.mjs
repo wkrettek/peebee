@@ -681,6 +681,18 @@ scenario('APP-1114 filtering a library', async () => {
     // Two genres that nobody else has.
     for (const [film, genre] of [[blue, 'Sea & Sand'], [red, 'Nordic']]) { const d = (await api.get(`/Items/${film.Id}?userId=${api.userId}`)).json; assert.equal((await api.post(`/Items/${film.Id}`, { ...d, Genres: [genre], GenreItems: [{ Name: genre }] })).status, 204) }
     await app.click('Back', 'button'); await library('Movies'); await app.click('Filter', 'button'); await app.click('Sea & Sand', 'button'); await order('one genre', ['Blue Reef']); await app.click('Nordic', 'button'); await order('either', ['Blue Reef', 'Red Tide'])
+    // The longest sort name beside a filter count used to push Show all past the edge.
+    await app.resize(...CLIENT === 'web' ? [320, 568] : [480, 640])
+    await app.click('Sort: Name', 'button')
+    const last = () => app.see('Last watched', { role: 'button' }), before = await last()
+    const filter = () => app.see('Filter (2)', { role: 'button' }), left = (await filter()).x
+    await app.click('Last watched', 'button')
+    const { width } = await app.size(), sort = await app.see('Sort: Last watched', { role: 'button' })
+    const clear = await app.see('Show all', { role: 'button' })
+    assert.ok(clear.x + clear.w <= width - sort.x + 1, 'Show all fits inside the library')
+    near((await last()).y, before.y, 1, 'the choices stay under the finger')
+    near((await filter()).x, left, 1, 'the longer sort name leaves Filter in place')
+    await app.click('Show all', 'button'); await app.see('Filter', { role: 'button' })
   } finally { for (const film of [blue, red]) { const d = (await api.get(`/Items/${film.Id}?userId=${api.userId}`)).json; await api.post(`/Items/${film.Id}`, { ...d, Genres: [], GenreItems: [] }) } await api.watched(blue.Id, false); await api.del(`/UserFavoriteItems/${red.Id}?userId=${api.userId}`) }
 })
 scenario('APP-12 titles leave out the year', async () => {
