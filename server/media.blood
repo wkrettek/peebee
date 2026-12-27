@@ -29,6 +29,8 @@ pub struct Plan {
     pub guessed: bool
     /// The graphics chip that may convert it, or empty.
     pub chip: str = ""
+    /// Whether a piece goes on where one with another rate ended (`Joined=1`), which only our own app says.
+    pub joined: bool = false
     /// What the addresses in a playlist end with.
     pub query: str
 }
@@ -130,6 +132,8 @@ priv struct Stream {
     asked: Option<u64> = .None
     touched: u64
     waiting: Vec<Waiting> = []
+    /// The piece that goes on where another stream ended.
+    joined: Option<u64> = .None
     /// Where the viewer started or jumped to last, and when they got that piece, or 0 for not yet.
     first: u64 = 0, began: u64 = 0
 }
@@ -324,6 +328,9 @@ priv const RUN_UP: i64 = 10000000
 
 /// How long before a piece a subtitle that shows in it may have come up, in microseconds.
 priv const LEAD: i64 = 30000000
+/// How much earlier than its picture the sound begins in a piece that is [[Plan.joined]], in microseconds. An encoder
+/// gives out the last sound before a cut only after it, so that with the ffmpeg before, it is lost.
+priv const OVERLAP: i64 = 200000
 
 /// What all pieces after the end are answered with. Its place in the film is where the first of them would be.
 priv const REST: str = "rest.ts"
@@ -365,12 +372,19 @@ priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Opti
     cmd.cwd = s.dir.clone()
     // What comes out before the piece is dropped again, below.
     let early = if s.plan.guessed && !copy { std.num.min(from, RUN_UP) } else { 0 }
+    // The sound goes on without a gap. It is read on its own, so that nothing is different for the picture.
+    let over = if s.joined == .Some(n) && !copy && early == 0 && r.audio is .Some(_) { std.num.min(from, OVERLAP) } else { 0 }
     let start = if key is .Some(k) && n > 0 { k - JUST_BEFORE } else { from - early }
     if copy && s.found is .None { add(mut a, ["-seek_timestamp", "1"]) }
     // Told to start at 0, ffmpeg skips the first keyframe of an AVI with B-frames, and with it some seconds.
     if (copy && s.found is .None) || start > 0 { add(mut a, ["-ss", seconds(s.zero + start)]) }
     if last < s.cuts.len() { add(mut a, ["-t", seconds((if copy { stop ?? s.cuts[last] } else { s.cuts[last] }) - start)]) }
     add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(s.plan.path)])
+    if over > 0 {
+        if start > over { add(mut a, ["-ss", seconds(s.zero + start - over)]) }
+        if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - start + over)]) }
+        add(mut a, ["-vn", "-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(s.plan.path)])
+    }
     // A subtitle may have come up a while before this piece, so it is read from earlier on.
     let lead = std.num.min(start, LEAD)
     let (wide, high) = s.plan.size
@@ -388,9 +402,13 @@ priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Opti
         if start > lead { add(mut a, ["-ss", seconds(s.zero + start - lead)]) }
         if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - start + lead)]) }
         // ffmpeg drops what comes before the start, so the picture's clock is put forward while they are laid together.
-        add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(s.plan.path), "-filter_complex", "[0:${r.video}]${even}scale=$wide:$high$read$light,setsar=1,setpts=PTS+${seconds(lead)}/TB[p];[1:$d]${widen}scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
+        add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(s.plan.path), "-filter_complex", "[0:${r.video}]${even}scale=$wide:$high$read$light,setsar=1,setpts=PTS+${seconds(lead)}/TB[p];[${if over > 0 { "2" } else { "1" }}:$d]${widen}scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
     } else { add(mut a, ["-map", "0:${r.video}"]) }
-    if r.audio is .Some(i) { add(mut a, ["-map", "0:$i"]) }
+    if r.audio is .Some(i) { add(mut a, ["-map", "${if over > 0 { "1" } else { "0" }}:$i"]) }
+    // Not with `-itsoffset`, because ffmpeg drops what is before the start as it reads it.
+    let copy_audio = r.copy_audio && s.mp4() == r.mp4
+    if over > 0 && copy_audio { add(mut a, ["-bsf:a", "setts=ts=TS-${seconds(over)}/TB"]) }
+    else if over > 0 { add(mut a, ["-af", "asetpts=PTS-${seconds(over)}/TB"]) }
     if early > 0 { add(mut a, ["-ss", seconds(early)]) }
     // The last subtitle of a DVD or a recording may never say when it ends, and the picture would stand still under it
     // for minutes.
@@ -417,7 +435,7 @@ priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Opti
         if !times.is_empty() { add(mut a, ["-force_key_frames", times.clone()]) }
     }
     // MPEG-TS may not carry a sound that was going to be in MP4.
-    if r.copy_audio && s.mp4() == r.mp4 { add(mut a, ["-c:a", "copy"]) } else { add(mut a, ["-c:a", "aac", "-ac", "${r.channels}", "-b:a", "${std.num.min(r.channels * 64000, 384000)}"]) }
+    if copy_audio { add(mut a, ["-c:a", "copy"]) } else { add(mut a, ["-c:a", "aac", "-ac", "${r.channels}", "-b:a", "${std.num.min(r.channels * 64000, 384000)}"]) }
     // Each piece of MP4 says where in the film it is, and all have the same head, whichever ffmpeg made them.
     let format: Vec<str> = if s.mp4() { ["-segment_format", "mp4", "-segment_format_options", "movflags=+frag_custom+delay_moov+default_base_moof+frag_discont"] } else { ["-segment_format", "mpegts"] }
     // Keyframes in encoded video are only where we put them, so there a cut may be off by a picture or two.
@@ -479,7 +497,13 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
             if m.want(i, n, launches) is .Never { m.give_up(i, 503) }
         }
         .Piece { plan, n } => {
+            let joined = plan.joined
             let i = m.stream(move plan)
+            if joined && m.streams[i].joined != .Some(n) {
+                m.streams[i].joined = .Some(n)
+                m.begin_anew(i, n)
+            }
+            if joined { m.leave_others(i) }
             let .Some(w) = move waiter else { return }
             if n >= m.streams[i].cuts.len() { return m.refuse(move w, 404) }
             // Players ask for one after another, and now and then for the same again.
@@ -871,6 +895,28 @@ priv fn Media.give_up(mut m: Media, i: u64, code: u16) {
     for w in move std.mem.take(mut m.streams[i].waiting) {
         let Waiting { n: _, since: _, waiter, head: _ } = move w
         m.refuse(move waiter, code)
+    }
+}
+
+/// Forgets what stream `i` made from piece `n` on when it was watched before. The ffmpeg that goes on after the last of it
+/// would begin without the sound that has to overlap.
+priv fn Media.begin_anew(mut m: Media, i: u64, n: u64) needs { std.sys.Fs, std.sys.Process } {
+    if m.streams[i].run is .Some(r) { kill(r.pid) }
+    m.streams[i].run = .None
+    for k in n..m.streams[i].made.len() {
+        if !m.streams[i].made[k] { continue }
+        std.sys.Fs.remove("${m.streams[i].dir}/$k.${m.streams[i].ending()}") ?? ()
+        m.streams[i].made[k] = false
+    }
+}
+
+/// Ends the ffmpegs of the same film with another rate, since the viewer has gone over to stream `i`. What they made
+/// stays for a while, because the viewer may still be fetching the last of it.
+priv fn Media.leave_others(mut m: Media, i: u64) needs { std.sys.Process } {
+    for k in 0..m.streams.len() {
+        if k == i || m.streams[k].plan.user != m.streams[i].plan.user || m.streams[k].plan.session != m.streams[i].plan.session || m.streams[k].plan.path != m.streams[i].plan.path || !m.streams[k].waiting.is_empty() { continue }
+        if m.streams[k].run is .Some(r) { kill(r.pid) }
+        m.streams[k].run = .None
     }
 }
 

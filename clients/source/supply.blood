@@ -12,6 +12,8 @@ pub struct Supply {
     pub ordered: u64 = 0
     /// A film in pieces: whether it is one, all of them, and with which each stretch of the recording begins.
     pub parted: bool = false
+    /// Whether the quality of a film in pieces follows the line, and where the film is being watched.
+    pub follows: bool = false, pub watched: i64 = 0
     pieces: Vec<Piece> = [], stretches: Vec<u64> = []
 }
 /// `first` is the film's size, which is told once, before anything else.
@@ -124,6 +126,12 @@ pub fn Supply.order(mut s: Supply, mut core: peebee.film.Core, orders: std.sync.
     if s.ordered > 0 && core.starves() {
         s.turn += 1
         turn_to(line, s.turn)
+    }
+    if s.parted && s.follows {
+        std.sync.Shared.with_mutex(line) { mut l =>
+            l.follows = true
+            l.watched = s.watched
+        }
     }
     while s.ordered < ORDERED && core.want() is .Some((block, slot)) {
         s.ordered += 1

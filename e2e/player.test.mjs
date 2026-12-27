@@ -320,3 +320,21 @@ test('APP-1191 a film from a phone is upright', { timeout: 30000 }, async () => 
     await until('the film, upright', async () => { const c = await corners(); if (c !== 'blue blue red blue black') throw Error(c); return true }, 5000)
   } finally { await api.del('/Library/VirtualFolders?name=Phones'); rmSync(own, { recursive: true, force: true }) }
 })
+
+test('APP-3230 the quality follows the line, where that is switched on', { timeout: 90000 }, async () => {
+  const pieces = from => door.log.slice(from).filter(l => /hls1/.test(l.path) && l.status === 200)
+  process.env.PEEBEE_FOLLOW = '1'; const other = new Person(door.url), mine = await other.open(); delete process.env.PEEBEE_FOLLOW; let look
+  try {
+    await mine.fill('Name', USER); await mine.fill('Password', PASS); await mine.click('Sign in', 'button'); await mine.click('Films', 'button'); await mine.click('Other', 'button')
+    look = await Eye.open(mine.display); look.tell('watch 0 0 1280 720'); await room.listen(); const n = door.log.length, at = await until('the button', async () => { for (const b of ['Play', 'Resume from 3:23']) if (await mine.find(b, 'button')) return b }); await mine.click(at, 'button')
+    const shown = () => look.seen.filter(s => s.top >= 0); await until('it plays', () => shown().length > 72, 10000)
+    const first = pieces(n).at(-1).rate; assert.deepEqual(new Set(pieces(n).map(l => l.rate)), new Set([first]), 'as the list has it, while the line is good')
+    // The line gives half of what the film takes. Without a change its ten seconds in hand last for some twenty-five.
+    const slow = door.log.length; door.always({ rate: 80000 }); await sleep(32000) // sleep: the film goes on for so long
+    const all = pieces(slow), changes = all.filter((l, i) => l.rate !== (i ? all[i - 1].rate : first)); assert.ok(changes.length >= 1 && changes.length <= 2, `${changes.length} changes: ${all.map(l => l.rate)}`)
+    assert.ok(changes.every(l => l.joined && l.rate > 0)); assert.ok(all.at(-1).given * 1.5 < all[0].given, `${all.map(l => l.given)} bytes`)
+    const seen = shown(), odd = seen.slice(1).map((s, i) => [(s.top - seen[i].top + 480) % 480, Math.round(s.t - seen[i].t)]).filter(([step, ms]) => step < 1 || step > 3 || ms > 400); assert.deepEqual(odd, [], 'every picture in its turn, and it never stands still')
+    // The film says its second, and begins anew every 20 s.
+    const said = room.marks().map(m => m.second), jumps = said.slice(1).map((n, i) => (n - said[i] + 20) % 20); assert.ok(said.length > 30, `${said}`); assert.ok(jumps.every(n => n === 1), `${said}`)
+  } finally { door.always({}); look?.close(); await other.leave() }
+})
