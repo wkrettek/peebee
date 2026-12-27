@@ -57,6 +57,8 @@ pub enum Do {
     Halt
     /// Remove this file, or folder, from there.
     Leave { to: str }
+    /// Write `text` into this file there, and read it. Answer with [[Event.Read]].
+    Put { to: str, text: str }, Read { to: str }
     /// Remember `text` until the next start: what is taken along. It is private.
     Pack { text: str }
     /// Send an [[Event.Media]] as soon as the film reaches `at`, once. A later one replaces it.
@@ -94,6 +96,8 @@ pub enum Event {
     Laid
     /// How far the file is that [[Do.Take]] fetches.
     Carried { to: str, got: u64, size: u64, how: Carried }
+    /// What is in the file that [[Do.Read]] named, or nothing.
+    Read { to: str, text: str }
     /// The film is the host's picture number `id`, `w` by `h`. Only from hosts without `overlays`.
     Film { id: u32, w: f32, h: f32 }
     /// The pointer moved or a key was pressed in the player. Twice a second is often enough.
@@ -227,7 +231,7 @@ enum Want {
     /// The same, for the item whose page is open.
     Readied { id: str }
     /// What a film is that is taken along, how it plays here, whether it is still theirs, and the server knowing its place.
-    Packs { id: str }, PacksHow { id: str }, Settled { id: str }, PlaceTold { id: str, date: str }
+    Packs { id: str }, PacksHow { id: str }, Settled { id: str }, PlaceTold { id: str, date: str }, PacksWords { id: str, index: i64 }
     /// Which previews there are of the film that is playing.
     Previews
     /// The episode after the one that is playing, and whether the person wants it to start by itself.
@@ -547,6 +551,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
         .Laid => a.laid_one()
+        .Read { to, text: words } => if a.player.track is .Some(i) && a.own_words(a.player.tracks[i].index) == .Some(to.clone()) { a.got_cues(words) }
         .Carried { to, got, size, how } => a.carried(to, got, size, how)
         .Film { id, w, h } => {
             a.player.film = id
@@ -856,6 +861,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     } }
     let fine = status >= 200 && status <= 299
     if fine && w.want is .Stopped | .Playing | .Jumped { a.place_heard(w.body) }
+    if w.want is .PacksWords { id: item, index } && status != 401 { return a.got_words(item, index, status, body) }
     if w.want is .Settled { id: item } && status != 401 { return a.settled(item, status, body) }
     if w.want is .PlaceTold { id: item, date } && status != 401 { return if fine { a.place_told(item, date) } }
     if w.want is .PacksHow { id: item } && !fine && status != 401 { a.leave_behind(item) }
@@ -1040,7 +1046,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Readied { id: item } => a.got_ready(item, v)
             .Packs { id: item } => a.got_packs(item, v)
             .PacksHow { id: item } => a.got_packs_how(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Settled { .. } | .PlaceTold { .. } | .Check | .Back | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Settled { .. } | .PlaceTold { .. } | .PacksWords { .. } | .Check | .Back | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
     } catch {
         std.json.Bad { .. } => a.note = "Unexpected server response"

@@ -10,6 +10,8 @@ pub struct Packed {
     pub got: u64 = 0, pub size: u64 = 0, pub whole: bool = false
     /// Why it doesn't come any more, for the person: the disk is full, say.
     pub note: str = ""
+    /// Which of its subtitles are here, by their number, and which the server couldn't give.
+    words: Vec<i64> = [], wordless: Vec<i64> = []
     /// Where somebody was in it, when that was, and whether the server still has to hear of it.
     place: i64 = 0, played: bool = false, date: str = "", owed: bool = false
 }
@@ -99,6 +101,36 @@ fn App.got_packs_how(mut a: App, id: str, v: std.json.Value) {
     }
     a.save_bag()
     a.fetch_next()
+    a.fetch_words()
+}
+
+/// The subtitles of what is taken along, one after the other: a server may have to look for them in the whole film first.
+fn App.fetch_words(mut a: App) {
+    if !a.host.along || a.waiting.any({ w => w.want is .PacksWords { .. } }) { return }
+    for p in a.along() {
+        let v = std.json.Value.parse(p.source) catch { std.json.Bad { .. } => continue }
+        for t in tracks_in(v) {
+            if p.words.contains(t.index) || p.wordless.contains(t.index) { continue }
+            return a.ask(.PacksWords { id: p.id.clone(), index: t.index }, "GET", t.url, "")
+        }
+    }
+}
+fn App.got_words(mut a: App, id: str, index: i64, status: u64, body: str) {
+    // Without a line all the others would fail too. They come at the next contact.
+    if status == 0 || status == 401 { return }
+    if a.packed(id) is .Some(n) {
+        if status == 200 && !body.is_empty() {
+            a.todo.push(.Put { to: "${a.bag[n].file()}-$index", text: body.clone() })
+            a.bag[n].words.push(index)
+        } else { a.bag[n].wordless.push(index) }
+        a.save_bag()
+    }
+    a.fetch_words()
+}
+/// The file with subtitle `index` of the film that plays, if it is here.
+fn App.own_words(a: App, index: i64) -> Option<str> {
+    let p = a.bag[a.packed(a.player.item) ?? return .None]
+    if p.words.contains(index) { .Some("${p.file()}-$index") } else { .None }
 }
 
 /// One film after the other, those of this person.
@@ -148,6 +180,7 @@ fn App.leave_behind(mut a: App, id: str) {
         a.todo.push(.Halt)
     }
     a.todo.push(.Leave { to: a.bag[n].file() })
+    for i in a.bag[n].words.clone() { a.todo.push(.Leave { to: "${a.bag[n].file()}-$i" }) }
     let _ = try a.bag.remove(n)
     a.save_bag()
     a.fetch_next()
@@ -192,6 +225,7 @@ fn App.place_heard(mut a: App, report: str) {
 fn App.settle_bag(mut a: App) {
     for p in a.along() { if p.id != a.player.item && !a.expects(.Settled { id: p.id.clone() }) { a.ask(.Settled { id: p.id.clone() }, "GET", "/Users/${a.me.user}/Items/${p.id}", "") } }
     a.fetch_next()
+    a.fetch_words()
 }
 fn App.settled(mut a: App, id: str, status: u64, body: str) {
     if status == 403 || status == 404 { return a.leave_behind(id) }

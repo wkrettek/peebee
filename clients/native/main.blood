@@ -270,6 +270,12 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Halt => loads.halt(way)
                 .Leave { to } => loads.leave(to, cargo)
                 .Pack { text: bag } => keep.pack(bag)
+                .Put { to, text: words } => loads.put(to, words)
+                .Read { to } => {
+                    app.hear(.Read { to: to.clone(), text: loads.read(to) })
+                    scene.invalidate()
+                    told = true
+                }
                 .Unready => if film.hidden { film.stop(source) }
                 .Sound { stream } => film.voice(stream)
                 .Seek { at, loose } => {
