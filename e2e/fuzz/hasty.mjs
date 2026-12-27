@@ -50,16 +50,18 @@ let place = 0
 const watch = async () => { try { place = await app.position() } catch {} }
 const over = async () => {
   if (await app.find('Position') || !await app.find('Play', 'button')) return false
-  ends++; did.push(`(over, last seen at ${place})`); if (place < LONG - 25) fault('the film is over too early', { place }); return true
+  ends++; did.push(`(over, last seen at ${place})`); // The time was perhaps read just before a drag to the end took effect.
+  const to = latest && Date.now() - latest.when < 5000 ? latest.to : 0; if (Math.max(place, to) < LONG - 25) fault('the film is over too early', { place, to }); return true
 }
 const stir = () => app.x11('mousemove', '--window', app.win, 300, 200 + below(50))
 const window_ = async () => { if (await app.full()) { await app.key('Escape'); await until('a window', async () => !await app.full(), 4000) } }
 let showing = 'Swift'
 const choose = () => app.click(showing = pick(Object.keys(TITLES)), 'button'), patience = usual => TITLES[showing] === 'wmv' ? 25000 : usual
 const start = async () => { place = 0; const b = await app.buttons(), r = b.find(x => x.startsWith('Resume')); await app.click(r ?? 'Play', 'button'); await app.see('Position', { ms: 15000 }); return r }
-const leave = async () => { await window_(); await app.key('Escape'); await app.gone('Position', 5000); await until('the helper to end', () => helpers() === 0, 1500); await sleep(400) } // sleep: the page learns where the film was left
+// Whoever drags to the end is on the page already, and Escape would leave that too.
+const leave = async () => { await window_(); if (!await over()) await app.key('Escape'); await app.gone('Position', 5000); await until('the helper to end', () => helpers() === 0, 1500); await sleep(400) } // sleep: the page learns where the film was left
 /// Where the slider was let go, in seconds, and when, until something else is pressed.
-let aimed
+let aimed, latest
 const slider = async drag => {
   stir(); const c = await app.find('Position'); if (!c) return
   // The knob's middle stays half its width inside.
@@ -67,7 +69,7 @@ const slider = async drag => {
   // In the window, which has a title bar above it here.
   const to = p => app.x11('mousemove', '--window', app.win, p.x, Math.round(p.y))
   if (drag) { to(at()); app.x11('mousedown', 1); for (const p of [at(), at(), last]) { to(p); await sleep(below(60)) } app.x11('mouseup', 1) } else await app.clickAt(last.x, last.y) // sleep: a hand
-  aimed = { to: (last.x - c.x - 7) / (c.w - 14) * LONG, when: Date.now() }
+  aimed = { to: (last.x - c.x - 7) / (c.w - 14) * LONG, when: Date.now() }; latest = aimed
 }
 const HANDS = {
   Right: () => app.key('Right'), Left: () => app.key('Left'), pause: () => app.key('space'), start: () => app.key('Home'), end: () => app.key('End'), 'full screen': async () => { await app.key('f'); await sleep(400) }, // sleep: the window grows
