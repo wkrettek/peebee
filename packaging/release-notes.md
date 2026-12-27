@@ -37,6 +37,6 @@ Peebee copies its database before it changes it.
   by default. Jellyfin’s own plugins won’t run here.
 - Hardware conversion and HDR screens still need testing on real devices.
 
-If something goes wrong, [report it](https://github.com/wkrettek/peebee/blob/vVERSION/docs/reporting-faults.md)
+Choose [Give feedback](https://github.com/wkrettek/peebee/blob/vVERSION/docs/reporting-faults.md) in Settings or press **F8**,
 or [open an issue](https://github.com/wkrettek/peebee/issues/new) with what `peebee --report` prints.
 It names no films, folders or people.

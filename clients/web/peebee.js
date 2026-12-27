@@ -19,8 +19,8 @@ function give(fn, value) {
   try { return ui.exports[fn](ui.handle, at, bytes.length) } finally { ui.exports.blood_free(at, Math.max(bytes.length, 1)) }
 }
 // Takes the JSON that one of them has ready, or null.
-function take(fn) {
-  const size = ui.exports[fn](ui.handle) >>> 0
+function take(fn, ...args) {
+  const size = ui.exports[fn](ui.handle, ...args) >>> 0
   if (!size) return null
   const at = ui.exports.blood_alloc(size, 16) >>> 0
   try {
@@ -68,6 +68,7 @@ const jobs = {
   Picture({ url, whole }) {
     const img = new Image(); img.alt = ''; img.decoding = 'async'
     if (whole) ahead.add(img)
+    else img.className = 'poster'
     img.onload = () => { ahead.delete(img); const id = ++lastPicture; pictures.set(id, img); framed(url, id) }
     img.onerror = () => { ahead.delete(img); framed(url, 0) }
     img.src = url
@@ -82,33 +83,56 @@ const jobs = {
   Copy({ text }) { navigator.clipboard?.writeText(text).catch(() => {}) },
 }
 
-// Pictures lie over the canvas, in the places the app keeps free for them. A film can be in two rows
+// Pictures lie over the canvas, in the places the app keeps free for them. Only the wide one behind a page is under it. A film can be in two rows
 // at once, so each place has an element of its own. Those in one list are on one sheet, behind a window
 // that cuts them off where the list ends. Scrolling moves the sheet: moving each picture has Chrome lay
 // them out and paint them again for every frame.
-const pictures = new Map(), frames = document.getElementById('pictures'), hung = new Map(), sheets = new Map()
+const pictures = new Map(), hung = new Map(), sheets = new Map()
 let lastPicture = 0
+// `ICON` in app/look.blood.
+pictures.set(2_000_000_001, Object.assign(new Image(), { src: 'favicon.svg' }))
+// What home draws over its wide pictures, which would hide it on the canvas: `SIGN_PLAY` and what follows it in app/home.blood.
+const drawn = (size, inside) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" preserveAspectRatio="none">${inside}</svg>`)}`
+const playSign = (face, ink) => drawn(40, `<circle cx="20" cy="20" r="20" fill="${face}"/><path d="M16 12L29 20L16 28Z" fill="${ink}"/>`)
+const signs = [playSign('#dd2144', '#fff'), ...['#0f1d1dd1', '#e0506b'].map(c => drawn(1, `<path d="M0 0H1V1H0Z" fill="${c}"/>`)), playSign('#ecb263', '#2b1a16')]
+signs.forEach((src, n) => pictures.set(2_000_000_002 + n, Object.assign(new Image(), { src, className: 'sign' })))
+// The canvas renderer in the browser doesn't draw strokes. Use the same points as the window.
+const mark = 2_000_000_100, dimMark = 2_000_000_150
+function playerMark(slot) {
+  const svg = tag => document.createElementNS('http://www.w3.org/2000/svg', tag)
+  const icon = svg('svg')
+  icon.setAttribute('viewBox', '0 0 24 24')
+  icon.setAttribute('class', 'player-mark')
+  if (slot > dimMark) icon.setAttribute('opacity', '0.45')
+  for (const [width, ...points] of take('app_mark', slot - (slot > dimMark ? dimMark : mark))) {
+    const line = svg('polyline')
+    line.setAttribute('points', points.join(' ')); line.setAttribute('stroke-width', width)
+    icon.append(line)
+  }
+  pictures.set(slot, icon)
+}
 const ahead = new Set()
-function sheet(x, y, w, h) {
-  const key = w || h ? `${x} ${y} ${w} ${h}` : ''
+function sheet(under, x, y, w, h) {
+  const key = (w || h ? `${x} ${y} ${w} ${h}` : '') + under
   let s = sheets.get(key)
   if (!s) {
-    s = { window: document.createElement('div'), sheet: document.createElement('div'), x: 0, y: 0, dx: key ? x : 0, dy: key ? y : 0 }
+    s = { window: document.createElement('div'), sheet: document.createElement('div'), x: 0, y: 0, dx: w || h ? x : 0, dy: w || h ? y : 0 }
     // An empty clip means none.
-    s.window.style.cssText = key ? `left:${x}px;top:${y}px;width:${w}px;height:${h}px` : 'inset:0'
-    s.window.append(s.sheet); frames.append(s.window); sheets.set(key, s)
+    s.window.style.cssText = w || h ? `left:${x}px;top:${y}px;width:${w}px;height:${h}px` : 'inset:0'
+    s.window.append(s.sheet); document.getElementById(under || 'pictures').append(s.window); sheets.set(key, s)
   }
   return s
 }
 function hang(places) {
   const left = new Set(hung.keys()), count = new Map(), used = new Set()
   for (const { slotId, visible, rect: [x, y, w, h], clip } of places) {
+    if (slotId > mark && slotId < mark + 100 && !pictures.has(slotId)) playerMark(slotId)
     const picture = pictures.get(slotId)
     if (!picture || !visible) continue
-    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`, on = sheet(...clip)
+    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`, on = sheet(picture.src?.includes('/Images/Backdrop/') && !picture.src.includes('&wide') ? 'behind' : '', ...clip)
     count.set(slotId, n + 1); left.delete(key)
     let p = hung.get(key)
-    if (!p) { p = { img: picture.cloneNode() }; hung.set(key, p) }
+    if (!p) { p = { img: picture.cloneNode(true) }; hung.set(key, p) }
     // The first one that was there already tells how far its sheet has moved.
     if (!used.has(on)) {
       used.add(on)
@@ -168,7 +192,7 @@ function mirror(all) {
 // The app already sends dots, never the password. This makes the browser treat the box as one.
 function guard() {
   for (const e of document.querySelectorAll('input')) {
-    const secret = /^(Password|Current password|New password)|token$/.test(e.getAttribute('aria-label') ?? '')
+    const secret = /^Password| (password|token)$/.test(e.getAttribute('aria-label') ?? '')
     if (secret && e.type !== 'password') { e.type = 'password'; e.autocomplete = 'off' }
     if (e.getAttribute('aria-label') === 'Name') e.autocomplete = 'username'
   }

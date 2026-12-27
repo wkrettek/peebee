@@ -180,10 +180,15 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
     let next = if song { a.song_after(i.id) } else { "" }
     a.player = Player {
         open: true, item: i.id.clone(), title: i.title.clone(), song, next
-        length: i.ticks.to_f64() / 10000000.0, at: from, awake: from + STAY
+        length: i.ticks.to_f64() / 10000000.0, at: from, told_at: from, awake: from + STAY
         before: if from == 0.0 { i.to_lose("Started from the beginning.") } else { .None }
     }
     a.lost = .None
+    // It was asked while the film's page was open.
+    if a.usual.item == i.id {
+        a.player.source = a.usual.source.clone()
+        a.player.wish = a.usual.sound
+    }
     a.ask_stream()
 }
 
@@ -219,6 +224,9 @@ fn tongues_in(source: view std.json.Value) -> Vec<Tongue> {
     all
 }
 
+/// The sound that the server would pick for a film, and the file that it is in.
+struct Usual { item: str = "", source: str = "", sound: i64 = -1 }
+
 /// Whether the server has to be told which sound will be heard. Jellyfin says that a device can play a file as it is, whatever
 /// its sound, if the file marks none as the usual one. The picture would run without any. Peebee looks at the sound, so it isn't asked again.
 fn unsure_of_sound(source: view std.json.Value) -> bool {
@@ -240,6 +248,7 @@ fn App.turned_page(mut a: App) -> bool {
     if !a.host.readies || now == a.page { return false }
     a.page = now
     a.pages += 1
+    a.usual = Usual {}
     !a.page.is_empty()
 }
 /// The film that the host gets ready isn't wanted once its page is left, except for the film itself.
@@ -256,13 +265,18 @@ fn App.ask_ready(mut a: App) {
     let .Some(i) = a.item(id) else { return }
     if i.kind == "Series" || i.kind == "Season" || i.kind == "MusicAlbum" || i.ticks == 0 { return }
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
-    a.ask(.Readied { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":false${a.most()},\"DeviceProfile\":$can}")
+    let sound = if a.usual.item == id { "\"MediaSourceId\":\"${a.usual.source}\",\"AudioStreamIndex\":${a.usual.sound}," } else { "" }
+    a.ask(.Readied { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":false${a.most()},\"DeviceProfile\":$can}")
 }
 fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     if !(a.screen() is .Page { id } && id == item) { return }
     let .Some(all) = v.get_view("MediaSources") else { return }
     let .Some(s) = all.at_view(0) else { return }
-    if !truth(s, "SupportsDirectPlay") || !a.ours && unsure_of_sound(s) { return }
+    if !truth(s, "SupportsDirectPlay") { return }
+    if !a.ours && a.usual.item != item && unsure_of_sound(s) {
+        a.usual = Usual { item: item.clone(), source: text(s, "Id"), sound: number(s, "DefaultAudioStreamIndex") }
+        return a.ask_ready()
+    }
     // The first button goes on from there, if there is such a place.
     let from = if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
     let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), number(s, "DefaultAudioStreamIndex")) } else { -1 }
@@ -405,7 +419,9 @@ fn App.media(mut a: App, now: Playback, at: f64) {
         if a.player.direct || a.player.repacked && !a.player.encoded {
             // It said it could play this, and can't. The server has other ways: first a stream with the film's
             // own picture, and then one with a picture that every device can show.
-            if a.player.direct { a.player.converted = true } else { a.player.encoded = true }
+            // Jellyfin's streams with the film's own picture don't begin where their list says, so no jump finds its place.
+            if !a.player.direct || !a.ours { a.player.encoded = true }
+            if a.player.direct { a.player.converted = true }
             a.player.started = false
             a.ask_stream()
         } else { a.cannot_play() }
@@ -445,7 +461,9 @@ fn App.tell(mut a: App) {
     if !a.player.open { return }
     if a.player.waiting { return }
     let path = if !a.player.told {
-        if !a.player.going { return }
+        // Paused before it began, it isn't playing yet. But someone may jump then, and leave.
+        let moved = a.player.at - a.player.told_at
+        if !a.player.going && moved < 1.0 && moved > -1.0 { return }
         "/Sessions/Playing"
     } else if a.player.at - a.player.told_at >= TELL { "/Sessions/Playing/Progress" } else { return }
     a.player.told = true
@@ -539,6 +557,7 @@ fn App.closing(mut a: App) {
     if !a.player.open { return }
     if !a.player.told { return }
     a.player.told = false
+    a.player.told_at = a.player.at
     a.player.going = false
     let body = a.player.report()
     a.todo.push(.Pause)
@@ -819,7 +838,7 @@ fn App.choose_sound(mut a: App, index: i64) {
 }
 
 fn App.next_subtitle(mut a: App) {
-    if !a.player.open { return }
+    if !a.player.open || a.player.tracks.is_empty() { return }
     let next: u64 = if a.player.track is .Some(i) { i + 1 } else { 0 }
     a.player.track = if next < a.player.tracks.len() { .Some(next) } else { .None }
     a.player.cues = []
@@ -950,49 +969,68 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     }
     v.stack("player", ui.Box.fill()) { mut v =>
         if a.host.overlays { v.surface("picture", FILM, .Fill, .Fill) } else if !a.host.under || p.film == 0 { screen(p, mut v) }
-        // Behind the words, which a screen reader has to find. For this, it has the buttons.
-        v.rect("film", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
-        v.on_click(.Tap)
-        v.decorative()
-        v.col("over", ui.Box { h: .Fill }) { mut v =>
-            v.col("above", ui.Box { style: bar(shown, mut v) }) { mut v => top(a, p.title, mut v) }
-            v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 12.0, pad: ui.Insets.all(SIDE) }) { mut v =>
-                if p.song && !p.failed && a.item(p.item) is .Some(i) {
-                    v.space()
-                    heading(mut v, "album", i.album)
-                    quiet(mut v, "artist", i.artist, t)
-                    if !p.next.is_empty() { button(mut v, "next-song", "Next song", .NextSong) }
-                    v.space()
-                }
-                if p.failed {
-                    v.space()
-                    let what = if p.song { "song" } else if a.item(p.item) is .Some(i) && i.kind == "Episode" { "episode" } else { "film" }
-                    say(mut v, "cannot", if p.missing { "This $what's file is missing" } else { "Can't play this" }, ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
-                    v.describe(0, ALERT)
-                    if p.missing {
-                        let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
-                        let why = wrap(mut v, "It may have been moved or deleted, or its drive isn't connected.", font, v.width() - 2.0 * SIDE, 4)
-                        v.col("why", ui.Box { w: .Fill, align: .Center }) { mut v => for n in 0..why.len() { say(mut v, "line-$n", why[n], ui.Style { font }) } }
-                    }
-                    button(mut v, "once more", "Try again", .PlayAgain)
-                    if a.reports() { button(mut v, "tell", BUTTON, .WriteReport) }
-                    v.space()
-                } else if p.waiting { {
-                    say(mut v, "wait", "Loading", ui.Style { color: .Some(t.text) })
-                    v.describe(0, STATUS)
-                } }
-                // One way to try again is enough.
-                if !p.failed { note(a, t, mut v) }
-                let lines = p.line.split("\n")
-                if !p.line.is_empty() { for i in 0..lines.len() { subtitle(mut v, "line$i", lines[i]) } }
-                if !p.failed { match p.choosing { .Sound => sounds(p, mut v), .Quality => qualities(a, mut v), .Nothing => {} } }
-                // It sticks out at the top of a box without any height, over the words, so that nothing moves for it.
-                v.col("peek", ui.Box { h: .Fixed(0.0), justify: .End }) { mut v =>
-                    if p.looked_at() is .Some(at) && shown && !p.failed && p.length > 0.0 { preview(a, at, mut v) }
-                }
-            }
-            if !p.failed { v.col("below", ui.Box { gap: 12.0, style: bar(shown, mut v) }) { mut v => controls(a, t, mut v) } }
+        // Keep the picture before Back in focus order. A disabled button mustn't pass a tap to it.
+        v.col("touch", ui.Box { h: .Fill }) { mut v =>
+            v.rect("film", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+            v.on_click(.Tap)
+            v.decorative()
+            if !p.failed { v.spacer("footer", .Fill, .Fixed(a.controls_height(v.width()))) }
         }
+        v.col("over", ui.Box { h: .Fill }) { mut v =>
+            v.col("above", ui.Box { style: bar(shown, true, mut v) }) { mut v => player_top(a, mut v) }
+            v.stack("between", ui.Box { h: .Fill }) { mut v =>
+                if shown {
+                    v.col("shades", ui.Box { h: .Fill }) { mut v =>
+                        soft_edge(mut v, "sky", true)
+                        v.space()
+                        if !p.failed { soft_edge(mut v, "ground", false) }
+                    }
+                }
+                player_middle(a, t, mut v)
+            }
+            if !p.failed { v.col("below", ui.Box { gap: ROW_GAP, style: bar(shown, false, mut v) }) { mut v => controls(a, t, mut v) } }
+        }
+    }
+}
+
+/// Messages, subtitles and previews go over the shades at either end of the picture.
+fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    let p = a.player
+    let shown = a.controls_shown()
+    v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 12.0, pad: ui.Insets.all(SIDE) }) { mut v =>
+        if p.song && !p.failed && a.item(p.item) is .Some(i) {
+            v.space()
+            heading(mut v, "album", i.album)
+            quiet(mut v, "artist", i.artist, t)
+            if !p.next.is_empty() { button(mut v, "next-song", "Next song", .NextSong) }
+            v.space()
+        }
+        if p.failed {
+            v.space()
+            let what = if p.song { "song" } else if a.item(p.item) is .Some(i) && i.kind == "Episode" { "episode" } else { "film" }
+            say(mut v, "cannot", if p.missing { "This $what's file is missing" } else { "Can't play this" }, ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+            v.describe(0, ALERT)
+            if p.missing {
+                let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
+                let why = wrap(mut v, "It may have been moved or deleted, or its drive isn't connected.", font, v.width() - 2.0 * SIDE, 4)
+                v.col("why", ui.Box { w: .Fill, align: .Center }) { mut v => for n in 0..why.len() { say(mut v, "line-$n", why[n], ui.Style { font }) } }
+            }
+            button(mut v, "once more", "Try again", .PlayAgain)
+            if a.reports() { button(mut v, "tell", BUTTON, .WriteReport) }
+            v.space()
+        } else if p.waiting { {
+            say(mut v, "wait", "Loading", ui.Style { color: .Some(t.text) })
+            v.describe(0, STATUS)
+        } }
+        // One way to try again is enough.
+        if !p.failed { note(a, t, mut v) }
+        // A preview grows upwards from just above the captions without displacing them.
+        v.col("peek", ui.Box { h: .Fixed(0.0), justify: .End }) { mut v =>
+            if p.looked_at() is .Some(at) && shown && !p.failed && p.length > 0.0 { preview(a, at, mut v) }
+        }
+        let lines = p.line.split("\n")
+        if !p.line.is_empty() { for i in 0..lines.len() { subtitle(mut v, "line$i", lines[i]) } }
+        if !p.failed { match p.choosing { .Sound => sounds(p, mut v), .Quality => qualities(a, mut v), .Nothing => {} } }
     }
 }
 
@@ -1009,8 +1047,26 @@ fn screen(p: Player, mut v: ui.View<Msg>) {
 
 /// Behind the controls, so they can be read over any picture. Out of the way they are too faint to
 /// see, but not gone: a screen reader and the Tab key still find them.
-fn bar(shown: bool, mut v: ui.View<Msg>) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.72 }), opacity: if shown { 1.0 } else { 0.004 }, pad: ui.Insets.xy(SIDE, 16.0) })
+fn bar(shown: bool, above: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+    let dark = paint(NIGHT_IN_FILM).with_alpha(0.94)
+    let light = dark.with_alpha(SHADE)
+    let fade = if above { ui.Gradient { from: dark, to: light, vertical: true } } else { ui.Gradient { from: light, to: dark, vertical: true } }
+    v.style(ui.Style { gradient: .Some(fade), opacity: if shown { 1.0 } else { 0.001 }, pad: ui.Insets.xy(SIDE, BAR_PAD) })
+}
+
+const NIGHT_IN_FILM: u32 = 0x020809
+const SHADE: f32 = 0.68
+
+/// Fade beyond the controls, so the time is still readable over a bright picture.
+fn soft_edge(mut v: ui.View<Msg>, key: str, above: bool) {
+    let ink = paint(NIGHT_IN_FILM).with_alpha(SHADE)
+    let clear = ink.with_alpha(0.0)
+    let fade = if above { ui.Gradient { from: ink, to: clear, vertical: true } } else { ui.Gradient { from: clear, to: ink, vertical: true } }
+    v.col(key, ui.Box { h: .Fixed(0.0), justify: if above { .Start } else { .End } }) { mut v =>
+        let h = std.num.min(v.height() * 0.14, 108.0)
+        v.rect("shade", ui.Box { h: .Fixed(h), style: v.style(ui.Style { gradient: .Some(fade) }) })
+        v.decorative()
+    }
 }
 
 fn subtitle(mut v: ui.View<Msg>, key: str, words: str) { on_black(mut v, key, words, 24.0) }
@@ -1050,58 +1106,75 @@ fn App.rates(a: App) -> Vec<i64> {
     for r in QUALITIES { if r < a.player.bitrate || r == a.likes.quality { out.push(r) } }
     out
 }
-fn quality(a: App, mut v: ui.View<Msg>) {
-    if a.rates().len() < 2 { return }
-    kind_button(mut v, "quality", "Quality", ui.kit.ButtonStyle { kind: if a.player.choosing is .Quality { .Primary } else { .Secondary } }, rate_name(a.likes.quality), .Qualities)
+/// Audio track and stream settings only take space when there is a choice.
+fn options(a: App, audio: bool, quality: bool, mut v: ui.View<Msg>) {
+    let p = a.player
+    if audio {
+        let now = ""
+        for t in p.tongues { if t.index == p.tongue { now = t.name.clone() } }
+        player_button(a, mut v, "audio", Sign { mark: TRACKS, name: "Audio", value: now, on: p.choosing == .Sound }, .Sounds)
+    }
+    if quality {
+        player_button(a, mut v, "quality", Sign { mark: QUALITY, name: "Quality", value: rate_name(a.likes.quality), on: p.choosing == .Quality }, .Qualities)
+    }
 }
 
-/// Opens that list, if there is anything to pick.
-fn tongue(p: Player, mut v: ui.View<Msg>) {
-    if p.tongues.len() < 2 { return }
-    let now = ""
-    for t in p.tongues { if t.index == p.tongue { now = t.name.clone() } }
-    kind_button(mut v, "audio", "Audio", ui.kit.ButtonStyle { kind: if p.choosing is .Sound { .Primary } else { .Secondary } }, now, .Sounds)
+const PACE: f32 = 58.0
+const CONTROL_GAP: f32 = 6.0
+
+/// Keep the transport together. Move sound and stream choices as a group.
+fn App.split_controls(a: App, wide: f32, audio: bool, quality: bool) -> bool {
+    let gap = CONTROL_GAP
+    let space = HIT + gap
+    let main = space * 2.0 + TRANSPORT + gap + (if a.host.quick { PACE + gap } else { 0.0 }) + (if a.player.song { 0.0 } else { space })
+    let rest = (if a.host.loud { space + LOUD_WIDTH + gap } else { 0.0 }) + (if audio { space } else { 0.0 }) + (if quality { space } else { 0.0 })
+    rest > 0.0 && main + rest > wide - SIDE * 2.0
+}
+
+const BAR_PAD: f32 = 12.0
+const ROW_GAP: f32 = 2.0
+
+/// Time line, transport and, when needed, a separate row of sound controls.
+fn App.controls_height(a: App, wide: f32) -> f32 {
+    let split = a.split_controls(wide, a.player.tongues.len() > 1, a.rates().len() > 1)
+    2.0 * BAR_PAD + HIT + ROW_GAP + TRANSPORT + (if split { ROW_GAP + HIT } else { 0.0 })
 }
 
 fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
-    // Beside the other buttons, or in a narrow window below them.
-    let wide = v.width() >= 720.0
+    let audio = p.tongues.len() > 1
+    let quality = a.rates().len() > 1
+    let gap = CONTROL_GAP
+    let split = a.split_controls(v.width(), audio, quality)
     let at = p.drag ?? p.at
     v.row("time", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         time(mut v, "now", clock(ticks(at)), t)
         slider(p, at, t, mut v)
         time(mut v, "length", clock(ticks(p.length)), t)
     }
-    v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        short_button(mut v, "less", "Back 10 seconds", "−10 s", .Skip(-SKIP))
-        button(mut v, "toggle", if p.going { "Pause" } else { "Play" }, .Toggle)
-        short_button(mut v, "more", "Forward 10 seconds", "+10 s", .Skip(SKIP))
-        if wide {
-            loudness(a, t, mut v)
-            swiftness(a, mut v)
-        }
-        v.space()
-        if wide {
-            tongue(p, mut v)
-            if !p.song { quality(a, mut v) }
-        }
-        if p.song { return }
-        let which = if p.track is .Some(i) && i < p.tracks.len() { p.tracks[i].name.clone() } else { "" }
-        kind_button(mut v, "subtitles", "Subtitles", ui.kit.ButtonStyle { disabled: p.tracks.is_empty(), kind: if p.track is .Some(_) { .Primary } else { .Secondary } }, which, .Subtitles)
-    }
-    if wide { return }
-    if a.host.loud { v.row("sound", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        loudness(a, t, mut v)
+    v.row("buttons", ui.Box { gap, align: .Center }) { mut v =>
+        player_button(a, mut v, "less", Sign { mark: REWIND, name: "Back 10 seconds" }, .Skip(-SKIP))
+        let toggle = if p.going { Sign { mark: HOLD, name: "Pause" } } else { Sign { mark: GO, name: "Play" } }
+        player_button(a, mut v, "toggle", toggle, .Toggle)
+        player_button(a, mut v, "more", Sign { mark: FORWARD, name: "Forward 10 seconds" }, .Skip(SKIP))
+        if !split { loudness(a, t, mut v) }
         v.space()
         swiftness(a, mut v)
-    } }
-    if a.host.loud && p.tongues.len() < 2 && a.rates().len() < 2 { return }
-    v.row("choose", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        v.space()
-        tongue(p, mut v)
-        quality(a, mut v)
-        if !a.host.loud { swiftness(a, mut v) }
+        if !split { options(a, audio, quality, mut v) }
+        // Reserve the place while waiting for the track list. Until then, "no tracks" is unknown.
+        if !p.song && !p.started && p.tracks.is_empty() {
+            v.spacer("tracks-pending", .Fixed(HIT), .Fixed(HIT))
+        } else if !p.song {
+            let which = if p.track is .Some(i) && i < p.tracks.len() { p.tracks[i].name.clone() } else { "" }
+            player_button(a, mut v, "subtitles", Sign { mark: CAPTIONS, name: "Subtitles", disabled: p.tracks.is_empty(), value: which, on: p.track.is_some() }, .Subtitles)
+        }
+    }
+    if split {
+        v.row("sound", ui.Box { gap, align: .Center }) { mut v =>
+            loudness(a, t, mut v)
+            v.space()
+            options(a, audio, quality, mut v)
+        }
     }
 }
 
@@ -1112,19 +1185,20 @@ pub const VOLUME: str = "Volume"
 fn swiftness(a: App, mut v: ui.View<Msg>) {
     if !a.host.quick { return }
     let now = times(a.likes.speed)
-    shown_button(mut v, "speed", "Speed", now, a.likes.speed != 1.0, now, .Faster { up: true, around: true })
+    player_button(a, mut v, "speed", Sign { mark: RATE, name: "Speed", value: now, on: a.likes.speed != 1.0 }, .Faster { up: true, around: true })
 }
 
 fn loudness(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     if !a.host.loud { return }
-    button(mut v, "mute", if a.muted { "Unmute" } else { "Mute" }, .Mute)
+    let speaker = if a.muted { Sign { mark: MUTED, name: "Unmute" } } else { Sign { mark: SPEAKER, name: "Mute" } }
+    player_button(a, mut v, "mute", speaker, .Mute)
     let level = a.volume()
-    v.stack("volume", ui.Box { w: .Fixed(LOUD_WIDTH), h: .Fixed(24.0) }) { mut v =>
+    v.stack("volume", ui.Box { w: .Fixed(LOUD_WIDTH), h: .Fixed(HIT) }) { mut v =>
         let owner = v.scope_id().child("level")
         v.button_box("level", VOLUME, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }), .Louder(LOUDER))
         v.describe(0, "${(level * 100.0 + 0.5).to_i64()}%")
         v.on_drag({ e: ui.DragEvent => if e.kind is .Cancel { .None } else { .Some(Msg.Volume { to: along(e), done: e.kind is .End }) } })
-        looks(LOUD_WIDTH, level.to_f32(), owner, t, mut v)
+        looks(LOUD_WIDTH, level.to_f32(), owner, t.text, v.is_hovered(owner), mut v)
     }
 }
 
@@ -1152,7 +1226,13 @@ fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let n = p.number(at)
     let each = p.across * p.down
     let picture = if p.count > 0 { p.picture(n / each) } else { Option<u32>.None }
-    let w = if picture is .Some(_) { std.num.min(std.num.min(PREVIEW, p.w.to_f32()), room) } else { std.num.min(TIME_ROOM, room) }
+    // On a short phone reserve room for the title, controls, time stamp and any captions.
+    let captions = if a.player.line.is_empty() { 0.0 } else { 48.0 * a.player.line.split("\n").len().to_f32() }
+    let high = std.num.max(44.0, v.height() - 128.0 - captions - a.controls_height(v.width()))
+    let w = if picture is .Some(_) {
+        let fit = high * p.w.to_f32() / std.num.max(p.h.to_f32(), 1.0)
+        std.num.min(std.num.min(PREVIEW, p.w.to_f32()), std.num.min(fit, room))
+    } else { std.num.min(TIME_ROOM, room) }
     let left = std.num.min(std.num.max(middle - w / 2.0, 0.0), room - w)
     v.row("preview", ui.Box { pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("both", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
@@ -1200,7 +1280,7 @@ fn slider(p: Player, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
     let width: f32 = if room > THUMB { room } else { THUMB }
     let part = if p.length > 0.0 { (at / p.length).to_f32() } else { 0.0 }
     let length = p.length
-    v.stack("slider", ui.Box { w: .Fixed(width), h: .Fixed(24.0) }) { mut v =>
+    v.stack("slider", ui.Box { w: .Fixed(width), h: .Fixed(HIT) }) { mut v =>
         let owner = v.scope_id().child("position")
         v.button_box("position", POSITION, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }), .Skip(SKIP))
         v.describe(0, clock(ticks(at)))
@@ -1215,19 +1295,26 @@ fn slider(p: Player, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
             let r = if across > 0.0 { std.num.min(std.num.max((e.x - THUMB / 2.0) / across, 0.0), 1.0) } else { 0.0 }
             match e.kind { .Move => .Send(Msg.Point(length * r.to_f64())), .Leave => .Send(Msg.Unpoint), _ => .Pass }
         })
-        looks(width, part, owner, t, mut v)
+        looks(width, part, owner, t.accent, p.over.is_some() || p.drag.is_some(), mut v)
     }
 }
 
 /// How a slider looks that is at `part`, from 0 to 1. `owner` is what has the focus.
-fn looks(width: f32, part: f32, owner: ui.Id, t: ui.Theme, mut v: ui.View<Msg>) {
-    let left = (width - THUMB) * std.num.min(std.num.max(part, 0.0), 1.0)
+fn looks(width: f32, part: f32, owner: ui.Id, ink: ui.Color, hot: bool, mut v: ui.View<Msg>) {
+    let h: f32 = if hot { 6.0 } else { 3.0 }
+    let size: f32 = if hot { THUMB } else { 10.0 }
+    let center = (width - THUMB) * std.num.min(std.num.max(part, 0.0), 1.0) + THUMB / 2.0
+    let white = paint(0xffffff)
     v.stack("looks", ui.Box.fill()) { mut v =>
         v.decorative()
-        v.col("rail", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("all", ui.Box { h: .Fixed(4.0), style: v.style(ui.Style { bg: .Some(t.text.with_alpha(0.3)), radius: 2.0 }) }) }
-        v.col("gone", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("part", ui.Box { w: .Fixed(left + THUMB / 2.0), h: .Fixed(4.0), style: v.style(ui.Style { bg: .Some(t.text), radius: 2.0 }) }) }
-        v.row("thumbs", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.rect("thumb", ui.Box { w: .Fixed(THUMB), h: .Fixed(THUMB), style: v.style(ui.Style { bg: .Some(t.text), corners: .Circle, focus_for: owner }) })
+        v.col("rail", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            v.rect("all", ui.Box { h: .Fixed(h), style: v.style(ui.Style { bg: .Some(white.with_alpha(0.34)), radius: h / 2.0 }) })
+        }
+        v.col("gone", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            v.rect("part", ui.Box { w: .Fixed(center), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(ink), radius: h / 2.0 }) })
+        }
+        v.row("thumbs", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: center - size / 2.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.rect("thumb", ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { bg: .Some(white), corners: .Circle, focus_for: owner }) })
         }
     }
 }

@@ -71,6 +71,15 @@ pub fn main() -> u8 {
     }
 }
 
+/// The app brings its letters along: beside itself where it is built, and in `share` where it is installed.
+priv fn our_letters() needs { std.sys.Fs, FilmScreen } {
+    let here = std.path.parent(std.sys.Fs.read_link("/proc/self/exe") ?? "") ?? ""
+    for up in ["$here/share", "${std.path.parent(here) ?? ""}/share"] {
+        let conf = "$up/peebee/font/fonts.conf"
+        if std.sys.Fs.exists(conf) ?? false { return FilmScreen.font(std.bytes.of_str(conf)) }
+    }
+}
+
 priv fn run(asked: Options) -> u8
     needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.sys.Dns, std.os.Libc, std.tasks.Tasks, ui.WindowHost, FilmScreen, ScreenMemory, peebee.film.JointHost, peebee.film.JointMemory, peebee.sound.Pulse }
     fails { std.sys.IoError, std.os.Errno }
@@ -85,6 +94,7 @@ priv fn run(asked: Options) -> u8
     // was there first, and then the server never hears where the film was left.
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
+    our_letters()
     let window = ui.Window.open(o.width, o.height, "Peebee", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !window.is_open() {
         std.sys.Stdio.eprintln("peebee: could not open a window. It needs a display and a Vulkan driver.")

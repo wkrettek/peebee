@@ -14,7 +14,8 @@ fn press(mut a: App, move m: Msg) { let _ = on(mut a, move m, ui.Cmds.new<Msg>()
 
 /// The one request `a` is making: its id, method, address, sign-in header and body.
 fn request(mut a: App) -> (u64, str, str, str, str) {
-    for d in a.take() { if d is .Fetch { id, method, url, auth, body } { return (id, method.clone(), url.clone(), auth.clone(), body.clone()) } }
+    // Whether a file is there is asked beside the rest.
+    for d in a.take() { if d is .Fetch { id, method, url, auth, body } && method != "HEAD" { return (id, method.clone(), url.clone(), auth.clone(), body.clone()) } }
     (0, "", "", "", "")
 }
 

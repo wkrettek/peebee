@@ -25,7 +25,7 @@ fn App.removed_person(mut a: App, id: str, status: u64) {
         a.come_back()
         a.enter()
         if status != 204 {
-            a.note = if status == 400 || status == 403 { "The server refused the removal" } else { "Check People before trying again" }
+            a.note = if status == 400 || status == 403 { "The server refused to remove this user" } else { "Check Users before trying again" }
         }
     } else if a.screen() is .People { a.ask_people() }
 }

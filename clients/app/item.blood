@@ -10,6 +10,8 @@ pub struct Item {
     /// Without the year.
     pub title: str
     pub kind: str, pub year: Option<i64> = .None
+    /// Only an item opened on its own has these. Keep whole libraries small.
+    credits: Option<std.Box<Credits>> = .None
     /// The running time, and where to go on from. A tick is a tenth of a microsecond.
     pub ticks: i64 = 0, pub position: i64 = 0
     pub played: bool = false, pub favourite: bool = false
@@ -25,6 +27,12 @@ pub struct Item {
     parts: i64 = 0
     /// The poster's path on the server, or empty. An episode has its show's.
     pub poster: str = ""
+    /// The wide picture behind its page, and the one of an episode in its show's list.
+    wide: str = "", still: str = ""
+    /// Where an episode is in its season.
+    number: Option<i64> = .None
+    /// Where an episode is in its show, as S1 E3.
+    spot: str = ""
     /// Whether this person may delete it, which only its own page says.
     deletes: bool = false
     /// How many of the same come before it in its list.
@@ -130,8 +138,45 @@ fn item_in(v: std.json.Value) -> Item {
     i.parts = number(v, "PartCount")
     // Twice as wide as it is drawn, for screens with small pixels.
     if !tag.is_empty() { i.poster = "/Items/$of/Images/Primary?tag=$tag" }
+    if i.kind == "Episode" {
+        if number(v, "IndexNumber") > 0 {
+            i.number = .Some(number(v, "IndexNumber"))
+            i.spot = episode_caption(i, number(v, "ParentIndexNumber"), number(v, "IndexNumber"))
+        }
+        if v.get_view("ImageTags") is .Some(tags) && !text(tags, "Primary").is_empty() { i.still = "/Items/${i.id}/Images/Primary?tag=${text(tags, "Primary")}&wide" }
+    }
+    let (from, first) = if first_of(v, "BackdropImageTags") is .Some(tag) { (i.id.clone(), tag) } else { (text(v, "ParentBackdropItemId"), first_of(v, "ParentBackdropImageTags") ?? "") }
+    if !from.is_empty() && !first.is_empty() { i.wide = "/Items/$from/Images/Backdrop/0?tag=$first" }
     if v.get_view("UserData") is .Some(u) { i.watch(u) }
     i
+}
+
+fn first_of(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(list) && list.at_view(0) is .Some(x) { x.as_str() } else { .None } }
+
+
+/// A file name may repeat the series and numbers already on the card. Keep its actual title.
+fn episode_caption(i: Item, season: i64, episode: i64) -> str {
+    let place = "S$season E$episode"
+    let s = if season < 10 { "0$season" } else { "$season" }
+    let e = if episode < 10 { "0$episode" } else { "$episode" }
+    let prefix = "${i.series} S${s}E$e"
+    if i.title == prefix || i.title.is_empty() { return place }
+    let start = "$prefix - "
+    let title = if i.title.starts_with(start) { i.title[start.len()..i.title.len()].trim() } else { i.title.clone() }
+    if title.is_empty() { place } else { "$place · $title" }
+}
+
+/// The same backdrop at two sizes. Only the larger one goes behind the page.
+fn Item.background(i: Item) -> str {
+    if i.wide.is_empty() { "" } else { "${i.wide}&fillWidth=1280&fillHeight=720&quality=80" }
+}
+
+/// Crop the still or the poster to the same wide shape when a backdrop is missing.
+fn Item.glimpse(i: Item) -> str {
+    if !i.wide.is_empty() { "${i.wide}&wide" }
+    else if !i.still.is_empty() { i.still.clone() }
+    else if !i.poster.is_empty() { "${i.poster}&wide" }
+    else { "" }
 }
 
 fn Item.watch(mut i: Item, u: std.json.Value) {
@@ -148,7 +193,9 @@ fn items_in(v: std.json.Value) -> Vec<Item> {
     if v.get_view("Items") is .Some(list) {
         for n in 0..list.len() { if list.at_view(n) is .Some(x) { out.push(item_in(x)) } }
     } else if !text(v, "Id").is_empty() {
-        out.push(item_in(v))
+        let i = item_in(v)
+        i.credits = .Some(std.Box.new(credits(v)))
+        out.push(i)
     } else {
         for n in 0..v.len() { if v.at_view(n) is .Some(x) { out.push(item_in(x)) } }
     }
@@ -256,7 +303,9 @@ fn App.enter(mut a: App) {
             a.ask_reports()
             a.ask_for("resume", "/UserItems/Resume?$user&limit=12&mediaTypes=Video")
             a.ask_for("next", "/Shows/NextUp?$user&limit=12&enableResumable=false")
-            a.ask_for("latest", "/Items/Latest?$user&limit=24")
+            // Jellyfin counts episodes here before it puts them together into shows, so one new season would fill 24.
+            a.ask_for("latest", "/Items/Latest?$user&limit=100")
+            a.ask_everything()
             if !a.search.value.trim().is_empty() {
                 a.found_for = ""
                 a.look()

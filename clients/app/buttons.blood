@@ -1,0 +1,88 @@
+/// Buttons that share a row or fill a form, on any screen.
+namespace peebee.app
+
+/// `Chosen` is one that was picked out of several, such as a filter. It isn't what to press next.
+@derive(Copy, Eq)
+enum ButtonTone { Quiet, Primary, Play, Resume, Chosen }
+
+const STRAWBERRY: u32 = 0xdd2144
+const WATCH_FONT: ui.Font = ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, .Center)
+
+/// A button of any size, with its words in the middle.
+fn action_button(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, h: f32, tone: ButtonTone, move msg: Msg) {
+    action_face(mut v, key, label, label, "", w, h, tone, move msg)
+}
+
+/// The button alone takes presses and focus, and keeps the full name and state for screen readers.
+/// On Linux a button which fills its place can leave its words in the corner. Center them separately.
+fn action_face(mut v: ui.View<Msg>, key: str, label: str, words: str, says: str, w: ui.Sizing, h: f32, tone: ButtonTone, move msg: Msg) {
+    let t = look()
+    let (face, ink, font) = match tone {
+        .Play => (paint(STRAWBERRY), paint(0xffffff), WATCH_FONT)
+        .Resume => (ui.Color.over_srgb(paint(PEANUT), paint(BREAD), 0.18), paint(INK), WATCH_FONT)
+        .Primary => (paint(PEANUT), paint(INK), if h >= FIELD_H { ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center) } else { BUTTON_FONT })
+        .Chosen => (paint(PLATE), paint(BREAD), BUTTON_FONT)
+        .Quiet => (t.surface, t.text, BUTTON_FONT)
+    }
+    let style = v.style(ui.Style {
+        bg: .Some(face), color: .Some(ui.Color.clear()), radius: if h >= FIELD_H && tone != .Quiet { 14.0 } else { ROUND }
+        border: .Some(if tone == .Quiet { t.border } else { face }), border_w: 1.0
+        hover_bg: .Some(ui.Color.over_srgb(face, if tone == .Play { paint(INK) } else { paint(BREAD) }, 0.09))
+        pressed_bg: .Some(ui.Color.over_srgb(face, if tone == .Quiet { paint(BREAD) } else { paint(INK) }, 0.18))
+        focus_for: v.scope_id().child(key).child("open")
+    })
+    // A library, song, genre or folder name can be wider than a line by itself.
+    let lines: Vec<str> = []
+    let height = h
+    if w is .Fixed(room) && width(mut v, words, font) > room - 4.0 {
+        lines = wrap(mut v, words, font, std.num.max(room - AROUND, room * 0.7), words.len() + 1)
+        height += (lines.len().to_f32() - 1.0) * (font.effective_pt() * 1.25).ceil()
+    }
+    v.stack(key, ui.Box { w, h: .Fixed(height) }) { mut v =>
+        v.button_box("open", label, .Fill, .Fill, style, move msg)
+        if !says.is_empty() { v.describe(0, says) }
+        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if lines.is_empty() {
+                say(mut v, "words", words, ui.Style { font, color: .Some(ink) })
+                v.decorative()
+            }
+            for n in 0..lines.len() {
+                say(mut v, "words-$n", lines[n], ui.Style { font, color: .Some(ink) })
+                v.decorative()
+            }
+        }
+    }
+}
+
+/// The index of the first label and the space for each button on this line, in order.
+struct ButtonRow { first: u64, gap: f32, widths: Vec<f32> }
+
+/// Pass the longer name for buttons which change when pressed. On a phone, fill the line
+/// by sharing the spare room evenly. Break only between buttons.
+fn action_rows(mut v: ui.View<Msg>, labels: Vec<str>, room: f32, fill: bool) -> Vec<ButtonRow> {
+    let gap: f32 = if fill { 8.0 } else { BESIDE }
+    let around: f32 = if fill { 16.0 } else { AROUND }
+    let out: Vec<ButtonRow> = []
+    let first: u64 = 0
+    while first < labels.len() {
+        let widths: Vec<f32> = []
+        let used: f32 = 0.0
+        for n in first..labels.len() {
+            let w = width(mut v, labels[n], BUTTON_FONT).ceil() + around
+            if n > first {
+                if used + gap + w > room { break }
+                used += gap
+            }
+            used += w
+            widths.push(w)
+        }
+        if fill {
+            let extra = std.num.max(0.0, room - used) / widths.len().to_f32()
+            for w in mut widths { w += extra }
+        }
+        let count = widths.len()
+        out.push(ButtonRow { first, gap, widths })
+        first += count
+    }
+    out
+}

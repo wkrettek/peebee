@@ -129,6 +129,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-805 | The same behind a proxy that the server wasn't told about | takes everyone to be at home | sees that they aren't | Nobody notices a setting that is missing |
 | DIFF-806 | Signing in again on a device that is signed in, at the most devices that someone may have | 403 | a new sign-in, and the old one ends | It isn't one more device |
 | DIFF-807 | Wrong passwords, for a user with `LoginAttemptsBeforeLockout` | switches the user off after so many | goes on as in DIFF-29, and the policy says -1 | Otherwise any stranger could lock someone out |
+| DIFF-1070 | A password that was set in a Jellyfin of long ago, and never changed | stays as it was kept then (PBKDF2 with SHA-1, 1,000 rounds), also after signing in | is kept as all others are from the first sign-in on | Whoever gets hold of the database guesses it several hundred times faster |
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
@@ -229,10 +230,10 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 
 | ID | Behaviour |
 |---|---|
-| MOVE-1 | Film, show, music and mixed libraries come along, even when no kind was set. Users keep their settings and the server keeps its ID. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
+| MOVE-1 | Film, show, music and mixed libraries come along, even when no kind was set. Users keep their settings and the server keeps its ID. Passwords still work, also those that Jellyfin has kept in its old way since long ago, and so do the sign-ins of apps, which take it for the same server. |
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
 | MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download, delete or sign in at all, or tell other people's devices what to do. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
-| MOVE-780 | Films, shows and episodes keep Jellyfin's descriptions, cast, genres and primary pictures from its standard metadata folder. They follow moved paths and apply when media appears in a later scan. Peebee keeps its own copy of the primary pictures. |
+| MOVE-780 | Films, shows and episodes keep what Jellyfin had looked up or somebody had entered there: titles, sort titles, years, dates, descriptions, cast, genres, studios, ratings, and primary pictures from its standard metadata folder. A film in several versions has it for whichever is played. They follow moved paths and apply when media appears in a later scan. An NFO file beside the media takes precedence. Peebee keeps its own copy of the primary pictures. |
 | MOVE-1070 | So are playlists and collections: their names, what is in them and in which order, who owns a playlist, and who else may see or change it. What isn't here comes back when it turns up. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
@@ -297,7 +298,7 @@ names, users and what anyone watches are never sent.
 | SYS-7407 | Programs that bring films, such as Radarr and Sonarr, can say where something came, changed or went (`/Library/Media/Updated`), with a user's token or an API key. Then the server looks there, also in a library that it doesn't watch (LIB-14). A place outside the libraries is passed over, and a body that says no place is 400. |
 | SYS-2900 | `peebee --report` prints what helps to find a fault, to send along with it: version and build, system, ffmpeg, the kind of each drive and the room left, how many films, users and devices there are, how long the server has run and how much memory it took, and what the log complained about in the last three days. It works while the server runs and when it doesn't start. No name of a film, file, folder, person or device is in it, no address and no token, and it isn't sent anywhere. |
 | SYS-2901 | When something keeps everybody waiting for longer than 100 ms, the log says for how long and which call it was, at most once in ten seconds, and the report lists the last of those. |
-| SYS-5300 | Whoever is signed in can report a fault from their app (`POST /Peebee/Report`): the server sends it to GitHub, as a ticket. What goes out is what they wrote, the version of the server and the app, and the report's own number. `POST /Peebee/Report/Preview` shows exactly that, and sends nothing. |
+| SYS-5300 | Whoever is signed in can send feedback from their app (`POST /Peebee/Report`): the server sends it to GitHub, as a ticket titled "Feedback" if the first line is empty. What goes out is what they wrote, the version of the server and the app, and the report's own number. `POST /Peebee/Report/Preview` shows exactly that, and sends nothing. |
 | SYS-5301 | Only if they tick it, technical details go too: what `peebee --report` prints (SYS-2900), what the app says of itself (system, screen, driver, page, player), and what kind of film it is about, by its codecs and size. They are gathered in that moment and not before. No name of a film, file, folder, person or device is in them, no address and no token. |
 | SYS-5302 | An administrator gives the server a GitHub token once, for everybody at home (`POST /Peebee/Report/Settings`), or takes it away. Only the server's user can read it on the disk. Nobody is told what it is, and it isn't in the database's copies, the log, a report, or the list of programs. It goes to GitHub and nowhere else, also when GitHub's answer leads elsewhere. |
 | SYS-5303 | Without a token the answer has the address of a ticket that is filled in, and so it has if GitHub doesn't take the token. If GitHub can't be reached, the app sends the report again later. It becomes one ticket, also if it had got there and only the answer was lost. |
@@ -882,19 +883,19 @@ For the clients that ask for a server. The web client comes from its own, so it 
 
 | ID | Behaviour |
 |---|---|
-| APP-40 | A server that nobody has set up shows "Welcome to Peebee" instead of the sign-in screen, with "Name", "Password", "Password again" and "Create account". The native client shows it once it knows the server's address and "Sign in" is pressed. |
+| APP-40 | A server that nobody has set up shows "Welcome to Peebee" instead of the sign-in screen, with "Name", "Password", "Confirm password" and "Create account". The native client shows it once it knows the server's address and "Sign in" is pressed. |
 | APP-41 | An empty name or password, or two passwords that differ, are said in words, and nothing is sent. |
 | APP-1240 | "Find a folder" takes a whole path too, for a folder that the server may read behind one that it may not. If a home folder is closed, the app says how to let Peebee through. |
 | APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
 | APP-44 | Administrators have "Add library" in Settings. Nobody else does. |
 | APP-42 | After that you are signed in and asked for your first library: whether it holds films, shows or music, its name, and its folder, which you choose by looking through the server's folders. "Back" leaves it for later. |
 | APP-792 | An administrator can choose Music when adding a library. The library is called Music unless they name it. They can open its albums from Home. An album opened during the scan refreshes when it finishes. |
-| APP-710 | In People an administrator can add someone with a name and a password. The new account is not an administrator. Its limits open at once so the administrator can choose the libraries before sharing the password. |
-| APP-713 | In People an administrator can remove someone else after confirming whose account will go. Cancel leaves it alone. Nobody can remove themselves or the last administrator who can sign in. Removing a person signs them out and leaves the media files alone. |
-| APP-800 | Administrators have "People" in Settings, which lists everybody with their limits in a few words. Nobody else has it. |
-| APP-801 | Pressing a name shows what that person may do, as switches that count at once: signing in, being an administrator, playing, downloading, using it away from home, and which libraries they see. Below is the highest rating, with a word about films without a known one. |
+| APP-710 | In Users, "Add user" lets an administrator create an account with a name and a password. The new account is not an administrator. Its limits open at once so the administrator can choose the libraries before sharing the password. |
+| APP-713 | In Users, "Remove user" lets an administrator remove another account after confirming whose account will go. Cancel leaves it alone. Nobody can remove themselves or the last administrator who can sign in. Removing a person signs them out and leaves the media files alone. |
+| APP-800 | Administrators have "Users" in Settings, which lists each name and access summary. Names, permissions and summaries wrap to fit the screen. Nobody else has it. |
+| APP-801 | Selecting a name opens Permissions. Switches take effect immediately for signing in, being an administrator, playing, downloading, using it away from home, and which libraries they see. Maximum age rating shows when unrated titles are hidden. |
 | APP-711 | Anyone signed in can change their password from Settings with the current one. The new password must match its confirmation. Other devices are signed out, this one stays signed in. |
-| APP-712 | In People an administrator can set a new password for someone else without the old one. It signs that person out everywhere. |
+| APP-712 | In Users an administrator can set a new password for someone else without the old one. It signs that person out everywhere. |
 | APP-802 | If a change wasn't saved, the app says so and shows what the server has. Nobody can switch themselves off, or stop being an administrator. |
 | APP-1310 | Only administrators have "Plugins" in Settings. They can see which plugins are installed, what each may do and whether it is on. They can enable or disable one. The app shows what the server saved, and says if the change failed. |
 | APP-1230 | If setting up stopped after the account was made, "Create account" with the same name and password goes on from there. With others, the sign-in screen follows and says so. |
@@ -907,21 +908,21 @@ The warning about privacy comes with that choice (see "Who can see what").
 
 | ID | Behaviour |
 |---|---|
-| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown, and an episode that was begun is only in the first. "Playlists" and "Collections" have a button as soon as there is one to see. |
+| APP-10 | Home has a button for each library, then "Continue watching", "Recently added" and "Everything". A row with nothing in it is not shown. "Continue watching" has what was begun, and after it the next episodes. An episode that was begun is in it once. "Recently added" takes a single row. "Playlists" and "Collections" have a button as soon as there is one to see. |
 | APP-1115 | "Playlists" and "Collections" list them by name. Opening one lists what is in it, in its own order, with a film as often as it is in there. It has an address in a browser, and "Back" returns to the others. There is nothing to sort or filter here. |
 | APP-1116 | "Play all" plays a playlist or a collection from its first film to its last, each from its beginning, and a full screen stays full. A show in it stands for all its episodes. After the last one, or after "Back", the list returns. |
 | APP-1117 | "Add to a list" on the page of a film or an episode shows the playlists that this person may change, and for administrators the collections, each with a tick if it is in there. Pressing one puts it in or takes it out at once, and a refusal brings the tick back and says so. A new playlist can be made there, with the film in it. Everybody here can see it, unless "Only I can see it" is on. |
 | APP-1118 | Who may delete a playlist or a collection has a button for it on its page. It asks once more, and then the others return. Only the list goes, and the films in it stay. |
 | APP-11 | Opening a film library lists every film, sorted by name. |
-| APP-790 | On the web a music library lists albums. An album shows its songs in track order. Play the album or start with a song. When a song ends the next one plays, and after the last the album is back. Back during a song stops it. |
+| APP-790 | A music library lists albums. An album shows its songs in track order. Play the album or start with a song. When a song ends the next one plays, and after the last the album is back. Back during a song stops it. |
 | APP-791 | Next song starts the following track at its beginning without leaving the player. It is offered only when another song remains in the album. Automatic advance keeps the same player open too. A film's saved quality limit does not apply to songs. |
 | APP-12 | Titles leave out the year from the folder name: "Red Tide", with 2019 shown separately. |
 | APP-13 | "Search" lists matches as you type: films and shows first, and episodes after them. With none, it says "Nothing found". |
-| APP-14 | A film's page shows its title, year and running time, with "Play", "Mark watched" and "Favourite". With a resume point it also has "Resume from 1:40". |
+| APP-14 | A film's page shows its title, year and running time, with "Play", "Mark watched" and "Favourite". With a resume point it also has "Resume from 1:40" and shows how far along it is. Films and episodes show the genres, a few lines of the plot and the main cast when the server has them. |
 | APP-15 | "Mark watched" and "Favourite" change at once to "Mark unwatched" and "Unfavourite", and the server agrees. |
-| APP-16 | A show's page lists its seasons and episodes in order. Choosing an episode opens its page. |
+| APP-16 | A show's page lists its seasons and episodes in order, each with its picture, number and running time, and with a tick and "Watched" or how far it is. Only the pictures near the window are fetched. Choosing an episode opens its page. |
 | APP-12207 | Above them, "Play" goes on with the show: with the episode begun last ("Resume from 1:40"), or the one after the last that was watched, or else the first. Its name is beside it. |
-| APP-17 | A film with a poster shows it. One without shows its title in the poster's place. In a list the title is under it too, because a poster can be a picture out of the film. For an episode that is its show, with the episode below. It is fetched as large as the screen shows it. |
+| APP-17 | A film with a poster shows it. One without shows its title in the poster's place. In a list the title is under it too, because a poster can be a picture out of the film. For an episode that is its show, with the episode below. It is fetched as large as the screen shows it. On a wide screen a film or episode uses the card’s picture until the larger poster arrives. Backdrops and episode stills keep their 16:9 shape. A full backdrop can be 1280 × 720. |
 | APP-18 | "Back" and the Escape key return to the previous screen. |
 
 ### Playing
@@ -930,33 +931,33 @@ The warning about privacy comes with that choice (see "Who can see what").
 |---|---|
 | APP-20 | "Play" fills the window with the film. The picture is really the film's, and the time moves forward. |
 | APP-1113 | "Sort" above a library orders it by name, date added, release date, length, when it was last watched, or at random, and either way round. The client keeps that for each library, also after it was closed. |
-| APP-1114 | "Filter" above a library shows only what is unwatched or watched, favourites, or some genres. With several genres, one of them is enough. While any of it is on, the button says how many there are, and "Show all" ends it. It is forgotten when the client closes, because films would seem lost. |
+| APP-1114 | "Filter" above a library shows only what is unwatched or watched, favourites, or some genres. With several genres, one of them is enough. While any of it is on, the button says how many there are, and "Show all" ends it. An empty result says "No matches". It is forgotten when the client closes, because films would seem lost. |
 | APP-21 | A file the client can't decode itself plays all the same, transcoded by the server. |
 | APP-22 | "Pause" stops the picture and the time. "Play" continues from the same place. The space bar does both. |
 | APP-23 | "Forward 10 seconds" and "Back 10 seconds", and the right and left arrow keys, move the time, and it keeps playing from there. |
 | APP-24 | "Resume from 1:40" starts there, within 2 s. |
-| APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place. The film's page then offers to resume, at once, also when the server is slow to answer. |
+| APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place, also of a film that was paused before it began. The film's page then offers to resume, at once, also when the server is slow to answer. |
 | APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
 | APP-1110 | At the end of an episode the next one of its show starts by itself, also when it is in the next season, and a full screen stays full. The first is marked watched. After the last one, or if the person turned this off (`EnableNextEpisodeAutoPlay`), the episode's page returns as in APP-26. |
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
-| APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |
+| APP-27 | "Subtitles" appears once the server has listed the tracks. It turns them on and off. The right line shows at the right time. |
 | APP-34952 | A film with several sound tracks has a button "Audio". It lists them by name and says which one is on. Pressing another one plays it, from the same place, and it is on again the next time. A film with one has no such button. |
 | APP-1112 | "Quality" lists "Original" and the sizes that are smaller than the film, from 20 Mbps to 420 kbps, and says which one is on. Another one goes on from the same place, made smaller by the server, and stays for the next films until "Original" is chosen. A film that is smaller than all of them has no such button. |
 | APP-34954 | A jump right after "Play", before the film's stream is there, plays from the new place. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
 | APP-5321 | If playback fails because the film's file is gone, it says so at once: "This film's file is missing", or the episode's or the song's, and that it may have been moved or deleted, or its drive isn't connected. Every other fault says "Can't play this". "Try again" is there as well, for when the drive is back. |
-| APP-5300 | "Something is wrong" is on every screen after signing in, in the player too, and on F8. A film pauses, one box asks "What went wrong?" and has the focus, and "Send" or Enter sends it, also empty. Then it says "Sent, thank you" with the number, and the film goes on where it was. Where reports can't be sent, or are switched off, there is no button. |
+| APP-5300 | "Give feedback" is available after signing in, including in Settings, in the player and on F8. A narrow button can say "Feedback" and keeps its full name for screen readers. A film pauses, one box asks "What happened, or what would you like?" and has the focus, and "Send" or Enter sends it, also empty. Then it says "Sent, thank you" with the number, and the film goes on where it was. Where reports can't be sent, or are switched off, there is no button. |
 | APP-5301 | "Add anonymous technical details" isn't ticked until somebody ticks it, and stays as it was the last time. Without it only the sentence and the version go out, and nothing is gathered. With it: the system, the screen, what draws, which kind of screen it is on, and what the player does. Never a name of a film, a file, a person or a computer, nor an address or a token. Nothing is asked or sent before a press, and "Show what is sent" shows all of it. |
 | APP-5302 | Without a line a report is kept, and sent once with the next start, under the same number, so that it can't become two. If the server can't send it itself, GitHub's page opens in the browser with everything filled in. Nothing else is ever opened. |
 | APP-5303 | When the Linux app has ended by itself, it offers a report at the next start, once. |
 | APP-5304 | An administrator can give the server a GitHub token there, change it and take it away, so that it sends reports by itself. The box shows dots, the app forgets the token at once, and nobody else has that button. |
-| APP-5305 | At a Jellyfin, the app makes the preview and opens a filled-in GitHub ticket itself. The person submits it there. The server gets neither the report nor a token, and only ticking the box adds details about the app. |
+| APP-5305 | At a Jellyfin, the app makes the preview and opens a filled-in GitHub ticket itself. The person submits it there. With no message the title is "Feedback". The server gets neither the report nor a token, and only ticking the box adds details about the app. |
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |
 | APP-1191 | A film that says it has to be turned, as phones save them, is upright in our own player. |
 | APP-4790 | Without a Vulkan driver the Linux app says that it needs one, and ends. It doesn't crash. |
 | APP-4970 | The desktop's menu starts the Linux app from `~/.local/bin`, also where that isn't on the desktop's `PATH`, as on Arch. If the app can't start, or ends with a fault, a notification says how to find out why. |
-| APP-29 | The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
-| APP-760 | While the slider is dragged, a small picture above it shows the film at that place. The film itself stays where it is until the pointer lets go. |
+| APP-29 | The controls sit over soft dark edges. Each symbol has a name on hover and for screen readers. The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
+| APP-760 | The time line grows when pointed at or dragged. Its whole band, at least 40 points high, seeks without pausing. While the slider is dragged, a small picture above it shows the film at that place. The film itself stays where it is until the pointer lets go. |
 | APP-1690 | Pointing at the time line, without pressing, shows that place above it: the picture and the time. It follows the pointer and goes when the pointer does. Nothing else on the screen moves. |
 | APP-1691 | A jump of 10 seconds, with a key or a button, shows the picture and the time of the place it goes to, for as long as the controls stay. |
 | APP-1692 | Until the server has made the pictures, and for a film that has none, there is the time alone. Pictures around the place where the film starts are asked for once it plays, and the next ones when the pointer comes near them, but not those that it only flies over. |
@@ -971,7 +972,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-31 | Every control has a name and a role that a screen reader can read. |
 | APP-32 | It is usable from 480 × 640 to 1920 × 1080: no control is cut off or out of reach. |
 | APP-33 | However long a list is, the Tab key reaches all of it, and the list moves along so that the focused control is in view. "Back" returns the focus to the control that was used to leave. |
-| APP-34 | Words on controls are never squeezed. Controls that don't fit beside each other go on another line, and a name too long for the window ends in "…", but not for a screen reader. |
+| APP-34 | Keep the whole label on a button. Move buttons that do not fit to the next row. If one label is wider than the window, wrap it inside the button and keep its full name for screen readers. A page title that cannot fit beside Back moves below the controls. |
 | APP-35 | A screen reader is told when something goes wrong or a search finds nothing, without having to look for it. |
 | APP-36 | In a list, the arrow keys move the focus to the film above, below or beside it, across the headings between rows, as in Jellyfin's TV layout. End and Home scroll to the end and the start and leave the focus where it is, as in both its layouts. The next arrow or Tab goes on from there and brings it back into view. In the search box these keys move the caret. |
 
@@ -1009,11 +1010,11 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-57 | In the player, a tap brings the controls back. |
 | APP-58 | The box to type in next has the focus by itself: the first empty one when a screen that asks who you are opens, and the password after a wrong one. Enter goes on to an empty password, and otherwise signs in. |
 | APP-59 | After signing in you are where you wanted to be: at the page whose address you opened, or where you were when the sign-in ended. Someone else who signs in there starts at Home, and so does everyone after "Sign out". |
-| APP-1220 | In the player, K does what the space bar does, and J and L what the left and right arrow keys do. A click on the film pauses it, and another goes on. |
+| APP-1220 | In the player, K does what the space bar does, and J and L what the left and right arrow keys do. A click on the film pauses it, and another goes on. Tab goes straight to the controls, skipping the film in both directions. |
 | APP-1221 | "Full screen", F, or a double click on the film fills the screen, and the same or Escape ends that. Leaving the film ends it too. A double click leaves the film playing, or paused, as it was. |
 | APP-1222 | On a touch screen, a tap while the controls are hidden only shows them, whatever is under the finger. |
 | APP-1223 | The player has "Mute" and "Volume". M and the up and down arrow keys do the same. The next film is as loud as the last, also after closing the client, which then never starts muted. Where only the device itself sets the volume, as on an iPhone, neither is there. |
-| APP-1224 | Subtitles that were on are on again when you go on with a film. Another film starts with them too, if it has any in that language. Once turned off, they stay off, unless the rules for a film's start (TRACK-3) say otherwise. |
+| APP-1224 | Subtitles that were on are on again when you go on with a film. Another film starts with them too, if it has any in that language. If a film has none, the disabled button leaves that choice alone. Once turned off, they stay off, unless the rules for a film's start (TRACK-3) say otherwise. |
 | APP-1225 | The desktop, the lock screen and a headset know what plays: its name, its show, its poster, how long it is and where it is. Their buttons and the keyboard's media keys pause it, go on, move it and stop it. Without a film, Peebee isn't among the things that play. On Linux this is MPRIS, and in a browser its media session. |
 | APP-1990 | Below "Can't play this" is "Try again", which goes on from where the film was. The connection may only have been gone for a moment. |
 | APP-1991 | When part of a screen can't be had, the app says so until it is there, and "Try again" asks for all that is missing. However late or in whatever order answers come, the screen ends up showing what the server has. |
@@ -1027,17 +1028,20 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12203 | A library of 100,000 films opens too: a client takes its list compressed, however long it is. Connections are used again, not opened for each request. |
 | APP-12204 | Posters are kept on the disk, so the next start fetches only what is new. The Linux client throws them away when somebody signs out. |
 | APP-12205 | Previews for seeking that the server takes long to make keep nothing else waiting. When a film is left, they aren't waited for any more. |
-| APP-12206 | What most people want on a screen is its one bright button: "Sign in", "Create account", "Add library" once a folder is chosen, and on a film's page "Play", or "Resume" if it was begun. |
-| APP-5320 | Home begins with what there is to watch. All that isn't watching is behind one button there, "Settings": changing the password and signing out, and for administrators the people, a new library and the plugins. |
+| APP-12206 | The main button stands out on each screen. It is "Sign in", "Create account", "Add library" once a folder is chosen, or a strawberry red "Play" with white letters on a film or episode. For a film or episode already begun, "Resume" is gold, "Play" is secondary and the bar shows progress in red. Each action's words are centered and shown in full. Whole buttons move to the next line when needed. |
+| APP-12208 | In "Continue watching", one press on the picture goes on playing where it was left. The name below it opens the page, and beside that is how much is left ("42 min left"). The picture is named "Resume" or "Play" with the full title. Episode captions show the series and episode number once. |
+| APP-12209 | "Everything" has all films and shows, A to Z, and can be sorted and filtered like a library. |
+| APP-5320 | Home has one "Settings" button. "Account" shows the signed-in name, "Change password" and "Sign out". Only administrators see "Server" with "Users", "Add library" and "Plugins". |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-5160 | A film in several files (VER-7) plays them one after the other, in one go, also within a list, and a full screen stays full. Its page has a button for each later part, "Play part 2", or "Resume part 2 from 1:00" for whoever stopped in it. |
+| APP-5317 | A library lists its films and shows themselves, also those in folders of folders such as `Films/Marvel/Iron (2008)`, and not the folders. That is so at a real Jellyfin too, which lists the folders unless it is asked otherwise. |
 | APP-3490 | After a jump, our own player shows exactly the picture that belongs to the new time, in any kind of film. Until it comes, one from the nearest full picture before it may show, and none from anywhere else. |
 | APP-3491 | Of many jumps in a hurry, the last one counts in our own player. Once a picture of it was there, none of an earlier jump comes. |
 | APP-3492 | While an arrow key is held, the picture of our own player moves along, also when each jump takes longer than the key needs to come again. Once it is let go, the picture of the last place comes. |
 | APP-3493 | While the film is paused, our own player begins the jump as soon as the slider is pressed, and shows it when it is let go. Until then the picture stays. Let go somewhere else, it goes there. |
 | APP-3494 | While a film plays, our own player shows each of its pictures once, whole, in its turn and when it is due. |
-| APP-3495 | What our own player can't show, such as a screen recording in 4:4:4, plays converted instead. The screen never just stays black. |
+| APP-3495 | What our own player can't show, such as a screen recording in 4:4:4, plays converted instead. The screen never just stays black. Jumps work in it, with a real Jellyfin too. |
 | APP-4730 | Once a film's page has been open for 300 ms, our own player gets the film ready, up to the first picture that Play will show. Nothing is seen or heard of it, the server isn't told that anything plays, and it needn't convert anything. Leaving the page ends it, also while the server keeps it waiting, and the next film plays as ever. |
 | APP-3497 | When the server goes away while a film plays, our own player plays on, picture by picture, as far as the film is loaded. Then it says "Loading", and goes on by itself from there when the server is back. Meanwhile a jump to a part that is loaded shows it at once, and pause works. |
 | APP-3515 | Our own player shows a film to its very last picture, and leaves out none of the last ones. |

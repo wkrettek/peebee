@@ -1,0 +1,254 @@
+/// The head of a page: the poster and the words of a film, an episode, a show or an album.
+namespace peebee.app
+
+/// The extra information in the answer for just one film. No extra call for this, or copying
+/// a plot for every film when the library opens.
+@derive(Eq, Show)
+struct Credits { plot: str = "", genres: str = "", cast: str = "", director: str = "" }
+
+fn credits(v: std.json.Value) -> Credits {
+    let out = Credits {}
+    let plot = text(v, "Overview")
+    if !plot.is_empty() {
+        let end = plot.floor_char_boundary(std.num.min(plot.len(), 1600))
+        out.plot = plain(plot[0..end]).replace("\n", " ").replace("\r", " ")
+    }
+    if v.get_view("Genres") is .Some(list) {
+        let names: Vec<str> = []
+        for n in 0..std.num.min(list.len(), 3) {
+            if list.at_view(n) is .Some(x) && x.as_str() is .Some(name) && !name.is_empty() { names.push(name) }
+        }
+        out.genres = std.text.join(names, ", ")
+    }
+    if v.get_view("People") is .Some(list) {
+        let names: Vec<str> = []
+        for n in 0..list.len() {
+            let .Some(p) = list.at_view(n) else { continue }
+            let kind = text(p, "Type")
+            if kind == "Director" && out.director.is_empty() { out.director = text(p, "Name") }
+            if kind == "Actor" && names.len() < 4 && !text(p, "Name").is_empty() { names.push(text(p, "Name")) }
+            if names.len() == 4 && !out.director.is_empty() { break }
+        }
+        out.cast = std.text.join(names, ", ")
+    }
+    out
+}
+
+const COVER_W: f32 = 268.0
+fn large_cover(w: f32, h: f32) -> bool { w >= 900.0 && h >= 540.0 }
+
+/// On a phone the poster is above the title. Keep Play in the same place as the plot and credits arrive.
+fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
+    let landscape = v.width() >= 520.0 && v.height() < 480.0
+    let wide = v.width() >= 640.0 || landscape
+    let large = large_cover(v.width(), v.height()) && i.kind is "Movie" | "Episode" | "Series"
+    let room = std.num.min(v.width() - 2.0 * EDGE, 980.0)
+    let sides = (v.width() - 2.0 * EDGE - room) / 2.0
+    let list = i.kind is "Series" | "MusicAlbum"
+    let above = if wide && !list { std.num.max((v.height() - 540.0) * 0.38, 0.0) } else { 0.0 }
+    let tint = ui.Color.over_srgb(t.bg, paint(PLATE), 0.24)
+    let behind = a.pictures.get_cloned(i.background())
+    // In a browser that picture is under the canvas, so nothing may be painted over it here.
+    let page = v.style(if !(behind is .Some(.Here(_))) { ui.Style { gradient: .Some(ui.Gradient { from: tint, to: t.bg, vertical: true }) } } else { ui.Style { bg: .Some(if a.host.overlays { ui.Color.clear() } else { t.bg }) } })
+    v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
+        if behind is .Some(.Here(picture)) { backdrop(picture, a.host.overlays, t, mut v) }
+        v.col("over", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(EDGE) }) { mut v =>
+            top(a, "", mut v)
+            note(a, t, mut v)
+            v.scroll("episodes", ui.Box { h: .Fill, gap: 20.0, pad: ui.Insets.xy(sides, 0.0) }) { mut v =>
+                if above > 0.0 { v.spacer("above", .Fill, .Fixed(above)) }
+                if wide {
+                    // The episodes shouldn't be far down.
+                    let w = if large && !list { COVER_W } else if large { 200.0 } else if landscape { 120.0 } else { CARD_W }
+                    let gap: f32 = if large { 44.0 } else if landscape { 20.0 } else { 28.0 }
+                    v.row("film", ui.Box { gap, pad: ui.Insets.xy(0.0, if landscape { 4.0 } else { 12.0 }) }) { mut v =>
+                        jacket(a, i, w, t, mut v)
+                        about_film(a, i, room - w - gap, true, t, mut v)
+                    }
+                } else {
+                    let short = v.height() < 620.0
+                    v.col("film", ui.Box { gap: if short { 12.0 } else { 18.0 }, align: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+                        jacket(a, i, if short { 120.0 } else { CARD_W }, t, mut v)
+                        about_film(a, i, room, false, t, mut v)
+                    }
+                }
+                parts(a, i, room, t, mut v)
+            }
+        }
+    }
+}
+
+/// Give a film without a poster a cover in the colours of the icon.
+fn jacket(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let h = 1.5 * w
+    let cover = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: paint(PLATE), to: t.surface, vertical: true })
+        radius: ROUND, clip_children: true, shadow_blur: 20.0, shadow_dy: 7.0, shadow_alpha: 0.35
+    })
+    v.stack("cover", ui.Box { w: .Fixed(w), h: .Fixed(h), style: cover }) { mut v =>
+        if poster(a, i.poster, w, h, mut v) {
+            v.text_box("name", "Poster of ${i.title}", .Fixed(w), .Fixed(h), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+            v.describe(0, PICTURE)
+            return
+        }
+        let cream = paint(BREAD)
+        v.col("sun", ui.Box { align: .Center }) { mut v =>
+            v.spacer("sky", .Fill, .Fixed(w * 0.18))
+            v.rect("light", ui.Box { w: .Fixed(w * 0.54), h: .Fixed(w * 0.54), style: v.style(ui.Style { bg: .Some(cream), corners: .Circle }) })
+        }
+        v.col("land", ui.Box { h: .Fill }) { mut v =>
+            v.spacer("above", .Fill, .Fixed(w * 0.57))
+            v.rect("gold", ui.Box { h: .Fixed(w * 0.06), style: v.style(ui.Style { bg: .Some(paint(PEANUT_IN)) }) })
+            v.rect("red", ui.Box { h: .Fixed(w * 0.06), style: v.style(ui.Style { bg: .Some(paint(JELLY)) }) })
+            let sea = v.style(ui.Style { gradient: .Some(ui.Gradient { from: t.surface, to: t.bg, vertical: true }) })
+            v.col("title", ui.Box { h: .Fill, align: .Center, justify: .Center, style: sea }) { mut v =>
+                let font = ui.Font.sized(w * 0.12, ui.FACE_SEMIBOLD)
+                let words = wrap(mut v, i.title, font, w * 0.86, 4)
+                for n in 0..words.len() {
+                    say(mut v, "word-$n", words[n], ui.Style { font, color: .Some(cream) })
+                    v.decorative()
+                }
+            }
+        }
+    }
+}
+
+/// A heading may take several lines. A screen reader gets the whole title, even if it is cut short.
+fn film_title(title: str, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(if large_cover(v.width(), v.height()) { 46.0 } else { 32.0 }, ui.FACE_BOLD)
+    let lines = wrap(mut v, title, font, room, 3)
+    v.col("title", ui.Box { align }) { mut v =>
+        if lines.len() > 1 {
+            v.text_box("whole", title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+            v.describe(0, HEADING)
+        }
+        for n in 0..lines.len() {
+            say(mut v, "line-$n", lines[n], ui.Style { font, color: .Some(t.text) })
+            if lines.len() > 1 { v.decorative() } else { v.describe(0, HEADING) }
+        }
+    }
+}
+
+fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.View<Msg>) {
+    let align: ui.Align = if wide { .Start } else { .Center }
+    let gap: f32 = if v.height() < 620.0 { 10.0 } else { 18.0 }
+    let facts: Vec<str> = []
+    let source: Vec<str> = []
+    if !i.series.is_empty() { source.push(i.series.clone()) }
+    if !i.season.is_empty() { source.push(i.season.clone()) }
+    if i.kind == "Episode" && i.number is .Some(n) { source.push("Episode $n") }
+    if !i.artist.is_empty() { source.push(i.artist.clone()) }
+    if i.year is .Some(y) { facts.push("$y") }
+    if i.ticks > 0 && i.kind != "Series" { facts.push(length(i.ticks)) }
+    if i.credits is .Some(c) && !c.view().genres.is_empty() { facts.push(c.view().genres.clone()) }
+    v.col("about", ui.Box { gap, align }) { mut v =>
+        v.col("head", ui.Box { gap: 5.0, align }) { mut v =>
+            let kind = if !source.is_empty() { std.text.join(source, " · ") } else if i.kind == "Episode" { "EPISODE" } else if i.kind == "Series" { "SHOW" } else if i.kind == "MusicAlbum" { "ALBUM" } else { "MOVIE" }
+            let label = ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+            say(mut v, "kind", wrap(mut v, kind, label, room, 1)[0], ui.Style { font: label, color: .Some(t.muted) })
+            film_title(i.title, room, align, t, mut v)
+            if !facts.is_empty() {
+                let small = ui.Font.sized(15.0, ui.FACE_MEDIUM)
+                let words = wrap(mut v, std.text.join(facts, " · "), small, room, 2)
+                for n in 0..words.len() { say(mut v, "facts-$n", words[n], ui.Style { font: small, color: .Some(t.muted) }) }
+            }
+        }
+        if i.position > 0 && i.ticks > 0 {
+            let done = room * std.num.min(1.0, i.position.to_f32() / i.ticks.to_f32())
+            v.stack("progress", ui.Box { h: .Fixed(5.0) }) { mut v =>
+                v.rect("all", ui.Box { h: .Fill, style: v.style(ui.Style { radius: 2.5, bg: .Some(t.text.with_alpha(0.16)) }) })
+                v.rect("done", ui.Box { w: .Fixed(done), h: .Fill, style: v.style(ui.Style { radius: 2.5, bg: .Some(t.accent) }) })
+            }
+        }
+        if i.kind == "Series" { next(a, i.id, room, t, mut v) } else if i.kind != "MusicAlbum" || !a.music { actions(a, i, room, wide && room >= 400.0, t, mut v) }
+        if i.credits is .Some(c) { description(c.view(), room, align, t, mut v) }
+    }
+}
+
+fn description(c: Credits, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.View<Msg>) {
+    if !c.plot.is_empty() {
+        let font = ui.Font.sized(17.0, ui.FACE_REGULAR)
+        let words = wrap(mut v, c.plot, font, room, 80)
+        v.col("plot", ui.Box { gap: 3.0, align }) { mut v =>
+            for n in 0..words.len() { say(mut v, "line-$n", words[n], ui.Style { font, color: .Some(t.text) }) }
+        }
+    }
+    if !c.cast.is_empty() || !c.director.is_empty() {
+        let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
+        v.col("credits", ui.Box { gap: 5.0, align }) { mut v =>
+            for (who, names) in [("Starring", c.cast.clone()), ("Directed by", c.director.clone())] {
+                if names.is_empty() { continue }
+                let words = wrap(mut v, "$who   $names", font, room, 12)
+                for n in 0..words.len() { say(mut v, "$who-$n", words[n], ui.Style { font, color: .Some(t.muted) }) }
+            }
+        }
+    }
+}
+
+/// The first line is for watching. A long time can put Play on the next line.
+fn actions(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.View<Msg>) {
+    let resume = i.position > 0
+    // When a place has just been lost, use the space beside Play to get it back.
+    let undo = !wide && !resume && a.lost is .Some(l) && l.id == i.id
+    let title = if resume { "Resume from ${clock(i.position)}" } else { "Play" }
+    let gap: f32 = if wide { BESIDE } else { 8.0 }
+    let play: f32 = 76.0
+    let need = width(mut v, title, WATCH_FONT).ceil() + (if wide { AROUND } else { 20.0 })
+    let split = resume && need + gap + play > room
+    let available = if undo || resume && !split { room - play - gap } else { room }
+    let first = if wide { std.num.min(available, std.num.max(need, if resume { 212.0 } else { 176.0 })) } else { available }
+    v.col("actions", ui.Box { gap: 10.0 }) { mut v =>
+        v.row("watch", ui.Box { gap }) { mut v =>
+            action_button(mut v, if resume { "resume" } else { "play" }, title, .Fixed(first), FIELD_H, if resume { .Resume } else { .Play }, .Play { id: i.id.clone(), from: i.position })
+            if resume && !split { action_button(mut v, "play", "Play", .Fixed(play), FIELD_H, .Quiet, .Play { id: i.id.clone(), from: 0 }) }
+            if undo { action_button(mut v, "undo", "Undo", .Fixed(play), FIELD_H, .Quiet, .Undo) }
+        }
+        if split { action_button(mut v, "play", "Play", .Fill, FIELD_H, .Quiet, .Play { id: i.id.clone(), from: 0 }) }
+        if a.lost is .Some(l) && l.id == i.id {
+            if undo {
+                v.col("lost", ui.Box { align: .Center }) { mut v =>
+                    say(mut v, "words", l.words, ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+                    v.describe(0, STATUS)
+                }
+            } else if room < 440.0 { v.col("lost", ui.Box { gap: 8.0, align: .Center }) { mut v => way_back(l, t, mut v) } }
+            else { v.row("lost", ui.Box { gap: BESIDE, align: .Center }) { mut v => way_back(l, t, mut v) } }
+        }
+        if a.shelf("parts/${i.id}") is .Some(s) { further_parts(s.items, room, mut v) }
+        library_buttons(i, room, wide, mut v)
+    }
+}
+
+/// Reserve the longer of each pair so toggling a button never moves its neighbours.
+/// On a phone divide the spare room evenly between the buttons on each line.
+fn library_buttons(i: Item, room: f32, wide: bool, mut v: ui.View<Msg>) {
+    let labels: Vec<str> = [if i.played { "Mark unwatched" } else { "Mark watched" }, if i.favourite { "Unfavourite" } else { "Favourite" }, "Add to a list"]
+    let rows = action_rows(mut v, ["Mark unwatched", "Unfavourite", "Add to a list"], room, !wide)
+    for row in rows {
+        v.row_ix(row.first, ui.Box { gap: row.gap }) { mut v =>
+            for n in 0..row.widths.len() {
+                let b = row.first + n
+                let key = if b == 0 { "played" } else if b == 1 { "favourite" } else { "lists" }
+                let click: Msg = match b {
+                    0 => .Flip { id: i.id.clone(), what: .Played }
+                    1 => .Flip { id: i.id.clone(), what: .Favourite }
+                    _ => .Lists(i.id.clone())
+                }
+                action_button(mut v, key, labels[b], .Fixed(row.widths[n]), if wide { TALL } else { 44.0 }, .Quiet, move click)
+            }
+        }
+    }
+}
+
+/// The other files of a film that is in several. Each goes on from its own place.
+fn further_parts(all: Vec<Item>, room: f32, mut v: ui.View<Msg>) {
+    let labels: Vec<str> = []
+    for n in 0..all.len() { labels.push(if all[n].position > 0 { "Resume part ${n + 2} from ${clock(all[n].position)}" } else { "Play part ${n + 2}" }) }
+    let lines = on_lines(mut v, labels, room)
+    v.col("parts", ui.Box { gap: 8.0 }) { mut v =>
+        for n in 0..lines.len() {
+            v.row_ix(n, ui.Box { gap: BESIDE }) { mut v =>
+                for b in lines[n].0..lines[n].1 { button(mut v, all[b].id, labels[b], .Play { id: all[b].id.clone(), from: all[b].position }) }
+            }
+        }
+    }
+}

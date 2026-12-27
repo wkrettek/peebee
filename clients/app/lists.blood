@@ -47,7 +47,10 @@ fn list_actions(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     let .Some(s) = a.shelf("library/$id") else { return }
     let full = !s.items.is_empty()
     if full || mine { v.row("list-actions", ui.Box { gap: BESIDE }) { mut v =>
-        if full { button(mut v, "all", "Play all", .PlayAll(id.clone())) }
+        if full {
+            let w = button_width(mut v, "Play all") + 16.0
+            action_button(mut v, "all", "Play all", .Fixed(w), TALL, .Play, .PlayAll(id.clone()))
+        }
         if mine { button(mut v, "ask", "Delete $name", .AskDelete(id.clone())) }
     } }
 }
@@ -225,18 +228,27 @@ fn App.make_list(mut a: App) {
 fn new_list_box() -> ui.Id { ui.key("in-lists").child("form").child("name") }
 
 fn in_lists(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
-    v.col("in-lists", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
+    v.col("in-lists", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: page }) { mut v =>
         top(a, if a.item(id) is .Some(i) { "Lists for ${i.title}" } else { "Lists" }, mut v)
         note(a, t, mut v)
-        v.col("form", ui.Box { max_w: 340.0, gap: 8.0 }) { mut v =>
+        v.col("form", ui.Box { max_w: SHEET, gap: 8.0 }) { mut v =>
             caption(mut v, "name-is", "New playlist", t)
             v.text_field("name", "New playlist", a.list_name, field(a.list_name, t, mut v), { move c => .ListName(move c) })
             tick(mut v, "mine", "Only I can see it", a.only_mine, t, .OnlyMine)
             button(mut v, "make", "Make playlist", .MakeList)
             if a.here == new_list_box() { v.key(.Enter, ui.Mods {}, .MakeList) }
         }
-        v.scroll("lists", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+        v.scroll("lists", ui.Box { h: .Fill }) { mut v => v.col("in", MIDDLE) { mut v =>
+            if a.choice.any({ c => c.known }) { section(mut v, "yours", "Your lists", t) }
             for c in a.choice { if c.known { tick(mut v, c.id, if c.kind is .Collection { "${c.name} (collection)" } else { c.name }, c.has, t, .InList(c.id.clone())) } }
-        }
+        } }
     }
+}
+
+/// What an empty library or list says.
+fn App.nothing(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let words = if a.part(id).count() > 0 { "No matches" }
+        else if a.lists.contains(id) || !a.sorts(id) { "Empty list" }
+        else { "Empty library" }
+    empty(mut v, words, "", t)
 }

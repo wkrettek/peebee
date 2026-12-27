@@ -7,6 +7,8 @@ pub struct File {
     pub title: str = "", pub year: Option<i64> = .None, pub plot: str = ""
     // Older saved notes lack credits. Read those files again on the next scan.
     pub credits: Option<Credits> = .None
+    /// What came along from Jellyfin besides. A real file has none.
+    pub more: Vec<peebee.edits.Kept> = []
 }
 
 @derive(std.Json, Eq)

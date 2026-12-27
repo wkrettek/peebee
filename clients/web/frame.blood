@@ -124,6 +124,15 @@ pub fn app_playing(handle: u64) -> u32 {
     s.out.len().to_u32()
 }
 
+/// The lines of one player symbol. The page asks once for each one it needs.
+@export("app_mark")
+pub fn app_mark(handle: u64, number: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.out = std.json.encode<Vec<Vec<f32>>>(peebee.app.player_mark(number))
+    s.out.len().to_u32()
+}
+
 /// Copies out what the last of the calls above readied.
 @export("app_read")
 pub fn app_read(handle: u64, mut out: [u8]) -> u32 {

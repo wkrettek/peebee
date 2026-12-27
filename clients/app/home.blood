@@ -1,0 +1,318 @@
+/// The first screen: what to go on with, what is new, and everything there is.
+namespace peebee.app
+
+/// The pictures of what to go on with are at least this wide.
+const WIDE_MIN: f32 = 264.0
+/// What stands under such a picture: a name and a line.
+const UNDER_H: f32 = 44.0
+const LOGO: f32 = 36.0
+/// In the address of a wide picture, by which the hosts know its shape too.
+const WIDE_MARK: str = "&wide"
+/// Pictures that a host with `overlays` has at hand, because its pictures hide what is drawn below them.
+const SIGN_PLAY: u32 = 2_000_000_002
+const SIGN_FAR: u32 = 2_000_000_003
+const SIGN_GONE: u32 = 2_000_000_004
+const SIGN_RESUME: u32 = 2_000_000_005
+
+/// The list of everything has no library, so its sorting and filters are kept under this name.
+const EVERYTHING: str = ""
+/// So many come first, as home has to open at once. The rest is asked for when somebody gets near it.
+const FIRST: u64 = 240
+
+/// What is in home's list, and in it the grid of everything.
+fn in_rows() -> ui.Id { ui.key("home").child("rows").child("in") }
+fn all_of_it() -> ui.Id { in_rows().child("all").child("films") }
+
+/// What the choices above a list are for.
+fn App.sorted(a: App) -> Option<str> {
+    match a.screen() {
+        .Library { id, .. } => .Some(id)
+        .Home => .Some(EVERYTHING)
+        _ => .None
+    }
+}
+
+fn App.ask_everything(mut a: App) {
+    let some = if a.wholly { "" } else { "&limit=$FIRST" }
+    a.ask_for("all", "${a.library_path(EVERYTHING)}$some")
+}
+
+/// Asks for the rest, once the lines near the window need it.
+fn App.need_more(mut a: App) {
+    if a.wholly || !(a.screen() is .Home) { return }
+    let .Some(s) = a.shelf("all") else { return }
+    if s.items.len() < FIRST || (a.upto + 4) * a.across < FIRST { return }
+    a.wholly = true
+    // Whoever went to the end means the end of all.
+    a.ask_everything()
+}
+
+/// What was begun, and after it the next episodes.
+fn App.going_on(a: App) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for key in ["resume", "next"] { if a.shelf(key) is .Some(s) { for i in s.items { if !out.any({ o => o.id == i.id }) { out.push(i.clone()) } } } }
+    out
+}
+
+/// How many wide pictures fit side by side, and how wide they are then.
+fn wide_across(width: f32) -> (u64, f32) {
+    let room = std.num.max(width - 2.0 * EDGE, 200.0)
+    let n = std.num.max(((room + GAP) / (WIDE_MIN + GAP)).to_u64(), 1)
+    (n, ((room + GAP) / n.to_f32() - GAP).floor())
+}
+/// Two lines of them, or three on a phone, until all are asked for.
+fn App.going_shown(a: App, across: u64) -> u64 { if a.more { std.u64.MAX } else { across * (if across == 1 { 3u64 } else { 2u64 }) } }
+
+/// The lines of controls in home's list, and how many come before those of everything.
+fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
+    let out: Vec<Vec<ui.Id>> = []
+    let rows = in_rows()
+    if !a.search.value.trim().is_empty() {
+        a.lines_of("found", rows.child("found"), std.u64.MAX, mut out)
+        return (out, 0)
+    }
+    let all = a.going_on()
+    let shown = std.num.min(all.len(), a.going_shown(a.wide))
+    for from in 0..(shown + a.wide - 1) / a.wide {
+        let (plays, names): (Vec<ui.Id>, Vec<ui.Id>) = ([], [])
+        for n in from * a.wide..std.num.min((from + 1) * a.wide, shown) {
+            let card = rows.child("resume").child("cards").index(from).child(all[n].key())
+            plays.push(card.child("play").child("open"))
+            names.push(card.child("name").child("open"))
+        }
+        out.push(plays)
+        out.push(names)
+    }
+    if shown < all.len() { out.push([rows.child("resume").child("more")]) }
+    a.lines_of("latest", rows.child("latest").child("cards"), a.across, mut out)
+    if a.shelf("all") is .Some(s) && !s.items.is_empty() { for key in ["sort", "filter"] { if key == "sort" { out.push([]) }
+        let last = out.len() - 1
+        out[last].push(rows.child("all").child("choose").child(key).child("open"))
+    } }
+    let before = out.len()
+    a.lines_of("all", all_of_it(), std.u64.MAX, mut out)
+    (out, before)
+}
+
+fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    v.col("home", ui.Box { h: .Fill, gap: 16.0, style: page }) { mut v =>
+        home_top(a, t, mut v)
+        note(a, t, mut v)
+        if a.finding {
+            quiet(mut v, "finding", "Scanning library…", t)
+            v.describe(0, STATUS)
+        }
+        rows(a, t, mut v)
+    }
+}
+
+/// The logo, the libraries, the search box and Settings: in one line, or where that is too narrow in up to three.
+fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    let names: Vec<str> = []
+    for x in a.views { names.push(x.name.clone()) }
+    let width = v.width() - 2.0 * EDGE
+    let tell = a.reports()
+    let right = button_width(mut v, "Settings") + (if tell { button_width(mut v, BUTTON) + BESIDE } else { 0.0 })
+    // Search sits beside the logo whenever it has at least 150 points. Only wrap whole buttons.
+    let room = width - LOGO - 1.0 - right - 4.0 * BESIDE
+    let roomy = room >= 150.0
+    let libs: f32 = 0.0
+    for name in names { libs += button_width(mut v, name) + BESIDE }
+    let fits = room >= libs + 168.0
+    let search = std.num.min(220.0, room - (if fits { libs } else { 0.0 }))
+    let beside = room - search - BESIDE
+    v.row("top", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
+        logo(a, mut v, "logo", LOGO)
+        // The logo says where one is, and this says it to who can't see that.
+        v.text_box("title", "Home", .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+        v.describe(0, HEADING)
+        if fits && !names.is_empty() { libraries(a, names, beside, mut v) }
+        v.space()
+        if roomy { search_box(a, search, t, mut v) }
+        if tell { short_button(mut v, "tell", BUTTON, FEEDBACK, .WriteReport) }
+        button(mut v, "settings", "Settings", .OpenSettings)
+    }
+    if !roomy { search_box(a, width, t, mut v) }
+    if !fits && !names.is_empty() { libraries(a, names, width, mut v) }
+}
+
+fn libraries(a: App, names: Vec<str>, room: f32, mut v: ui.View<Msg>) {
+    let lines = on_lines(mut v, names, room)
+    v.col("views", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+        for n in 0..lines.len() {
+            v.row_ix(n, ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                for i in lines[n].0..lines[n].1 { named_button(mut v, a.views[i].id, a.views[i].name, room, .Open(i)) }
+            }
+        }
+    }
+}
+
+fn search_box(a: App, wide: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let s = a.search
+    // `ui` draws an empty box's name in it on Linux only, so that one is hidden and drawn again.
+    let face = v.style(ui.Style { font: lettered(ui.Font.sized(14.0, ui.FACE_REGULAR), s.value), bg: .Some(t.surface), color: .Some(if s.value.is_empty() { t.surface } else { t.text }), caret_ink: .Some(t.text), border: .Some(t.border), border_w: 1.0, radius: ROUND, pad: ui.Insets.xy(12.0, 8.0) })
+    v.stack("search-box", ui.Box { w: .Fixed(wide), h: .Fixed(TALL) }) { mut v =>
+        v.text_field("search", "Search", s, ui.FieldSpec { h: .Fixed { pt: TALL }, style: face }, { move c => .Search(move c) })
+        if s.value.is_empty() { v.col("hint", ui.Box { w: .Hug, pad: ui.Insets.xy(13.0, 9.0) }) { mut v =>
+            say(mut v, "words", "Search", ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+            v.decorative()
+        } }
+    }
+    if !s.value.is_empty() { v.key(.Escape, ui.Mods {}, .StopSearching) }
+}
+fn App.searching(a: App) -> bool {
+    let home = ui.key("home")
+    a.focus == home.child("search-box").child("search") || a.focus == home.child("top").child("search-box").child("search")
+}
+
+/// What home has below its top: what was found, or the rows that have something in them, and everything.
+fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    v.scroll("rows", ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: 28.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+        if !a.search.value.trim().is_empty() {
+            if a.shelf("found") is .Some(s) {
+                if !s.items.is_empty() { cards(a, "found", s.items, 0, std.u64.MAX, 0, t, mut v) }
+                else if a.found_for == a.search.value.trim() {
+                    quiet(mut v, "none", "Nothing found", t)
+                    v.describe(0, STATUS)
+                }
+            }
+            return
+        }
+        going_on(a, t, mut v)
+        if a.shelf("latest") is .Some(s) && !s.items.is_empty() {
+            v.col("latest", ui.Box { gap: 12.0 }) { mut v =>
+                heading(mut v, "title", "Recently added")
+                cards(a, "cards", first(s.items, across(v.width())), 0, std.u64.MAX, 0, t, mut v)
+            }
+        }
+        let .Some(s) = a.shelf("all") else { return }
+        // With nothing in it and nothing left out, there is nothing here yet.
+        if s.items.is_empty() && a.part(EVERYTHING).count() == 0 { return }
+        v.col("all", ui.Box { gap: 14.0 }) { mut v =>
+            heading(mut v, "title", "Everything")
+            choices(a, EVERYTHING, t, mut v)
+            if s.items.is_empty() { quiet(mut v, "none", "No matches", t) }
+            else { cards(a, "films", s.items, a.from, a.upto, a.home_lines().1, t, mut v) }
+        }
+    } }
+}
+fn first(items: Vec<Item>, n: u64) -> Vec<Item> { items[0..std.num.min(n, items.len())].to_vec() }
+
+/// What people come for: a large picture that goes on playing when it is pressed, with a bar for how far it is.
+/// The name below opens the page.
+fn going_on(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    let all = a.going_on()
+    if all.is_empty() { return }
+    let (across, w) = wide_across(v.width())
+    let shown = std.num.min(all.len(), a.going_shown(across))
+    v.col("resume", ui.Box { gap: 12.0 }) { mut v =>
+        heading(mut v, "title", "Continue watching")
+        v.col("cards", ui.Box { gap: GAP }) { mut v =>
+            for line in 0..(shown + across - 1) / across {
+                v.row_ix(line, ui.Box { gap: GAP }) { mut v =>
+                    for n in line * across..std.num.min((line + 1) * across, shown) { going_card(a, all[n], w, t, mut v) }
+                }
+            }
+        }
+        if shown < all.len() { button(mut v, "more", "Show all ${all.len()}", .MoreToGoOn) }
+    }
+}
+
+fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let h = (w * 9.0 / 16.0).floor()
+    let name = if i.series.is_empty() { i.title.clone() } else { i.series.clone() }
+    v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+        v.stack("play", ui.Box { h: .Fixed(h) }) { mut v =>
+            let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND })
+            v.button_box("open", "${if i.position > 0 { "Resume" } else { "Play" }} ${i.title}", .Fill, .Fill, face, .Play { id: i.id.clone(), from: i.position })
+            wide_picture(a, i, w, h, t, mut v)
+            v.col("over", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0), gap: 10.0 }) { mut v =>
+                play_sign(a, 40.0, i.position > 0, mut v)
+                if i.position > 0 && i.ticks > 0 { progress(a, w - 24.0, std.num.min(i.position.to_f32() / i.ticks.to_f32(), 1.0), t, mut v) }
+            }
+        }
+        v.stack("name", ui.Box { h: .Fixed(UNDER_H) }) { mut v =>
+            v.button_box("open", i.title, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), radius: 6.0 }), .Show(i.id.clone()))
+            v.col("words", ui.Box { h: .Fill, gap: 3.0, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
+                let (big, small) = (ui.Font.sized(15.0, ui.FACE_SEMIBOLD), ui.Font.sized(13.0, ui.FACE_REGULAR))
+                say(mut v, "title", wrap(mut v, name, big, w - 8.0, 1)[0], ui.Style { color: .Some(t.text), font: lettered(big, name) })
+                if i.series.is_empty() { v.decorative() }
+                let under = going_words(i)
+                say(mut v, "below", wrap(mut v, under, small, w - 8.0, 1)[0], ui.Style { color: .Some(t.muted), font: lettered(small, under) })
+            }
+        }
+    }
+}
+/// What is left comes first, because an episode's name can be too long for the line.
+fn going_words(i: Item) -> str {
+    let words: Vec<str> = []
+    if i.position > 0 && i.ticks > i.position { words.push("${length(i.ticks - i.position)} left") }
+    else if !i.series.is_empty() { words.push("Next episode") }
+    if !i.series.is_empty() {
+        words.push(if i.spot.is_empty() { i.title.clone() } else { i.spot.clone() })
+    } else if i.year is .Some(y) { words.push("$y") }
+    std.text.join(words, " · ")
+}
+
+/// Fill the card with the wide picture. Until it arrives, show the title.
+fn wide_picture(a: App, i: Item, w: f32, h: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        if poster(a, i.glimpse(), w, h, mut v) { return }
+        let font = ui.Font.aligned(18.0, ui.FACE_SEMIBOLD, .Center)
+        let words = wrap(mut v, if i.series.is_empty() { i.title.clone() } else { i.series.clone() }, font, w - 40.0, 3)
+        for n in 0..words.len() {
+            v.text_box("words-$n", words[n], .Fill, .Hug, v.style(ui.Style { color: .Some(t.muted), font: lettered(font, words[n]) }))
+            v.decorative()
+        }
+    }
+}
+
+fn play_sign(a: App, size: f32, resume: bool, mut v: ui.View<Msg>) {
+    if a.host.overlays {
+        v.surface("sign", if resume { SIGN_RESUME } else { SIGN_PLAY }, .Fixed(size), .Fixed(size))
+        v.decorative()
+        return
+    }
+    v.stack("sign", ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { bg: .Some(if resume { ui.Color.over_srgb(paint(PEANUT), paint(BREAD), 0.18) } else { paint(STRAWBERRY) }), radius: size / 2.0 }) }) { mut v =>
+        v.canvas_static("triangle", ui.Size { w: size, h: size }) { mut c =>
+            c.tri_solid(ui.canvas.Pt.new(size * 0.39, size * 0.29), ui.canvas.Pt.new(size * 0.73, size * 0.5), ui.canvas.Pt.new(size * 0.39, size * 0.71), if resume { paint(INK) } else { paint(0xffffff) }, 0)
+        }
+        v.decorative()
+    }
+}
+
+fn progress(a: App, w: f32, part: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    if a.host.overlays {
+        v.stack("far", ui.Box { w: .Fixed(w), h: .Fixed(5.0) }) { mut v =>
+            for (key, sign, wide) in [("all", SIGN_FAR, w), ("gone", SIGN_GONE, std.num.max(w * part, 5.0))] {
+                v.surface(key, sign, .Fixed(wide), .Fixed(5.0))
+                v.decorative()
+            }
+        }
+        return
+    }
+    v.stack("far", ui.Box { w: .Fixed(w), h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(NIGHT, 0.82)), radius: 2.5 }) }) { mut v =>
+        v.rect("gone", ui.Box { w: .Fixed(std.num.max(w * part, 5.0)), h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(t.accent), radius: 2.5 }) })
+    }
+}
+
+/// How far down home's list the grid of everything begins. Both ends of it are taken from the same frame, because the list may
+/// have been scrolled since.
+fn films_top(scene: ui.Scene<Msg>) -> Option<f32> {
+    let .Some(all) = scene.rect_of(in_rows()) else { return .None }
+    let .Some(films) = scene.rect_of(all_of_it()) else { return .None }
+    .Some(films.y - all.y)
+}
+
+/// Whether all films are in, and the list as long as they need.
+fn App.all_laid_out(a: App, scene: ui.Scene<Msg>) -> bool {
+    if !a.wholly || a.expects(.Shelf { key: "all" }) { return false }
+    let .Some(s) = a.shelf("all") else { return false }
+    let .Some(films) = scene.rect_of(all_of_it()) else { return false }
+    films.h + GAP + 1.0 >= ((s.items.len() + a.across - 1) / a.across).to_f32() * (LINE_H + GAP)
+}
+
+fn App.wide_size(a: App) -> str {
+    let w = (400.0 * std.num.min(std.num.max(a.host.sharpness, 1.0), 3.0)).to_u64()
+    "&fillWidth=$w&fillHeight=${w * 9 / 16}&quality=90"
+}

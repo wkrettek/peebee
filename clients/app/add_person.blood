@@ -34,28 +34,28 @@ fn App.created_person(mut a: App, status: u64, body: str) {
     }
     a.invite = Invite {}
     a.ask_people()
-    a.note = "Check People before trying again"
+    a.note = "Check Users before trying again"
 }
 
 fn person_form(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let d = a.invite
     let room = std.num.min(v.width() - 2.0 * EDGE, 400.0)
-    v.scroll("new", ui.Box { h: .Fill }) { mut v =>
+    v.scroll("new", ui.Box { h: .Fill }) { mut v => v.col("in", MIDDLE) { mut v =>
         v.col("form", ui.Box { w: .Fill, max_w: 400.0, gap: 10.0 }) { mut v =>
-            heading(mut v, "title", "Add person")
-            lines(mut v, "access", "New accounts can see every library. Choose their limits next, before sharing the password.", ui.Font.sized(15.0, ui.FACE_REGULAR), room)
+            heading(mut v, "title", "Add user")
+            lines(mut v, "access", "New users have access to all libraries. Set permissions before sharing the password.", ui.Font.sized(15.0, ui.FACE_REGULAR), room)
             if a.expects(.CreatedPerson) { quiet(mut v, "wait", "Creating account…", t); return }
             caption(mut v, "name-is", "Name", t)
             v.text_field("name", "Name", d.name, field(d.name, t, mut v), { move c => .PersonName(move c) })
             caption(mut v, "password-is", "Password", t)
             v.text_field("password", "Password", mask(d.pass), field(d.pass, t, mut v), { move c => .PersonPass(move c) })
-            caption(mut v, "again-is", "Password again", t)
-            v.text_field("again", "Password again", mask(d.again), field(d.again, t, mut v), { move c => .PersonAgain(move c) })
+            caption(mut v, "again-is", "Confirm password", t)
+            v.text_field("again", "Confirm password", mask(d.again), field(d.again, t, mut v), { move c => .PersonAgain(move c) })
             note(a, t, mut v)
             v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
                 kind_button(mut v, "save", "Create account", ui.kit.ButtonStyle { kind: .Primary }, "", .CreatePerson)
                 button(mut v, "cancel", "Cancel", .CancelPerson)
             }
         }
-    }
+    } }
 }

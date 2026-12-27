@@ -289,6 +289,8 @@ pub enum Msg {
     Only(Only)
     /// Shows the genres from this line on.
     MoreGenres(u64)
+    /// Shows all that can be gone on with.
+    MoreToGoOn
     /// Turns a flag of an item over.
     Flip { id: str, what: Flag }
     /// Brings back the place in a film that the last press lost.
@@ -321,7 +323,7 @@ pub enum Msg {
     Volume { to: f64, done: bool }
     /// A step faster, or slower. `around` goes on from the fastest to the slowest.
     Faster { up: bool, around: bool }
-    /// "Something is wrong", there and gone again, and what is on it.
+    /// "Give feedback", there and gone again, and what is on it.
     OpenReport
     WriteReport, CloseReport, ReportWords(ui.FieldChange), ReportDetails, ShowReport, SendReport
     /// An administrator gives the server what it needs to send reports by itself, or takes it back.
@@ -404,6 +406,10 @@ pub struct App {
     from: u64 = 0, upto: u64 = 8
     /// How many cards fit side by side.
     across: u64 = 1
+    /// The same for the wide pictures on home, whether all of those are shown, and whether all films were asked for.
+    wide: u64 = 1, more: bool = false, wholly: bool = false
+    /// Set while the list has to go to its end once all films are in.
+    to_end: bool = false
     pub player: Player = Player {}
     /// What this person likes in the player, and whether the sound is off for now.
     pub likes: Likes = Likes {}, pub muted: bool = false
@@ -429,7 +435,9 @@ pub struct App {
     aim: ui.Id = ui.Id.none(), here: ui.Id = ui.Id.none()
     /// Whose sign-in ended, if [[Host.trail]] is where they were. Empty means that it is for anyone.
     whose: str = ""
-    /// Each poster that was asked for, by its path.
+    /// Whether the window has room for a larger poster on a film's page.
+    large_cover: bool = false
+    /// Each poster that was asked for, by its path including the size.
     pictures: Map<str, Picture> = Map.new()
     /// Whether something happened since [[App.follow]] last looked at which posters are needed.
     moved: bool = true
@@ -441,6 +449,8 @@ pub struct App {
     page: str = "", pages: u64 = 0
     /// The film that the host is getting ready, or empty.
     ready: str = ""
+    /// The sound that a film without a usual one is played with, by a server that has to be told.
+    usual: Usual = Usual {}
 }
 
 pub fn App.start(move host: Host) -> App {
@@ -668,6 +678,8 @@ fn App.leave(mut a: App, note: str) {
     a.invite = Invite {}
     a.report = Complaint {}
     a.ours = false
+    a.more = false
+    a.wholly = false
     a.first = false
     a.finding = false
     a.looking = false
@@ -1072,6 +1084,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SortBy { by, down } => a.sort_by(by, down)
         .Only(what) => a.show_part(what)
         .MoreGenres(line) => a.more_genres = line
+        .MoreToGoOn => {
+            a.more = true
+            a.moved = true
+        }
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }

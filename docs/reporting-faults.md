@@ -1,6 +1,8 @@
 # When something goes wrong
 
-Tell us, from the app if you can. A sentence is enough: "The sound is gone after a jump."
+Choose **Give feedback** in Settings or in the player, or press **F8**. On a phone the button may say
+**Feedback**. The form asks “What happened, or what would you like?” A sentence is enough.
+Leave it blank and the ticket is titled “Feedback”.
 
 ## What is sent
 
@@ -14,7 +16,7 @@ can read it.
 
 ## When the server is Jellyfin
 
-Press **F8** or choose **Something is wrong**. **Show what is sent** builds the preview on your device.
+**Show what is sent** builds the preview on your device.
 The optional details come only from the app. Jellyfin receives no report and needs no GitHub token.
 
 **Send** opens a draft on GitHub. If your browser blocks it, choose **Open GitHub**. For a long report,

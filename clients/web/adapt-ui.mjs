@@ -4,7 +4,7 @@
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 const [from, to] = process.argv.slice(2)
-for (const f of ['abi.js', 'trap.js', 'render.js', 'editor.js']) copyFileSync(join(from, f), join(to, f))
+for (const f of ['abi.js', 'trap.js', 'editor.js']) copyFileSync(join(from, f), join(to, f))
 function edit(file, edits) {
   let text = readFileSync(join(from, file), 'utf8')
   for (const [old, now] of edits) {
@@ -26,3 +26,5 @@ edit('host.js', [
   ['      sync(frame, type === ev.down)\n', '      sync(frame, type === ev.down)\n      opts.onFrame?.(frame)\n'],
   ['    teardown.announce = announcer.announce\n', '    Object.assign(teardown, { announce: announcer.announce, send, ui })\n'],
 ])
+// Our own letters, which the page has loaded before the first frame.
+edit('render.js', ['400', '500', '600', '700', '300'].map(w => [`'${w} {s}px system-ui,sans-serif'`, `'${w} {s}px Figtree,system-ui,sans-serif'`]))

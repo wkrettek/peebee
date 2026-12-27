@@ -43,10 +43,13 @@ fn App.order(a: App, library: str) -> (By, bool) {
 fn App.part(a: App, library: str) -> Part { if a.parts.find_index({ p => p.library == library }) is .Some(n) { a.parts[n].clone() } else { Part { library: library.clone() } } }
 fn Part.count(p: Part) -> u64 { p.genres.len() + (if p.seen == .All { 0 } else { 1 }) + (if p.favourites { 1 } else { 0 }) }
 
-/// Where a library's list is asked for.
+/// Where a library's list is asked for. Without the kinds, Jellyfin gives the folders that films are kept in, as in
+/// `Films/Marvel/Iron (2008)`, and not the films.
 fn App.library_path(a: App, library: str) -> str {
     let (by, down) = a.order(library)
-    let out = "/Items?userId=${a.me.user}&parentId=$library&sortBy=${by.asked()}"
+    let lists = a.views.any({ v => v.id == library && (v.kind == "playlists" || v.kind == "boxsets") })
+    let of = if library == EVERYTHING { "&recursive=true&includeItemTypes=Movie,Series" } else { "&parentId=$library${if lists { "" } else { "&recursive=true&includeItemTypes=Movie,Series,Video,MusicVideo" }}" }
+    let out = "/Items?userId=${a.me.user}$of&sortBy=${by.asked()}"
     // Those that are equal are by name, from A on.
     if by != .Name && by != .Random { out.push(",SortName") }
     if down { out.push(if by == .Name { "&sortOrder=Descending" } else { "&sortOrder=Descending,Ascending" }) }
@@ -64,21 +67,21 @@ fn App.library_path(a: App, library: str) -> str {
 }
 
 fn App.open_choices(mut a: App, which: Choices) {
-    let .Library { id, name: _ } = a.screen() else { return }
+    let .Some(id) = a.sorted() else { return }
     a.choices = if a.choices == which { .Closed } else { which }
     a.more_genres = 0
-    if a.choices == .Filtering { a.ask(.Genres { library: id.clone() }, "GET", "/Genres?userId=${a.me.user}&parentId=$id&sortBy=SortName", "") }
+    if a.choices == .Filtering { a.ask(.Genres { library: id.clone() }, "GET", "/Items/Filters?userId=${a.me.user}${if id == EVERYTHING { "&includeItemTypes=Movie,Series" } else { "&parentId=$id" }}", "") }
 }
 
 fn App.got_genres(mut a: App, library: str, v: std.json.Value) {
     let names: Vec<str> = []
-    for i in items_in(v) { names.push(i.title.clone()) }
+    if v.get_view("Genres") is .Some(all) { for n in 0..all.len() { if all.at_view(n) is .Some(g) && g.as_str() is .Some(name) { names.push(name.clone()) } } }
     a.genres_of = library.clone()
     a.genres = names
 }
 
 fn App.sort_by(mut a: App, by: By, down: bool) {
-    let .Library { id, name: _ } = a.screen() else { return }
+    let .Some(id) = a.sorted() else { return }
     a.likes.orders.retain { o => o.library != id }
     if by != .Name || down { a.likes.orders.push(Order { library: id.clone(), by: by.asked(), down }) }
     if a.likes.orders.len() > ORDERS { let _ = try a.likes.orders.remove(0) }
@@ -88,7 +91,7 @@ fn App.sort_by(mut a: App, by: By, down: bool) {
 
 /// Changes what the library on the screen shows.
 fn App.show_part(mut a: App, what: Only) {
-    let .Library { id, name: _ } = a.screen() else { return }
+    let .Some(id) = a.sorted() else { return }
     let p = a.part(id)
     match what {
         // Pressed once more, it no longer counts.
@@ -107,6 +110,7 @@ pub enum Only { Seen(Viewed), Favourites, Genre(str), Everything }
 fn App.list_anew(mut a: App) {
     a.note = ""
     a.failed = []
+    if a.screen() is .Home { return a.ask_everything() }
     a.far = .Some(false)
     a.enter()
 }
@@ -140,11 +144,9 @@ fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
         if a.genres_of != id || a.genres.is_empty() { return }
         let all: Vec<Chip> = []
         let room = v.width() - 2.0 * EDGE
-        let names: Vec<str> = []
-        for g in a.genres { names.push(wrap(mut v, g, BUTTON_FONT, room - AROUND, 1)[0].clone()) }
         // The Tab key only goes to what is in the window, so the rest is behind a button and not further down.
         let most: u64 = if v.height() >= 600.0 { 3 } else { 1 }
-        let on = on_lines(mut v, names, room)
+        let on = on_lines(mut v, a.genres, room)
         let first = if a.more_genres < on.len() { a.more_genres } else { 0 }
         for l in first..std.num.min(first + most, on.len()) { for n in on[l].0..on[l].1 { all.push(Chip { label: a.genres[n].clone(), on: p.genres.contains(a.genres[n]), does: Does.Genre }) } }
         chips(mut v, "genres", all)
@@ -171,7 +173,7 @@ fn Chip.msg(c: Chip) -> Msg {
 fn chips(mut v: ui.View<Msg>, key: str, all: Vec<Chip>) {
     let room = v.width() - 2.0 * EDGE
     let names: Vec<str> = []
-    for c in all { names.push(wrap(mut v, c.label, BUTTON_FONT, room - AROUND, 1)[0].clone()) }
+    for c in all { names.push(c.label.clone()) }
     let on = on_lines(mut v, names, room)
     v.col(key, ui.Box { gap: 8.0 }) { mut v =>
         for l in 0..on.len() {

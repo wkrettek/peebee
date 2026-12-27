@@ -1,0 +1,196 @@
+/// The player's signs, on a 24-point square. Each stroke starts with its width, then pairs
+/// of x and y. A window draws the lines. The web client takes the very same points as SVG.
+namespace peebee.app
+
+const MARK: u32 = 2_000_000_100
+const DIM_MARK: u32 = 2_000_000_150
+const GO: u32 = 1
+const HOLD: u32 = 2
+const REWIND: u32 = 3
+const FORWARD: u32 = 4
+const SPEAKER: u32 = 5
+const MUTED: u32 = 6
+const CAPTIONS: u32 = 7
+const TRACKS: u32 = 8
+const QUALITY: u32 = 9
+const EXPAND: u32 = 10
+const SHRINK: u32 = 11
+const RETURN: u32 = 12
+const REPORT: u32 = 13
+const RATE: u32 = 14
+
+pub fn player_mark(n: u32) -> Vec<Vec<f32>> {
+    let out: Vec<Vec<f32>> = []
+    if n == GO {
+        for i in 0..13 {
+            let x = i.to_f32()
+            out.push([2.8, 7.0 + x, 5.0 + x * 7.0 / 12.0, 7.0 + x, 19.0 - x * 7.0 / 12.0])
+        }
+    } else if n == HOLD {
+        out.push([4.5, 8.0, 5.8, 8.0, 18.2])
+        out.push([4.5, 16.0, 5.8, 16.0, 18.2])
+    } else if n == REWIND || n == FORWARD {
+        out.push([1.8, 5.0, 6.5, 7.5, 4.6, 10.0, 3.7, 13.0, 3.5, 16.0, 4.3, 18.6, 6.1, 20.4, 8.8, 21.0, 12.0, 20.4, 15.5, 18.5, 18.5, 15.5, 20.4, 12.0, 21.0, 8.5, 20.4, 5.5, 18.5, 3.6, 15.5, 3.0, 12.0])
+        out.push([1.8, 5.0, 2.5, 5.0, 6.5, 9.0, 6.5])
+        if n == FORWARD { for line in mut out { for i in 1..line.len() { if i % 2 == 1 { line[i] = 24.0 - line[i] } } } }
+    } else if n == SPEAKER || n == MUTED {
+        out.push([1.9, 2.5, 9.0, 6.0, 9.0, 11.0, 5.0, 11.0, 19.0, 6.0, 15.0, 2.5, 15.0, 2.5, 9.0])
+        if n == SPEAKER {
+            out.push([1.9, 15.0, 8.5, 16.3, 10.3, 16.6, 12.0, 16.3, 13.7, 15.0, 15.5])
+            out.push([1.9, 18.4, 5.0, 20.0, 7.0, 21.0, 9.4, 21.4, 12.0, 21.0, 14.6, 20.0, 17.0, 18.4, 19.0])
+        } else {
+            out.push([2.0, 15.5, 9.0, 21.5, 15.0])
+            out.push([2.0, 15.5, 15.0, 21.5, 9.0])
+        }
+    } else if n == CAPTIONS {
+        out.push([1.9, 4.0, 4.5, 20.0, 4.5, 21.8, 6.3, 21.8, 17.7, 20.0, 19.5, 4.0, 19.5, 2.2, 17.7, 2.2, 6.3, 4.0, 4.5])
+        for x in [6.0f32, 13.5f32] { out.push([1.7, x + 4.0, 9.8, x + 3.0, 9.0, x + 1.4, 9.1, x, 10.6, x, 13.4, x + 1.4, 14.9, x + 3.0, 15.0, x + 4.0, 14.2]) }
+    } else if n == TRACKS {
+        for i in 0..5 {
+            let x = 4.0 + 4.0 * i.to_f32()
+            let h: f32 = if i == 2 { 9.0 } else if i == 1 || i == 3 { 5.5 } else { 2.0 }
+            out.push([2.3, x, 12.0 - h, x, 12.0 + h])
+        }
+    } else if n == QUALITY {
+        for (x, y) in [(9.0f32, 7.0f32), (15.0f32, 17.0f32)] {
+            out.push([2.0, 3.0, y, x - 3.0, y])
+            out.push([2.0, x + 3.0, y, 21.0, y])
+            out.push([1.8, x - 3.0, y, x - 2.1, y - 2.1, x, y - 3.0, x + 2.1, y - 2.1, x + 3.0, y, x + 2.1, y + 2.1, x, y + 3.0, x - 2.1, y + 2.1, x - 3.0, y])
+        }
+    } else if n == EXPAND || n == SHRINK {
+        let d: f32 = if n == EXPAND { 9.0 } else { 3.0 }
+        for x in [-1.0f32, 1.0f32] { for y in [-1.0f32, 1.0f32] {
+            out.push([2.0, 12.0 + x * (12.0 - d), 12.0 + y * d, 12.0 + x * d, 12.0 + y * d, 12.0 + x * d, 12.0 + y * (12.0 - d)])
+        } }
+    } else if n == RETURN {
+        out.push([2.2, 20.0, 12.0, 4.0, 12.0, 11.0, 5.0])
+        out.push([2.2, 4.0, 12.0, 11.0, 19.0])
+    } else if n == REPORT {
+        out.push([1.8, 4.0, 3.5, 20.0, 3.5, 22.0, 5.5, 22.0, 15.0, 20.0, 17.0, 10.0, 17.0, 5.0, 21.0, 5.0, 17.0, 4.0, 17.0, 2.0, 15.0, 2.0, 5.5, 4.0, 3.5])
+        out.push([2.0, 12.0, 7.0, 12.0, 10.5])
+        out.push([2.1, 12.0, 13.4, 12.0, 13.5])
+    }
+    out
+}
+
+const HIT: f32 = 44.0
+const TRANSPORT: f32 = 48.0
+
+/// The full name and state belong to the button. The picture and hint are decoration.
+struct Sign {
+    mark: u32, name: str, value: str = ""
+    on: bool = false, disabled: bool = false
+}
+
+fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Msg) {
+    let primary = sign.mark == HOLD || sign.mark == GO
+    let side = if primary { TRANSPORT } else { HIT }
+    let wide = if sign.mark == RATE { PACE } else { side }
+    let icon = sign.mark
+    let fill = if primary { paint(STRAWBERRY) } else { ui.Color.clear() }
+    let white = paint(0xffffff).with_alpha(if sign.disabled { 0.45 } else { 1.0 })
+    let focus = v.scope_id().child(key).child("open")
+    let hot = v.is_hovered(focus)
+    let style = v.style(ui.Style {
+        color: .Some(ui.Color.clear()), bg: .Some(fill), corners: .Circle, focus_for: focus
+        hover_bg: .Some(if sign.disabled { fill } else if primary { paint(0xc92042) } else { white.with_alpha(0.16) })
+        pressed_bg: .Some(if sign.disabled { fill } else if primary { paint(JELLY) } else { white.with_alpha(0.26) })
+        pad: ui.Insets.zero()
+    })
+    v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(side) }) { mut v =>
+        v.button_box("open", sign.name, .Fill, .Fill, style, move msg)
+        v.describe(if sign.disabled { ui.DISABLED } else { 0 }, sign.value)
+        if !a.controls_shown() { return }
+        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if icon == RATE {
+                say(mut v, "pace", sign.value, ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(white) })
+                v.decorative()
+                return
+            }
+            let size: f32 = if primary || icon == REWIND || icon == FORWARD { 26.0 } else { 22.0 }
+            v.stack("picture", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
+                if a.host.overlays {
+                    v.surface("sign", (if sign.disabled { DIM_MARK } else { MARK }) + icon, .Fill, .Fill)
+                } else {
+                    v.canvas_static("sign", ui.Size { w: size, h: size }) { mut c =>
+                        let k = size / 24.0
+                        for line in player_mark(icon) {
+                            let pen = ui.canvas.StrokeStyle { width: line[0] * k, ink: white, caps: ui.CAP_ROUND }
+                            let n: u64 = 3
+                            while n + 1 < line.len() {
+                                c.line(ui.canvas.Pt.new(line[n - 2] * k, line[n - 1] * k), ui.canvas.Pt.new(line[n] * k, line[n + 1] * k), pen)
+                                n += 2
+                            }
+                        }
+                    }
+                }
+                v.decorative()
+                if icon == REWIND || icon == FORWARD {
+                    v.col("by", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        say(mut v, "ten", "10", ui.Style { font: ui.Font.sized(10.0, ui.FACE_BOLD), color: .Some(white) })
+                        v.decorative()
+                    }
+                }
+            }
+        }
+        if sign.on {
+            v.col("on", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
+                v.rect("light", ui.Box { w: .Fixed(15.0), h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(paint(PEANUT)), radius: 1.5 }) })
+            }
+        }
+        if hot { player_hint(a, sign, mut v) }
+    }
+}
+
+/// A hint above the time line, or below the title. Let longer names grow towards the middle.
+fn player_hint(a: App, sign: Sign, mut v: ui.View<Msg>) {
+    let icon = sign.mark
+    let top = icon == RETURN || icon == REPORT || icon == EXPAND || icon == SHRINK
+    let sound = icon == SPEAKER || icon == MUTED || icon == QUALITY || icon == TRACKS
+    let below = sound && a.split_controls(v.width(), a.player.tongues.len() > 1, a.rates().len() > 1)
+    let left = icon == REWIND || icon == RETURN || (below && (icon == SPEAKER || icon == MUTED))
+    let right = (top && icon != RETURN) || icon == CAPTIONS || icon == QUALITY || icon == TRACKS
+    let align: ui.Align = if left { .Start } else if right { .End } else { .Center }
+    let font = ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+    let hint = if sign.disabled { "No subtitles" } else { sign.name.clone() }
+    let wide = width(mut v, hint, font).ceil() + 22.0
+    let style = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(paint(0x05090b).with_alpha(0.94)), radius: 7.0, pad: ui.Insets.xy(8.0, 5.0) })
+    v.col("hint", ui.Box { align, h: .Fixed(0.0), justify: if top { .Start } else { .End } }) { mut v =>
+        if top { v.spacer("above", .Fill, .Fixed(HIT + 6.0)) }
+        v.col("tip", ui.Box { w: .Fixed(wide), align: .Center, style }) { mut v =>
+            say(mut v, "name", hint, ui.Style { font, color: .Some(paint(0xffffff)) })
+            v.decorative()
+        }
+        if !top { v.spacer("below", .Fill, .Fixed(if below { 94.0 } else { 44.0 })) }
+    }
+}
+
+/// Reserve space for the signs on the right before breaking a long title at a word.
+fn player_top(a: App, mut v: ui.View<Msg>) {
+    let p = a.player
+    let tells = a.reports() && !p.failed
+    let gap: f32 = 6.0
+    let used = HIT + gap + (if tells { HIT + gap } else { 0.0 }) + (if a.host.windowed { HIT + gap } else { 0.0 })
+    let room = std.num.max(v.width() - SIDE * 2.0 - used, 60.0)
+    let font = ui.Font.sized(if v.width() < NARROW { 16.0 } else { 20.0 }, ui.FACE_SEMIBOLD)
+    let lines = wrap(mut v, p.title, font, room, 2)
+    v.row("top", ui.Box { align: .Center, gap }) { mut v =>
+        v.key(.Escape, ui.Mods {}, if a.full { Msg.FullScreen } else { Msg.Back })
+        player_button(a, mut v, "back", Sign { name: "Back", mark: RETURN }, .Back)
+        v.col("title", ui.Box { w: .Fill }) { mut v =>
+            if lines.len() > 1 {
+                v.text_box("whole", p.title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+                v.describe(0, HEADING)
+            }
+            for n in 0..lines.len() {
+                say(mut v, "title-$n", lines[n], ui.Style { font, color: .Some(paint(0xffffff)) })
+                if lines.len() > 1 { v.decorative() } else { v.describe(0, HEADING) }
+            }
+        }
+        if tells { player_button(a, mut v, "tell", Sign { name: BUTTON, mark: REPORT }, .WriteReport) }
+        if a.host.windowed {
+            let screen = if a.full { Sign { name: "Leave full screen", mark: SHRINK } } else { Sign { name: "Full screen", mark: EXPAND } }
+            player_button(a, mut v, "full", screen, .FullScreen)
+        }
+    }
+}

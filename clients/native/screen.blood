@@ -30,6 +30,8 @@ extern service FilmScreen {
     fn grid(mut to: [u64]) -> u64 = "peebee_screen_grid"
     /// What draws: the name of the graphics chip and its driver. How many letters it has.
     fn driver(mut to: [u8]) -> u64 = "peebee_screen_driver"
+    /// Where the description of our own letters is.
+    fn font(at: [u8]) = "peebee_screen_font"
     /// There is no film any more.
     fn clear() = "peebee_screen_clear"
 }
