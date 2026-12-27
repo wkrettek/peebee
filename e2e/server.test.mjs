@@ -882,14 +882,23 @@ describe('transcoding', 120000, ({ test, before }) => {
     await a.call('DELETE', `/Videos/ActiveEncodings?deviceId=hls-3230&playSessionId=${s.session}`)
   }))
   test('PROTO-3230 only our own apps hear that the quality may follow the line, and only when our protocol is on', { skip: TARGET !== 'peebee' }, async () => {
-    const a = await api.as('proto-3230'), asks = async client => (await a.post(`/Items/${deep.Id}/PlaybackInfo?userId=${a.userId}`, { MaxStreamingBitrate: 1000000, DeviceProfile: { ...BROWSER, DirectPlayProfiles: [] }, EnableDirectPlay: false, AllowVideoStreamCopy: false }, { headers: { Authorization: `MediaBrowser Client="${client}", Device="node", DeviceId="${a.device}", Version="1", Token="${a.token}"` } })).json.MediaSources[0].TranscodingUrl
-    const tells = async client => /[?&]Follows=1(&|$)/.test(await asks(client)), all = async () => [await tells('Peebee'), await tells('Peebee Web'), await tells('Jellyfin Web')]
+    const a = await api.as('proto-3230'), asks = async (client, film = deep) => (await a.post(`/Items/${film.Id}/PlaybackInfo?userId=${a.userId}`, { MaxStreamingBitrate: 1000000, DeviceProfile: { ...BROWSER, DirectPlayProfiles: [] }, EnableDirectPlay: false, AllowVideoStreamCopy: false }, { headers: { Authorization: `MediaBrowser Client="${client}", Device="node", DeviceId="${a.device}", Version="1", Token="${a.token}"` } })).json
+    // Off, the old rate keeps going. Count before the other playback questions fill the encoder slots,
+    // and use a long film so the first encoder cannot finish while the second one starts.
+    const off = await asks('Peebee', await api.movie('Long Drift')), p = await open(a, off.MediaSources[0].TranscodingUrl)
+    const others = new Set(encoders()), mine = () => encoders().filter(e => !others.has(e))
+    const at = (n, rate) => p.segments[n].replace(/VideoBitrate=\d+/, `VideoBitrate=${rate}`) + '&Follows=1&Joined=1'
+    await segment(a, at(0, 900000))
+    const first = mine(); assert.equal(first.length, 1)
+    await segment(a, at(1, 300000))
+    const both = mine(); assert.equal(both.length, 2); assert.ok(both.includes(first[0]))
+    await a.call('DELETE', `/Videos/ActiveEncodings?deviceId=proto-3230&playSessionId=${off.PlaySessionId}`)
+
+    const url = async client => (await asks(client)).MediaSources[0].TranscodingUrl
+    const tells = async client => /[?&]Follows=1(&|$)/.test(await url(client)), all = async () => [await tells('Peebee'), await tells('Peebee Web'), await tells('Jellyfin Web')]
     assert.deepEqual(await all(), [false, false, false]); await talking(api, async () => {
-      assert.deepEqual(await all(), [true, true, false]); const p = await open(a, await asks('Peebee')); assert.ok(p.segments.every(s => s.includes('&Follows=1')), 'each piece says it too')
+      assert.deepEqual(await all(), [true, true, false]); const p = await open(a, await url('Peebee')); assert.ok(p.segments.every(s => s.includes('&Follows=1')), 'each piece says it too')
     })
-    // Off, what would change the rate says nothing: the encoder from before goes on, as after a jump.
-    const p = await open(a, await asks('Peebee')), others = new Set(encoders()); for (const [n, rate] of [[0, 900000], [1, 300000]]) await segment(a, p.segments[n].replace(/VideoBitrate=\d+/, `VideoBitrate=${rate}`) + '&Follows=1&Joined=1')
-    assert.equal(encoders().filter(e => !others.has(e)).length, 2)
   })
   test('HLS-6 the playlist needs a sign-in', async () => {
     assert.equal((await api.get(`/Videos/${deep.Id}/main.m3u8?MediaSourceId=${deep.Id}&PlaySessionId=x`, { anonymous: true })).status, 401)
