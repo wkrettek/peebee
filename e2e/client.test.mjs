@@ -954,11 +954,17 @@ const boxed = async words => {
   const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=4:4:${Math.round(x) - 7}:${Math.round(y + h / 2) - 2},scale=1:1:flags=area,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
   assert.ok(Math.max(r, g, b) < 100, `before "${words}" it is ${r},${g},${b}`)
 }
-scenario('APP-760 dragging the slider shows the film at that place', () => striped(async ({ at, green, blue, red, sheets }) => {
+scenario('APP-760 dragging the slider shows the film at that place', () => striped(async ({ at, green, blue, red, sheets, bar }) => {
+  assert.ok(bar.h >= 40, `the time line only hears presses over ${bar.h} points`)
   await app.hold(at(2), at(30), at(60)); await until('a green preview', () => green(60), 10000)
   await app.pull(at(100)); await until('a blue preview', () => blue(100), 2000)
   assert.ok(red(await app.picture()), 'the film stays where it was'); assert.equal(sheets(), 1, 'one sheet is enough')
   await app.release(); await until('the jump', async () => Math.abs(await app.position() - 100) <= 2, 5000); await until('the preview to go', async () => !(await green(60)), 3000)
+  for (const [to, dy] of [[50, -18], [20, 18]]) {
+    const { x, y } = at(to); await app.clickAt(x, y + dy)
+    await until('a jump from the edge of the band', async () => Math.abs(await app.position() - to) <= 2, 5000)
+    await app.see('Play', { role: 'button' })
+  }
 }))
 scenario('APP-1690 APP-1693 pointing at the time line shows the film at that place', () => striped(async ({ at, above, green, blue, red, bar }) => {
   const was = await app.position(); await app.pull(at(60.5)); await until('a green preview', () => green(60), 10000); await boxed('1:00')
@@ -1049,7 +1055,15 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
     await app.resize(...sizes.at(-1))
   }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
-  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player') }
+  const playerSizes = CLIENT === 'web' ? [...sizes, [320, 568], [568, 320]] : sizes
+  for (const s of playerSizes) {
+    await app.resize(...s)
+    await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player')
+    const buttons = (await app.controls()).filter(b => b.role === 'button' || b.role === 'slider')
+    for (const [i, b] of buttons.entries()) for (const c of buttons.slice(0, i)) {
+      assert.ok(b.x + b.w <= c.x || c.x + c.w <= b.x || b.y + b.h <= c.y || c.y + c.h <= b.y, `${s.join('x')}: ${b.name} overlaps ${c.name}`)
+    }
+  }
 })
 
 // --- habits -----------------------------------------------------------------------------------
@@ -1099,6 +1113,13 @@ scenario('APP-1223 the volume stays as it was', async () => {
 })
 scenario('APP-1224 subtitles that were on are on again', async () => {
   await home(); await play('Deep Trench'); await app.click('Subtitles', 'button'); await app.see('Hello from the trench', { ms: 8000 }); await app.click('Back', 'button')
+  // A press where the button would be on a film without words can't turn off the preference.
+  await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' })
+  await app.click('Red Tide', 'button'); await app.click('Play', 'button'); await shows('Red Tide')
+  const cc = await app.see('Subtitles', { role: 'button' }); assert.ok(cc.disabled)
+  await app.clickAt(cc.x + cc.w / 2, cc.y + cc.h / 2); await app.see('Pause', { role: 'button' })
+  await app.click('Back', 'button'); await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' })
+  await app.click('Deep Trench', 'button')
   await app.click('Play', 'button'); await app.see('Hello from the trench', { ms: 20000 })
   await app.click('Subtitles', 'button'); await app.gone('Hello from the trench', 2000); await app.click('Back', 'button')
   await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })

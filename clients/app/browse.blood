@@ -63,12 +63,11 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         a.aim = ui.Id.none()
         let _ = scene.input_with(mut a, .Focus { id }, draw, on)
     }
-    // The film can be pressed, so `ui` has the Tab key stop there, though it has no name and does nothing
-    // that a button doesn't. It comes before "Back", so whoever was there is going the other way.
-    let over = ui.key("player").child("over").child("above").child("top").child("back")
-    let film = ui.key("player").child("film")
+    // Only a pointer needs the film itself. It precedes Back, so going from Back is Shift+Tab.
+    let back = ui.key("player").child("over").child("above").child("top").child("back").child("open")
+    let film = ui.key("player").child("touch").child("film")
     let passed = a.player.open && scene.focused() == film && a.here != film && scene.focus_visible()
-    if passed { let _ = scene.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift: a.here == over } }, draw, on) }
+    if passed { let _ = scene.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift: a.here == back } }, draw, on) }
     a.here = scene.focused()
     aimed || passed
 }

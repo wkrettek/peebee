@@ -954,8 +954,8 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-1191 | A film that says it has to be turned, as phones save them, is upright in our own player. |
 | APP-4790 | Without a Vulkan driver the Linux app says that it needs one, and ends. It doesn't crash. |
 | APP-4970 | The desktop's menu starts the Linux app from `~/.local/bin`, also where that isn't on the desktop's `PATH`, as on Arch. If the app can't start, or ends with a fault, a notification says how to find out why. |
-| APP-29 | The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
-| APP-760 | While the slider is dragged, a small picture above it shows the film at that place. The film itself stays where it is until the pointer lets go. |
+| APP-29 | The controls sit over soft dark edges. Each symbol has a name on hover and for screen readers. The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
+| APP-760 | The time line grows when pointed at or dragged. Its whole band, at least 40 points high, seeks without pausing. While the slider is dragged, a small picture above it shows the film at that place. The film itself stays where it is until the pointer lets go. |
 | APP-1690 | Pointing at the time line, without pressing, shows that place above it: the picture and the time. It follows the pointer and goes when the pointer does. Nothing else on the screen moves. |
 | APP-1691 | A jump of 10 seconds, with a key or a button, shows the picture and the time of the place it goes to, for as long as the controls stay. |
 | APP-1692 | Until the server has made the pictures, and for a film that has none, there is the time alone. Pictures around the place where the film starts are asked for once it plays, and the next ones when the pointer comes near them, but not those that it only flies over. |
@@ -1008,11 +1008,11 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-57 | In the player, a tap brings the controls back. |
 | APP-58 | The box to type in next has the focus by itself: the first empty one when a screen that asks who you are opens, and the password after a wrong one. Enter goes on to an empty password, and otherwise signs in. |
 | APP-59 | After signing in you are where you wanted to be: at the page whose address you opened, or where you were when the sign-in ended. Someone else who signs in there starts at Home, and so does everyone after "Sign out". |
-| APP-1220 | In the player, K does what the space bar does, and J and L what the left and right arrow keys do. A click on the film pauses it, and another goes on. |
+| APP-1220 | In the player, K does what the space bar does, and J and L what the left and right arrow keys do. A click on the film pauses it, and another goes on. Tab goes straight to the controls, skipping the film in both directions. |
 | APP-1221 | "Full screen", F, or a double click on the film fills the screen, and the same or Escape ends that. Leaving the film ends it too. A double click leaves the film playing, or paused, as it was. |
 | APP-1222 | On a touch screen, a tap while the controls are hidden only shows them, whatever is under the finger. |
 | APP-1223 | The player has "Mute" and "Volume". M and the up and down arrow keys do the same. The next film is as loud as the last, also after closing the client, which then never starts muted. Where only the device itself sets the volume, as on an iPhone, neither is there. |
-| APP-1224 | Subtitles that were on are on again when you go on with a film. Another film starts with them too, if it has any in that language. Once turned off, they stay off, unless the rules for a film's start (TRACK-3) say otherwise. |
+| APP-1224 | Subtitles that were on are on again when you go on with a film. Another film starts with them too, if it has any in that language. If a film has none, the disabled button leaves that choice alone. Once turned off, they stay off, unless the rules for a film's start (TRACK-3) say otherwise. |
 | APP-1225 | The desktop, the lock screen and a headset know what plays: its name, its show, its poster, how long it is and where it is. Their buttons and the keyboard's media keys pause it, go on, move it and stop it. Without a film, Peebee isn't among the things that play. On Linux this is MPRIS, and in a browser its media session. |
 | APP-1990 | Below "Can't play this" is "Try again", which goes on from where the film was. The connection may only have been gone for a moment. |
 | APP-1991 | When part of a screen can't be had, the app says so until it is there, and "Try again" asks for all that is missing. However late or in whatever order answers come, the screen ends up showing what the server has. |
