@@ -90,6 +90,16 @@ On a small screen, Show all gets its own line. When the choices are open, the ne
 
 [Phone controls](591/after-player-web-390.png) · [Seek preview](591/after-player-web-seek-568.png) · [Captions](591/after-player-web-cc-390.png)
 
+### A narrow player
+
+At 280 × 520 in the browser, the right edge cut 12 pixels off Subtitles and 10 off Quality when the film had two audio tracks. In this preview for `next-0.2`, both buttons keep their full 44 × 44 area. The margins grow with the window until they reach 24 pixels on each side.
+
+| Before | After |
+|---|---|
+| ![The captions and quality icons touch the right edge](532/player-before.png) | ![Both controls fit in line with Full screen](532/player-after.png) |
+
+[Change audio](532/player-audio.png) · [Choose a lower bitrate](532/player-quality.png)
+
 ## First launch
 
 On a new install, Add server stays under your finger as servers appear below it. These Linux windows are 390 pixels wide.
