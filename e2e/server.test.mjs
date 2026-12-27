@@ -3273,8 +3273,17 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     assert.equal(await move('Backdrop/2/Index?newIndex=0'), 204); if (!chance) assert.deepEqual(await order(), was)
     assert.equal(await del('Backdrop/1'), 204); await backs(100, 202); assert.equal(await del('Logo'), 204); assert.equal(await del('Logo'), 204); assert.equal(await del('Backdrop/9'), 204); assert.equal((await find()).ImageTags.Logo, undefined)
     // DIFF-7602: the film's own file.
-    assert.equal(await del('Backdrop'), 204); await backs(202); if (!chance) assert.ok(existsSync(join(root, name, 'backdrop.jpg'))); await again(); await backs(202)
-    await sleep(20); pic(106, 'backdrop.jpg', join(root, name)); await again(); await until('the new backdrop', async () => (await widths()).filter(w => /^B/.test(w)).length === 2)
+    const local = join(root, name, 'backdrop.jpg')
+    assert.equal(await del('Backdrop'), 204); await backs(202); if (!chance) assert.ok(own.equals(readFileSync(local))); await again(); await backs(202)
+    // Jellyfin may have deleted both uploads and kept the film's own file. Leave one upload either way.
+    if (chance && existsSync(local)) {
+      assert.equal(await del('Backdrop'), 204); await backs()
+      assert.equal(await send('Backdrop', b), 204); await backs(202)
+    }
+    assert.equal(existsSync(local), !chance)
+    const [kept] = await order()
+    pic(106, 'backdrop.jpg', join(root, name)); await again()
+    await until('the new backdrop', async () => { const now = await order(); return now.length === 2 && now.includes(kept) && now.includes(106) })
     await api.del(`/Users/${plainUser.userId}`)
   })
   test('IMG-766 DIFF-7606 DIFF-7607 a picture for the sign-in page', async () => {
