@@ -59,6 +59,13 @@ const jobs = {
     } catch { status = 0 }
     hear({ Reply: { id, status, body: text } })
   },
+  Wake({ after }) {
+    setTimeout(() => {
+      if (!document.hidden) return hear('Awake')
+      const seen = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', seen); hear('Awake') } }
+      document.addEventListener('visibilitychange', seen)
+    }, after)
+  },
   Save({ text }) { mine = text; write('peebee.saved', text) },
   // Another tab may have signed in again since, and that isn't ours to forget.
   Keep({ text }) { write('peebee.kept', text) },
@@ -81,7 +88,11 @@ const jobs = {
   },
   // A browser that blocks it leaves the button "Open GitHub", and that press is allowed.
   Browse({ url }) { window.open(url, '_blank', 'noopener') },
-  Copy({ text }) { navigator.clipboard?.writeText(text).catch(() => {}) },
+  async Copy({ id, text }) {
+    let ok = false
+    try { await navigator.clipboard.writeText(text); ok = true } catch {}
+    hear({ Copied: { id, ok } })
+  },
 }
 
 // Pictures lie over the canvas, in the places the app keeps free for them. Only the wide one behind a page is under it. A film can be in two rows

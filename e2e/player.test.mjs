@@ -248,7 +248,7 @@ test('APP-34956 a song plays, stands still, jumps and ends', { timeout: 40000 },
 })
 
 test('APP-3518 a film that the server converts', { timeout: 90000 }, async () => {
-  await app.click('Other', 'button'); eye.seen.length = 0; await room.listen(); await app.click('Resume from 3:23', 'button')
+  await app.click('Other', 'button'); eye.seen.length = 0; await room.listen(); const tried = door.log.length; await app.click('Resume from 3:23', 'button')
   // The numbers and the spoken seconds begin anew every 20 s. A keyframe may show first, and an encoder can make a number unreadable.
   const all = [], shown = () => eye.seen.filter(s => s.top >= 0), here = async (what, to) => {
     const n = Math.round(to % 20 * 24), right = s => s.t >= at + 100 && Math.abs(s.top - n) < 6; await until(what, () => shown().some(right), 15000); await until('it plays on', () => shown().length > shown().findIndex(right) + 36, 5000)
@@ -261,13 +261,14 @@ test('APP-3518 a film that the server converts', { timeout: 90000 }, async () =>
   }
   let at = 0; const go = async (to, what) => { const b = await app.see('Position').catch(async () => { eye.tell('move 640 300', 'move 660 310'); return await app.see('Position') }), x = Math.round(b.x + 7 + (b.w - 14) * to / 320); eye.seen.length = 0; at = await eye.press(`move ${x} ${Math.round(b.y + b.h / 2)}`, 'click'); await here(what, (x - b.x - 7) / (b.w - 14) * 320) }
   await here('where it was left', 203.3)
+  assert.ok(!door.log.slice(tried).some(l => /\/stream$/.test(l.path)), 'the file itself is not tried')
   ours()
   for (const to of [65, 251, 247, 33, 309]) await go(to, `a jump to ${to} s`)
   await until('the end', async () => !(await app.find('Position')) && await app.find('Play', 'button'), 20000); assert.ok(eye.seen.findLast(s => s.top >= 0).top > 470, 'the last picture')
   all.push(...shown()); await room.further(200); const seen = all.map(s => ({ t: s.t * 1e6, at: s.top / 24 })), pic = t => { const s = seen.findLast(s => s.t <= t); return s ? s.at + Math.min((t - s.t) / 1e9, 1 / 24) : NaN }
   const off = room.marks().map(m => Math.round((m.second - pic(m.at)) * 1000)).filter(o => Math.abs(o) < 900); assert.ok(off.length >= 12, `heard ${off.length} seconds`); assert.deepEqual(off.filter(o => Math.abs(o) > 80), [], 'the sound is with its picture')
-  // Two clicks before the first piece is there (the player tries the file itself first), the second while the first still has its turn.
-  const n = door.log.length, piece = () => door.log.slice(n).find(l => /hls1/.test(l.path)); door.next({}); door.next({ after: 0, hang: 500 }); await app.click('Play', 'button'); const b = await app.see('Position'); while (!piece()?.status) await sleep(5) // sleep: until looks too rarely
+  // Two clicks before the first piece is there, the second while the first still has its turn.
+  const n = door.log.length, piece = () => door.log.slice(n).find(l => /hls1/.test(l.path)); door.next({ after: 0, hang: 500 }); await app.click('Play', 'button'); const b = await app.see('Position'); while (!piece()?.status) await sleep(5) // sleep: until looks too rarely
   const spot = to => `move ${Math.round(b.x + 7 + (b.w - 14) * to / 320)} ${Math.round(b.y + b.h / 2)}`, x = +spot(65).split(' ')[1]
   // The first press may still be on its way to us when we send the second.
   const first = eye.presses.length
@@ -318,4 +319,22 @@ test('APP-1191 a film from a phone is upright', { timeout: 30000 }, async () => 
     const shot = join(own, 'shot.png'), corners = async () => { await app.screenshot(shot); const d = ff('-i', shot, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'); return [[540, 180], [740, 180], [540, 540], [740, 540], [200, 360]].map(([x, y]) => { const [r, , b] = d.subarray((y * 1280 + x) * 3); return r > 150 ? 'red' : b > 150 ? 'blue' : 'black' }).join(' ') }
     await until('the film, upright', async () => { const c = await corners(); if (c !== 'blue blue red blue black') throw Error(c); return true }, 5000)
   } finally { await api.del('/Library/VirtualFolders?name=Phones'); rmSync(own, { recursive: true, force: true }) }
+})
+
+test('APP-3230 the quality follows the line, where that is switched on', { timeout: 90000 }, async () => {
+  const pieces = from => door.log.slice(from).filter(l => /hls1/.test(l.path) && l.status === 200)
+  process.env.PEEBEE_FOLLOW = '1'; const other = new Person(door.url), mine = await other.open(); delete process.env.PEEBEE_FOLLOW; let look
+  try {
+    await mine.fill('Name', USER); await mine.fill('Password', PASS); await mine.click('Sign in', 'button'); await mine.click('Films', 'button'); await mine.click('Other', 'button')
+    look = await Eye.open(mine.display); look.tell('watch 0 0 1280 720'); await room.listen(); const n = door.log.length, at = await until('the button', async () => { for (const b of ['Play', 'Resume from 3:23']) if (await mine.find(b, 'button')) return b }); await mine.click(at, 'button')
+    const shown = () => look.seen.filter(s => s.top >= 0); await until('it plays', () => shown().length > 72, 10000)
+    const first = pieces(n).at(-1).rate; assert.deepEqual(new Set(pieces(n).map(l => l.rate)), new Set([first]), 'as the list has it, while the line is good')
+    // The line gives half of what the film takes. Without a change its ten seconds in hand last for some twenty-five.
+    const slow = door.log.length; door.always({ rate: 80000 }); await sleep(32000) // sleep: the film goes on for so long
+    const all = pieces(slow), changes = all.filter((l, i) => l.rate !== (i ? all[i - 1].rate : first)); assert.ok(changes.length >= 1 && changes.length <= 2, `${changes.length} changes: ${all.map(l => l.rate)}`)
+    assert.ok(changes.every(l => l.joined && l.rate > 0)); assert.ok(all.at(-1).given * 1.5 < all[0].given, `${all.map(l => l.given)} bytes`)
+    const seen = shown(), odd = seen.slice(1).map((s, i) => [(s.top - seen[i].top + 480) % 480, Math.round(s.t - seen[i].t)]).filter(([step, ms]) => step < 1 || step > 3 || ms > 400); assert.deepEqual(odd, [], 'every picture in its turn, and it never stands still')
+    // The film says its second, and begins anew every 20 s.
+    const said = room.marks().map(m => m.second), jumps = said.slice(1).map((n, i) => (n - said[i] + 20) % 20); assert.ok(said.length > 30, `${said}`); assert.ok(jumps.every(n => n === 1), `${said}`)
+  } finally { door.always({}); look?.close(); await other.leave() }
 })

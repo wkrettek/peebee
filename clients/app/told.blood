@@ -13,6 +13,7 @@ pub fn event_in(said: str) -> Option<Event> {
     let x = v.get_view(kind) ?? nothing
     match kind {
         "Reply" => .Some(.Reply { id: whole(x, "id"), status: whole(x, "status"), body: text(x, "body") })
+        "Awake" => .Some(.Awake)
         "Nearby" => .Some(.Nearby { addresses: listed(x, "addresses") })
         "Media" => .Some(.Media { now: playback(text(x, "now"))?, at: real(x, "at") })
         "Film" => .Some(.Film { id: whole(x, "id").to_u32(), w: real(x, "w").to_f32(), h: real(x, "h").to_f32() })
@@ -20,6 +21,7 @@ pub fn event_in(said: str) -> Option<Event> {
         "Touched" => .Some(.Touched)
         "FullScreen" => .Some(.FullScreen { on: truth(x, "on") })
         "Closing" => .Some(.Closing)
+        "Copied" => .Some(.Copied { id: text(x, "id"), ok: truth(x, "ok") })
         "Gathered" => .Some(.Gathered { id: text(x, "id"), name: text(x, "name"), system: text(x, "system"), screen: text(x, "screen"), driver: text(x, "driver") })
         "Follow" => .Some(.Follow { trail: listed(x, "trail") })
         "Remote" => .Some(.Remote { press: remote(x.get_view("press")?)? })
