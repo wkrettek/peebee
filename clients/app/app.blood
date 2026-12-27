@@ -58,9 +58,10 @@ pub enum Do {
     /// Answer with [[Event.Gathered]]. With `details` it says what this device is, and else only the `id`. Only for hosts
     /// that said they can.
     Gather { details: bool }
-    /// Open this page in the person's browser, and put this text on the clipboard.
+    /// Open this page in the person's browser.
     Browse { url: str }
-    Copy { text: str }
+    /// Copy a long report and answer with [[Event.Copied]] before opening its draft.
+    Copy { id: str, text: str }
 }
 
 /// Something the host tells the app. As JSON, [[event_in]] reads it.
@@ -88,6 +89,8 @@ pub enum Event {
     Remote { press: Remote }
     /// `id` is the host's number for the picture, or 0 if there is none to be had.
     Picture { url: str, id: u32 }
+    /// Whether the long report reached the clipboard.
+    Copied { id: str, ok: bool }
     /// For a report: a new random name of 32 hex digits, and what this device is. Never whose it is, or what it is called.
     Gathered { id: str, name: str, system: str, screen: str, driver: str }
 }
@@ -513,6 +516,7 @@ pub fn App.hear(mut a: App, move e: Event) {
             // There is no time left to wait for an answer.
             for d in std.mem.take(mut a.turn) { a.todo.push(d.clone()) }
         }
+        .Copied { id, ok } => a.copied(id, ok)
         .Gathered { id, name, system, screen, driver } => a.gathered(move id, move name, move system, move screen, move driver)
         .Remote { press } => a.remote(press)
         .Follow { trail } => a.follow_trail(trail)
