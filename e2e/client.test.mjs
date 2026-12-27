@@ -953,13 +953,13 @@ scenario('APP-25 pausing before it begins, jumping and leaving keeps your place'
   await sleep(1500); for (let i = 0; i < 6; i++) await app.key('right') // sleep: the film comes, and stays paused
   await until('the jump', async () => (await app.position()) >= 60, 8000); await sleep(500); await app.key('escape'); await until('the place on the server', async () => Math.abs((await api.state(Id)).PlaybackPositionTicks / 1e7 - 60) <= 2, 5000) // sleep: its picture
 })
-// It takes this many ms to connect to a server that is far away.
-for (const far of [0, 500]) {
+// It takes this many ms to connect to a server that is far away. A browser may end with its last tab, before its last words are over so long a line.
+for (const far of CLIENT === 'native' ? [0, 500] : [0]) {
   scenario(`APP-25 closing the window keeps your place${far ? ', also far from the server' : ''}`, async () => {
     const { Id } = await movie('Long Drift'); await home(); await play('Long Drift'); door.far = far
     await skipToForty(); const at = await app.position(), n = door.log.length
     // Close the tab first. Killing the whole browser skips pagehide, like a crash.
-    if (CLIENT === 'web') { await app.page.close(); await sleep(2 * far) } // sleep: the browser itself is still there for a while
+    if (CLIENT === 'web') await app.page.close()
     app = await person.reopen()
     await until(`the server to have the place at ${at} s`, async () => {
       const t = (await api.state(Id)).PlaybackPositionTicks / 1e7
