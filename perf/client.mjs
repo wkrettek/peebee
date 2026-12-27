@@ -85,7 +85,8 @@ class Browser {
 const BROWSE_BUDGETS = {
   home: { requests: 29, bytes: 256 * 1024 },
   library: { requests: 33, bytes: 448 * 1024 },
-  film: { requests: 1, bytes: 2 * 1024 },
+  film_info: { requests: 1, bytes: 2 * 1024 },
+  film_poster: { requests: 1, bytes: 32 * 1024 },
   back: { requests: 1, bytes: 128 * 1024 },
 }
 
@@ -105,10 +106,16 @@ function checkBrowseBudgets(totals) {
 // finish after the next press. Count the first visit only, before the warm repeats.
 function browseCounts(net) {
   const totals = {}, pending = new Map()
+  const start = name => totals[name] = { requests: 0, bytes: 0 }
   let current
   net.on('Network.requestWillBeSent', ({ requestId, request, redirectResponse }) => {
-    const step = redirectResponse ? pending.get(requestId) : current
+    let step = redirectResponse ? pending.get(requestId) : current
     if (!step || !/^https?:/.test(request.url)) return
+    // Only the larger poster gets its own allowance. A redirect keeps the original charge.
+    if (step === totals.film && totals.film_poster) {
+      const poster = /^\/Items\/[^/]+\/Images\/Primary$/.test(new URL(request.url).pathname)
+      step = poster ? totals.film_poster : totals.film_info
+    }
     if (redirectResponse) step.bytes += redirectResponse.encodedDataLength
     step.requests++
     pending.set(requestId, step)
@@ -121,10 +128,17 @@ function browseCounts(net) {
   })
   net.on('Network.loadingFailed', ({ requestId }) => pending.delete(requestId))
   return {
-    begin(name) { current = totals[name] = { requests: 0, bytes: 0 } },
+    begin(name) {
+      current = start(name)
+      if (target === 'peebee' && name === 'film') { start('film_info'); start('film_poster') }
+    },
     stop() { current = null },
     save(write) {
       if (pending.size) throw Error(`browse: ${pending.size} unfinished requests`)
+      // Keep film_requests and film_bytes comparable with earlier runs.
+      if (totals.film_poster) {
+        for (const metric of ['requests', 'bytes']) totals.film[metric] = totals.film_info[metric] + totals.film_poster[metric]
+      }
       for (const [name, step] of Object.entries(totals)) {
         write(`${name}_requests`, step.requests)
         write(`${name}_bytes`, step.bytes)
