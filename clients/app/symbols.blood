@@ -119,7 +119,8 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
     let wide = if sign.mark == RATE { PACE } else { side }
     let icon = sign.mark
     let white = paint(0xffffff).with_alpha(if sign.disabled { 0.45 } else { 1.0 })
-    let fill = if primary { white } else { ui.Color.clear() }
+    let open = match a.player.choosing { .Sound => TRACKS, .Subtitles => CAPTIONS, .Speed => RATE, .Quality => QUALITY, _ => 0u32 }
+    let fill = if primary { white } else if icon == open { paint(0x423420).with_alpha(0.9) } else { ui.Color.clear() }
     let focus = v.scope_id().child(key).child("open")
     let hot = v.is_hovered(focus)
     let style = v.style(ui.Style {
@@ -149,7 +150,7 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
                 }
             }
         }
-        if sign.on {
+        if sign.on || icon == open {
             v.col("on", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
                 v.rect("light", ui.Box { w: .Fixed(15.0), h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(paint(PEANUT)), radius: 1.5 }) })
             }
@@ -192,7 +193,7 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
     let room = std.num.max(player_room(v.width()) - used, 60.0)
     let font = ui.Font.sized(if v.width() < NARROW { 16.0 } else { 20.0 }, ui.FACE_SEMIBOLD)
     let offer = p.offering() && offer_in_bar(v.width(), v.height())
-    let captions = p.captions_in_bar(v.width(), v.height())
+    let captions = a.captions_in_bar(v.width(), v.height())
     let lines: Vec<str> = if offer || captions { [] } else { wrap(mut v, p.title, font, room, 2) }
     v.row("top", ui.Box { align: .Center, gap }) { mut v =>
         v.key(.Escape, ui.Mods {}, if a.full && p.choosing == .Nothing { Msg.FullScreen } else { Msg.Back })

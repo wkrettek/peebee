@@ -66,7 +66,6 @@ fn App.preferences(mut a: App, source: view std.json.Value) -> bool {
     let audio = a.liked_sound(a.player.item, source)
     for i in 0..streams.len() {
         let .Some(t) = streams.at_view(i) else { continue }
-        let index = number(t, "Index")
         match text(t, "Type") {
             "Video" => {
                 let rate = real(t, "AverageFrameRate")
@@ -150,33 +149,39 @@ fn track_name(t: view std.json.Value) -> str {
 
 fn Player.can_resize(p: Player) -> bool { p.tracks.any({ t => !t.url.is_empty() }) }
 
+fn menu_panel() -> ui.Id {
+    screen_key("player").child("over").child("between").child("middle").child("anchor").child("menu").child("panel")
+}
+
 fn Player.menu_id(p: Player) -> ui.Id {
-    let name = match p.choosing { .Sound => "Audio", .Subtitles => "Subtitles", .Sizes => "Subtitle size", .Speed => "Speed", _ => return ui.Id.none() }
-    screen_key("player").child("over").child("between").child("middle").child("menu").child(name)
+    let name = match p.choosing { .Sound => "Audio", .Subtitles => "Subtitles", .Speed => "Speed", _ => return ui.Id.none() }
+    menu_panel().child(name)
 }
 
 /// A long track list opens on the current choice, then leaves scrolling to the viewer.
 fn App.reveal_choice(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
-    if !a.player.reveal { return false }
+    if a.player.choosing == .Nothing { return false }
+    let .Some(panel) = scene.rect_of(menu_panel()) else { return false }
+    let old = std.mem.replace(mut a.player.menu_view, panel)
+    if !a.player.reveal && old.w == panel.w && old.h == panel.h { return false }
     let p = a.player
     let list = p.menu_id()
     let .Some(area) = scene.rect_of(list) else { return false }
     let n = match p.choosing {
         .Subtitles => if p.track is .Some(i) { i + 1 } else { 0u64 }
         .Sound => p.tongues.find_index({ t => t.index == p.tongue }) ?? 0
-        .Sizes => size_index(p.caption_size)
         .Speed => (a.likes.speed * 4.0 - 2.0).to_u64()
         _ => return false
     }
     let id = list.child("option$n").child("open")
     let .Some(it) = scene.rect_of(id) else { return false }
+    if a.player.reveal { a.aim = id }
     a.player.reveal = false
-    a.aim = id
     let _ = scroll(mut scene, list, it.y - area.y - (area.h - it.h) / 2.0)
     true
 }
 
-fn player_menu(a: App, mut v: ui.View<Msg>) {
+fn player_menu(a: App, captions: bool, mut v: ui.View<Msg>) {
     let p = a.player
     let choices: Vec<(str, bool, Msg)> = []
     let title = match p.choosing {
@@ -188,13 +193,9 @@ fn player_menu(a: App, mut v: ui.View<Msg>) {
                 let name = if duplicate { "${t.name} · Track ${t.index}" } else { t.name.clone() }
                 choices.push((name, p.track == .Some(n), .Subtitle(.Some(n))))
             }
-            if p.can_resize() { choices.push(("Subtitle size · ${p.caption_size}%", false, .CaptionSizes)) }
             "Subtitles"
         }
-        .Sizes => {
-            for size in SIZES { choices.push(("$size%", p.caption_size == size, .CaptionSize(size))) }
-            "Subtitle size"
-        }
+        .Quality => "Quality"
         .Sound => {
             for t in p.tongues {
                 let duplicate = p.tongues.any({ other => other.index != t.index && other.name == t.name })
@@ -212,22 +213,177 @@ fn player_menu(a: App, mut v: ui.View<Msg>) {
         }
         _ => return
     }
-    let wide = std.num.min(player_room(v.width()), if p.choosing == .Speed { 240.0 } else { 392.0 })
-    let compact = v.height() < SHORT_PLAYER
+    let room = player_room(v.width())
+    let compact = a.compact_menu(v.width(), v.height())
+    let resize = p.choosing == .Subtitles && p.can_resize()
+    let wide = match p.choosing { .Quality => 426.0f32, .Speed => 188.0, _ => 256.0 }
+    if p.choosing == .Quality && p.by != .Unknown {
+        wide = std.num.max(wide, width(mut v, p.by.words(), ui.Font.sized(13.0, ui.FACE_REGULAR)).ceil() + 24.0)
+    }
+    let labels: Vec<MenuLabel> = []
+    for (name, _, _) in choices {
+        let label = menu_label(mut v, name, p.choosing == .Sound, room - 68.0)
+        wide = std.num.max(wide, label.wide + 68.0)
+        labels.push(move label)
+    }
+    wide = std.num.min(room, wide)
+    let pin = room - a.menu_from_right(v.width())
+    let left = std.num.clamp(pin - wide / 2.0, 0.0, room - wide)
+    let lines = p.line.split("\n")
+    let upper = if captions && !compact && p.upper > 0 { p.upper.to_f32() * p.caption_height(false) + 24.0 } else { 0.0 }
+    let dialogue: Vec<str> = []
+    let size = p.caption_points(24.0)
+    if captions && !compact && left >= 300.0 {
+        let font = ui.Font.sized(size, ui.FACE_MEDIUM)
+        for n in p.upper..lines.len() {
+            for part in wrap(mut v, lines[n], font, left - 46.0, lines[n].len() + 1) { dialogue.push(part.clone()) }
+        }
+        let space = v.height() - a.controls_height(v.width()) - HIT - 2.0 * BAR_PAD - 2.0 * SIDE - upper - 12.0
+        if dialogue.len().to_f32() * p.caption_height(false) > space { dialogue.clear() }
+    }
+    let above = upper
+    if captions && dialogue.is_empty() {
+        caption_group(p, false, compact, mut v)
+        let count = if compact { lines.len() } else { lines.len() - p.upper }
+        if count > 0 { above += p.caption_height(compact) * count.to_f32() + (if compact { 4.0 } else { 12.0 }) }
+    }
     let height = if compact { TALL } else { HIT }
-    let captions = if p.line.is_empty() || p.captions_in_bar(v.width(), v.height()) { 0.0 } else { p.caption_height(compact) * p.line.split("\n").len().to_f32() }
-    let available = v.height() - a.controls_height(v.width()) - captions - (if compact { 108.0 } else { 204.0 })
-    let rows = std.num.max(height, std.num.min(available, choices.len().to_f32() * (height + 4.0) - 4.0))
-    let panel = v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.96)), border: .Some(look().border), border_w: 1.0, radius: 16.0 })
-    v.col("menu", ui.Box { w: .Fixed(wide), gap: 8.0, pad: ui.Insets.all(10.0), style: panel }) { mut v =>
-        if !compact { say(mut v, "heading", title, ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(look().text), pad: ui.Insets.xy(8.0, 2.0) }) }
-        v.scroll(title, ui.Box { h: .Fixed(rows), gap: 4.0 }) { mut v =>
-            for i in 0..choices.len() {
-                let (name, on, msg) = choices[i].clone()
-                let words = if on { "✓  $name" } else { name.clone() }
-                action_face(mut v, "option$i", name, words, if on { "On" } else { "" }, .Fixed(wide - 24.0), height, if on { .Primary } else { .Quiet }, move msg)
+    let gap = if compact { 4.0f32 } else { 6.0 }
+    let pad = if compact { 4.0f32 } else { 10.0 }
+    // Leave the header and the size controls outside the scrolling tracks.
+    let fixed = HIT + 2.0 * BAR_PAD + 2.0 * pad + 7.0 + (if compact { 4.0 } else { 2.0 * SIDE + 12.0 + 24.0 + 2.0 * gap + 1.0 })
+    let available = v.height() - a.controls_height(v.width()) - above - fixed - (if resize { height + gap } else { 0.0 })
+    let rows = 0.0f32
+    for label in labels { rows += label.height(height) + 2.0 }
+    let face = paint(0x102321)
+    v.row("anchor", ui.Box { w: .Fill, align: .End }) { mut v =>
+        if !dialogue.is_empty() {
+            v.col("dialogue", ui.Box { w: .Fixed(left), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                for n in 0..dialogue.len() { on_black(mut v, "line$n", dialogue[n], size) }
+            }
+        } else { v.spacer("left", .Fixed(left), .Fixed(0.0)) }
+        v.col("menu", ui.Box { w: .Fixed(wide) }) { mut v =>
+            let panel = v.style(ui.Style { bg: .Some(face.with_alpha(0.97)), border: .Some(look().border), border_w: 1.0, radius: 14.0 })
+            v.col("panel", ui.Box { gap, pad: ui.Insets.xy(10.0, pad), style: panel }) { mut v =>
+                if !compact { say(mut v, "heading", title, ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(look().text), pad: ui.Insets.xy(8.0, 2.0) }) }
+                if resize { size_steps(p.caption_size, height, mut v) }
+                if p.choosing == .Quality { qualities(a, wide - 20.0, mut v); return }
+                if !compact { v.rect("rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(look().border) }) }) }
+                let visible = std.num.max(height, std.num.min(available, rows - 2.0))
+                v.scroll(title, ui.Box { h: .Fixed(visible), gap: 2.0 }) { mut v =>
+                    for i in 0..choices.len() {
+                        let (name, on, msg) = choices[i].clone()
+                        menu_option(mut v, "option$i", name, labels[i], on, wide - 24.0, height, move msg)
+                    }
+                }
+            }
+            let tip = v.style(ui.Style { bg: .Some(face) })
+            v.row("pointer", ui.Box {}) { mut v =>
+                v.spacer("offset", .Fixed(pin - left - 7.0), .Fixed(0.0))
+                v.col("tip", ui.Box { w: .Fixed(14.0), align: .Center }) { mut v =>
+                    for n in 0..7 { v.rect("line$n", ui.Box { w: .Fixed(14.0 - 2.0 * n.to_f32()), h: .Fixed(1.0), style: tip }) }
+                }
             }
         }
+    }
+}
+
+/// Count the controls to the right on the same row as the open menu.
+fn App.menu_from_right(a: App, wide: f32) -> f32 {
+    let p = a.player
+    let audio = p.tongues.len() > 1
+    let quality = a.rates().len() > 1
+    let step = HIT + CONTROL_GAP
+    let after = if a.host.windowed { step } else { 0.0 }
+    if p.choosing == .Subtitles { return after + HIT / 2.0 }
+    if !p.song { after += step }
+    if p.choosing == .Sound { return after + HIT / 2.0 }
+    if audio { after += step }
+    if a.split_controls(wide, audio, quality) { after = 0.0 }
+    if p.choosing == .Quality { return after + HIT / 2.0 }
+    after + (if quality { step } else { 0.0 }) + PACE / 2.0
+}
+
+const MENU_FONT: ui.Font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+
+const DETAIL_FONT: ui.Font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
+
+struct MenuLabel { lines: Vec<str>, details: Vec<str>, wide: f32, inline: bool }
+
+fn MenuLabel.height(l: MenuLabel, minimum: f32) -> f32 {
+    let more = if l.inline { 0.0 } else { 17.0 * l.details.len().to_f32() }
+    std.num.max(minimum, 19.0 * l.lines.len().to_f32() + more + 14.0)
+}
+
+/// Keep the server's full name for selection and accessibility.
+fn menu_label(mut v: ui.View<Msg>, name: str, audio: bool, room: f32) -> MenuLabel {
+    let split = name.find(" - ") ?? name.len()
+    let title = name[..split].clone()
+    let detail = if split < name.len() { name[split + 3..].clone().replace(" - ", " · ") } else { "" }
+    let main = width(mut v, title, MENU_FONT).ceil()
+    let extra = width(mut v, detail, DETAIL_FONT).ceil()
+    let inline = !audio && !detail.is_empty() && main + extra + 12.0 <= room
+    let wide = if inline { main + extra + 12.0 } else { std.num.max(main, extra) }
+    let lines = wrap(mut v, title, MENU_FONT, room, title.len() + 1)
+    let details = if detail.is_empty() { [] } else { wrap(mut v, detail, DETAIL_FONT, room, detail.len() + 1) }
+    MenuLabel { lines, details, wide, inline }
+}
+
+fn menu_option(mut v: ui.View<Msg>, key: str, name: str, label: MenuLabel, on: bool, wide: f32, height: f32, move msg: Msg) {
+    let h = label.height(height)
+    let gold = paint(PEANUT)
+    let style = v.style(ui.Style {
+        color: .Some(ui.Color.clear()), bg: .Some(if on { paint(0x302f23) } else { ui.Color.clear() }), radius: 8.0
+        hover_bg: .Some(look().surface), pressed_bg: .Some(look().border)
+        focus_for: v.scope_id().child(key).child("open")
+    })
+    v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(h) }) { mut v =>
+        v.button_box("open", name, .Fill, .Fill, style, move msg)
+        if on { v.describe(0, "On") }
+        v.row("face", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            let main = ui.Style { font: MENU_FONT, color: .Some(if on { gold } else { look().text }) }
+            let small = ui.Style { font: DETAIL_FONT, color: .Some(if on { paint(0xe5c493) } else { look().muted }) }
+            if label.inline {
+                say(mut v, "title", label.lines[0], main)
+                v.decorative()
+                v.spacer("gap", .Fixed(8.0), .Fixed(0.0))
+                say(mut v, "detail", label.details[0], small)
+                v.decorative()
+                v.space()
+            } else {
+                v.col("label", ui.Box { w: .Fill }) { mut v =>
+                    for n in 0..label.lines.len() { say(mut v, "line$n", label.lines[n], main); v.decorative() }
+                    for n in 0..label.details.len() { say(mut v, "detail$n", label.details[n], small); v.decorative() }
+                }
+            }
+            if on { say(mut v, "check", "✓", ui.Style { font: MENU_FONT, color: .Some(gold) }); v.decorative() }
+        }
+    }
+}
+
+fn size_key(key: str) -> ui.Id { menu_panel().child("size").child("steps").child(key).child("open") }
+
+fn size_steps(size: i64, height: f32, mut v: ui.View<Msg>) {
+    let i = size_index(size)
+    let style = v.style(ui.Style { radius: 8.0, bg: .Some(look().surface), border: .Some(look().border), border_w: 1.0 })
+    v.row("size", ui.Box { align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        say(mut v, "label", "Size", ui.Style { font: BUTTON_FONT, color: .Some(look().text) })
+        v.space()
+        v.row("steps", ui.Box { w: .Hug, align: .Center, style }) { mut v =>
+            size_step(mut v, "less", "Smaller subtitles", "−", if i > 0 { SIZES[i - 1] } else { size }, size, height)
+            v.text_box("value", "$size%", .Fixed(54.0), .Fixed(20.0), v.style(ui.Style { font: BUTTON_FONT, color: .Some(look().text) }))
+            size_step(mut v, "more", "Larger subtitles", "+", if i + 1 < SIZES.len() { SIZES[i + 1] } else { size }, size, height)
+        }
+    }
+}
+
+fn size_step(mut v: ui.View<Msg>, key: str, name: str, sign: str, to: i64, size: i64, height: f32) {
+    let style = v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()), radius: 8.0, hover_bg: .Some(paint(BREAD).with_alpha(0.12)), focus_for: v.scope_id().child(key).child("open") })
+    v.stack(key, ui.Box { w: .Fixed(HIT), h: .Fixed(height) }) { mut v =>
+        v.button_box("open", name, .Fill, .Fill, style, .CaptionSize(to))
+        if to == size { v.describe(ui.DISABLED, "$size%") }
+        v.text_box("sign", sign, .Fill, .Fill, v.style(ui.Style { font: ui.Font.aligned(22.0, ui.FACE_MEDIUM, .Center), color: .Some(look().text.with_alpha(if to == size { 0.35 } else { 1.0 })) }))
+        v.decorative()
     }
 }
 

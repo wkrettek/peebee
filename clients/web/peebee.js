@@ -336,10 +336,11 @@ function forget() {
   typing = document.activeElement?.tagName === 'INPUT' ? document.activeElement : null
 }
 
-let wheelVolume = false, wheel = 0
+let wheelVolume = false, playerList = false, wheel = 0
 function syncCursor() {
   const state = ui.exports.app_cursor(ui.handle)
   wheelVolume = !!(state & 8)
+  playerList = !!(state & 16)
   const shape = state & 7
   document.documentElement.classList.toggle('still', shape === 5)
   surface.style.cursor = shape === 1 ? 'pointer' : shape === 2 ? 'text' : 'default'
@@ -400,7 +401,7 @@ try {
     }
     const key = moves[e.key], playing = film.shown()
     if (!key || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-    if (e.key !== 'F8' && (playing ? /Home|End/.test(e.key) : e.target.tagName === 'INPUT')) return
+    if (e.key !== 'F8' && (playing ? !playerList && /Home|End/.test(e.key) : e.target.tagName === 'INPUT')) return
     e.preventDefault()
     // Held down, it goes on through a list, and louder, but a film moves once.
     if (!playing || !e.repeat || /Up|Down/.test(e.key)) send(EV.key, 0, key)
