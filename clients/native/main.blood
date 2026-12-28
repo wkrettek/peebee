@@ -97,7 +97,8 @@ priv fn run(asked: Options) -> u8
     if std.os.target() is .Linux { our_letters() }
     let window = ui.Window.open(o.width, o.height, "Peebee", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !window.is_open() {
-        std.sys.Stdio.eprintln("peebee: could not open a window.")
+        let hint = if std.os.target() is .Linux { " It needs a display and a Vulkan driver." } else { "" }
+        std.sys.Stdio.eprintln("peebee: could not open a window.$hint")
         return 1
     }
     if std.os.target() is .MacOs { FilmScreen.font([]) }
