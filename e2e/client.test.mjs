@@ -108,6 +108,15 @@ const settings = async () => { await app.click('Settings', 'button'); await app.
 const out = async () => { await until('Settings or the way there', async () => await app.find('Settings', 'heading') || await app.find('Settings', 'button')); if (!await app.find('Settings', 'heading')) await settings(); await app.click('Sign out', 'button') }
 const signIn = async (name = USER, pass = PASS) => { await app.fill('Name', name); await app.fill('Password', pass); await app.click('Sign in', 'button') }
 const home = async () => { await signIn(); await app.see('Movies', { role: 'button' }) }
+// Native reports offscreen buttons before the scroll reaches the display.
+const scrollToEnd = async name => {
+  const { height } = await app.size()
+  await app.key('end')
+  await until(`${name} inside the window`, async () => {
+    const button = await app.find(name, 'button')
+    return button && button.y >= 0 && button.y + button.h <= height
+  }, 5000)
+}
 /// Opens a library. Home shows some of the same films, so wait until it is really the library's.
 const library = async name => { await app.click(name, 'button'); await app.see(name, { role: 'heading' }) }
 /// Opens a film's page from its library.
@@ -1218,10 +1227,14 @@ scenario('APP-26 whoever marks a film as unwatched right at its end is heard', a
 })
 scenario('APP-1110 the next episode starts by itself', async () => {
   const [one, two, three] = await api.episodes(), configuration = (await api.get(`/Users/${api.userId}`)).json.Configuration, auto = async on => assert.equal((await api.post(`/Users/Configuration?userId=${api.userId}`, { ...configuration, EnableNextEpisodeAutoPlay: on })).status, 204)
-  const playing = async e => (await api.get('/Sessions')).json.some(s => s.NowPlayingItem?.Id === e.Id), seen = async e => (await api.state(e.Id)).Played, open = async e => { await app.click(e.Name, 'button'); await app.see(e.Name, { role: 'heading' }); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }) }
+  const playing = async e => (await api.get('/Sessions')).json.some(s => s.NowPlayingItem?.Id === e.Id), seen = async e => (await api.state(e.Id)).Played
+  const open = async e => {
+    await app.see(`Play ${e.Name}`, { role: 'button' }); await scrollToEnd(e.Name)
+    await app.click(e.Name, 'button'); await app.see(e.Name, { role: 'heading' })
+    await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
+  }
   if (CLIENT === 'native') await app.manage()
   await home(); await library('Shows'); await app.click('Fin Tales', 'button')
-  await app.see(`Play ${one.Name}`, { role: 'button' }); await app.key('end')
   // The line is gone in just the moment in which the app asks what comes next. It asks again once the
   // server has heard where the film is, which it does every ten seconds and here because of the pause.
   let lost = 0; door.loses = { test: u => /startItemId=/i.test(u) && !!++lost }; await open(one); await until('the question', () => lost, 5000); await sleep(1000); door.loses = null; await app.key('space'); await app.see('Play', { role: 'button' }); await app.key('space'); await until('the next one all the same', () => playing(two), 30000); await moves() // sleep: a lost question is sent once more at once
@@ -1338,7 +1351,7 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=40', '-i', join(dir, 'inside.ass'), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-c:s', 'copy', '-metadata:s:s:0', 'language=ger', '-metadata:s:s:0', 'title=Commentary from the director and the original cast with descriptions of music and effects', join(d, 'Drawn Words (2016).mkv')])
   try {
     assert.equal((await addLibrary(api, 'Styles', 'movies', join(dir, 'films'))).status, 204); const film = async () => (await api.items('recursive=true&searchTerm=Drawn Words')).Items.find(i => i.RunTimeTicks); await scan(api, 'the film', film); const { Id } = await film()
-    await home(); await settings(); await app.key('end')
+    await home(); await settings(); await scrollToEnd('Subtitle size')
     await app.click('Subtitle size', 'button'); await app.click('125%', 'button')
     app = await person.reopen(); await library('Styles'); await app.click('Drawn Words', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
     if (CLIENT === 'native') assert.equal((await until('the server knows', async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem?.Id === Id && s.PlayState.PlayMethod), 10000)).PlayState.PlayMethod, 'DirectPlay')
@@ -2247,7 +2260,7 @@ if (CLIENT === 'web') {
     await home(); await film('Red Tide'); await app.page.reload(); await app.see('Red Tide', { role: 'heading' }); await app.see('Play', { role: 'button' })
     await back(); await app.see('Movies', { role: 'heading' }); await app.see('Long Drift', { role: 'button' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
     // A show's episodes come with it.
-    await library('Shows'); await app.click('Fin Tales', 'button'); await app.see('Play Fin Tales S01E02', { role: 'button' }); await app.key('end')
+    await library('Shows'); await app.click('Fin Tales', 'button'); await app.see('Play Fin Tales S01E02', { role: 'button' }); await scrollToEnd('Fin Tales S01E02')
     await app.see('Fin Tales S01E02', { role: 'button' }); await app.page.reload(); await app.see('Fin Tales S01E02', { role: 'button' })
   })
   scenario('APP-54 reloading in the player keeps your place', async () => {
