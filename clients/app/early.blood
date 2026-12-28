@@ -86,6 +86,35 @@ fn App.drop_following(mut a: App) {
     a.prepared = .None
     a.todo.push(.Unready)
 }
+/// The pointer rests this long on something before that is got ready, in milliseconds. It crosses a card in less.
+const HOVERS_MS: u64 = 100
+/// Something that plays `item` from `from` at a press, and the screen it is on.
+struct Hover { item: str, from: i64, on: Screen }
+fn App.is_hovered(a: App, id: str) -> bool { a.hover is .Some(h) && h.item == id && h.on == a.screen() }
+/// Hears the pointer on the button that was just drawn, which plays `i`.
+fn hovers(a: App, i: Item, mut v: ui.View<Msg>) {
+    if !a.host.readies { return }
+    let here = a.is_hovered(i.id)
+    v.on_input({ move e => match e.kind {
+        .Move if !here => .Send(Msg.Hover { id: i.id.clone(), from: i.position })
+        .Leave if here => .Send(Msg.Unhover)
+        _ => .Pass
+    } })
+}
+/// It goes before the films on Home whose starts are still to be kept. They have their turn after it.
+fn App.ready_hovered(mut a: App) {
+    let .Some(h) = a.hover else { return }
+    if !a.is_hovered(h.item) || a.player.open || a.ready == h.item && a.laying.is_empty() { return }
+    a.laying = ""
+    a.usual = Usual {}
+    a.ask_how(h.item)
+}
+fn App.unhover(mut a: App) {
+    a.hover = .None
+    a.tidy_ready()
+    if a.screen() is .Page { id } && a.ready != id { a.ask_ready() }
+    a.lay_next()
+}
 fn place_of(i: Item) -> str { "${i.id} ${i.position}" }
 /// The host is done with the film that it was getting ready, or there is nothing to keep of it. One that is left before
 /// that has its turn again.

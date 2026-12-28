@@ -339,7 +339,7 @@ fn App.turned_page(mut a: App) -> bool {
 /// The film that the host gets ready isn't wanted once its page is left, except for the film itself.
 fn App.tidy_ready(mut a: App) {
     if a.ready.is_empty() { return }
-    let stays = match a.screen() { .Page { id } => id == a.ready, .Player => a.player.item == a.ready || a.player.next == a.ready, .Home => a.laying == a.ready, _ => false }
+    let stays = a.is_hovered(a.ready) || match a.screen() { .Page { id } => id == a.ready, .Player => a.player.item == a.ready || a.player.next == a.ready, .Home => a.laying == a.ready, _ => false }
     if stays { return }
     a.ready = ""
     a.prepared = .None
@@ -362,7 +362,8 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     // On its page, on Home when it is this one's turn, or behind the episode before it.
     let lays = a.screen() is .Home && a.laying == item
     let follows = a.screen() is .Player && a.player.next == item
-    if !lays && !follows && !(a.screen() is .Page { id } && id == item) { return }
+    let hovered = !a.player.open && a.is_hovered(item)
+    if !lays && !follows && !hovered && !(a.screen() is .Page { id } && id == item) { return }
     let .Some(all) = v.get_view("MediaSources") else { return }
     let .Some(s) = all.at_view(0) else { return }
     if !truth(s, "SupportsDirectPlay") { return if lays { a.laid_one() } else { a.prepare(item, s, v) } }
@@ -373,7 +374,7 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     }
     a.remember_how(item, s)
     // The first button goes on from there, if there is such a place.
-    let from = if follows { 0.0 } else if lays { a.laying_at.to_f64() / 10000000.0 } else if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
+    let from = if follows { 0.0 } else if lays { a.laying_at.to_f64() / 10000000.0 } else if hovered && a.hover is .Some(h) { h.from.to_f64() / 10000000.0 } else if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
     let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), number(s, "DefaultAudioStreamIndex")) } else { -1 }
     a.ready = item.clone()
     a.todo.push(.Ready { url: a.file_of(item, text(s, "Id")), at: from, sound, keep: lays || from > 0.0 })

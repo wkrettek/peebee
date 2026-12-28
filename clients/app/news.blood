@@ -9,6 +9,7 @@ const WAKE_BACK: u64 = 0
 const WAKE_NEWS: u64 = 1
 const WAKE_NEXT: u64 = 2
 const WAKE_START: u64 = 3
+const WAKE_HOVER: u64 = 4
 
 /// How long the first news waits for more of it, and how long the page is left alone after it was looked at anew: a scan has
 /// news all the time, and a large library's list is large. In ms.

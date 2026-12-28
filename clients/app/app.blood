@@ -13,7 +13,7 @@ pub enum Do {
     /// the same server, so the connection should stay open for it.
     Fetch { id: u64, method: str, url: str, auth: str, body: str, within: u64 = 0, keep: bool = false }
     /// Answer with [[Event.Awake]] and the same `id` in `after` milliseconds, but not while nobody can see the app: then when
-    /// they can again. It replaces an earlier one with that `id`, which is below 4.
+    /// they can again. It replaces an earlier one with that `id`, which is below 5.
     Wake { id: u64, after: u64 }
     /// Open the socket at `url`, and answer each message with [[Event.Told]] and its end with [[Event.Deaf]]. Say something at least
     /// every half a minute, as Jellyfin wants it. It replaces the one before, of which nothing more may be told. An empty
@@ -421,6 +421,8 @@ pub enum Msg {
     Settle { nth: u64 }
     /// A film's page has been open for a moment.
     Stayed { nth: u64 }
+    /// The pointer came to something that plays this from there, or has left it.
+    Hover { id: str, from: i64 }, Unhover
     FullScreen
 }
 
@@ -562,6 +564,8 @@ pub struct App {
     kept_sums: Map<str, [u8; 32]> = Map.new()
     /// Where that one goes on. Other lists may still know an older place.
     laying_at: i64 = 0
+    /// What the pointer is on.
+    hover: Option<Hover> = .None
 }
 
 pub fn App.start(move host: Host) -> App {
@@ -612,7 +616,7 @@ pub fn App.hear(mut a: App, move e: Event) {
     a.moved = true
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
-        .Awake { id } => if id == WAKE_START { a.restoring = false } else if id == WAKE_NEXT { a.count_down() } else if id == WAKE_NEWS { a.rested() } else { a.awake() }
+        .Awake { id } => if id == WAKE_START { a.restoring = false } else if id == WAKE_NEXT { a.count_down() } else if id == WAKE_NEWS { a.rested() } else if id == WAKE_HOVER { a.ready_hovered() } else { a.awake() }
         .Told { text } => a.told(text)
         .Deaf => a.deaf()
         .Recalled { folder, key, path, text: kept } => a.recalled(folder, key, path, kept)
@@ -1510,6 +1514,11 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Settle { nth } => if nth == a.player.taps { a.player.tapped = false }
         .Stayed { nth } => if nth == a.pages { a.ask_ready() }
+        .Hover { id, from } => {
+            a.hover = .Some(Hover { item: id, from, on: a.screen() })
+            a.todo.push(.Wake { id: WAKE_HOVER, after: HOVERS_MS })
+        }
+        .Unhover => a.unhover()
         .FullScreen => a.fill_screen(!a.full)
     }
     if !a.refocus.is_none() { cmds.focus(a.refocus) }

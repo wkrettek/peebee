@@ -420,6 +420,7 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             let hot = v.is_hovered(open)
             let face = card_face(here, hot, t, mut v)
             v.button_box("open", "${if i.position > 0 { "Resume" } else { "Play" }} ${i.title}", .Fill, .Fill, face, .Play { id: i.id.clone(), from: i.position })
+            hovers(a, i, mut v)
             let inset: f32 = if here { FRAME } else if hot { 2.0 } else { 0.0 }
             wide_picture(a, i, w - 2.0 * inset, h - 2.0 * inset, hot || here, t, mut v)
             if hot || here {
