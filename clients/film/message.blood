@@ -6,7 +6,7 @@ namespace peebee.film
 
 pub const MESSAGE: u64 = 128
 pub const BLOCK: u64 = 65536
-priv const VERSION: u32 = 3
+priv const VERSION: u32 = 4
 /// 1,000 hours. Nothing in a film is later, so sums of times can't run over.
 pub const LONGEST_US: i64 = 3_600_000_000_000
 priv const TRACKS: u64 = 64
@@ -56,7 +56,7 @@ pub enum Said {
     Kind { track: Track }
     Ready { tracks: u64, jumps: bool }
     Need { run: u64, cursor: Cursor, file: u64, byte: u64 }
-    Back { loan: u64 }
+    Back { loan: u64, unread: bool }
     Shot { picture: Picture }
     Sound { run: u64, voice: u64, at_us: i64, place: u64, frames: u64 }
     Seam { file: u64, byte: u64, before_us: i64, after_us: i64 }
@@ -184,7 +184,7 @@ pub fn read(b: [u8], s: Shape) -> Option<Said> {
             if byte > s.size || le(b, 28, 4) != 0 { return .None }
             .Some(.Need { run, cursor: cursor(le(b, 24, 4)) ?? return .None, file: 0, byte })
         }
-        13 => .Some(.Back { loan: le(b, 16, 8) })
+        13 => if le(b, 24, 4) > 1 { .None } else { .Some(.Back { loan: le(b, 16, 8), unread: le(b, 24, 4) == 1 }) }
         14 => read_picture(b, s, run)
         15 => {
             let (place, frames) = (le(b, 32, 8), le(b, 40, 4))

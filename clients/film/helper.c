@@ -38,10 +38,11 @@ static int expecting_room, playing, preview_allowed;
 static int video_threads = 1;
 static uint64_t outstanding[MAX_SLOTS];
 
-/* Pictures and sound each have a reader, with one read at a time. */
-static FilmMessage answers[2];
-static uint64_t wanted_run[2];
-static int64_t wanted[2] = {-1, -1};
+/* Pictures and sound each have a reader, with one read at a time. `ahead`
+ * holds its lent blocks from `first` on, each at its number modulo the size.
+ * The one at `first` is being read, and stays until the reader leaves it. */
+static FilmMessage ahead[2][FILM_LENT], none[2];
+static uint64_t first[2], first_run[2];
 
 /* What should be heard. The place counts once the picture has settled on
  * it, so that sound never competes with a jump. */
@@ -91,8 +92,8 @@ static FilmMessage take(void) {
     return m;
 }
 
-static void back(uint64_t run, uint64_t loan) {
-    put((FilmMessage){ .kind = FILM_BACK, .run = run, .back = {loan} });
+static void back(uint64_t run, uint64_t loan, unsigned unread) {
+    put((FilmMessage){ .kind = FILM_BACK, .run = run, .back = {loan, unread} });
 }
 
 /* The decoder calls this with lock held and gets it back held. The reader
@@ -103,7 +104,7 @@ static void send_returns(void) {
         returning = (returning + 1) % RETURN_LIMIT;
         --queued;
         pthread_mutex_unlock(&lock);
-        back(next.run, next.loan);
+        back(next.run, next.loan, 1);
         pthread_mutex_lock(&lock);
     }
 }
@@ -119,10 +120,10 @@ static void trouble(uint64_t run, unsigned code) {
         .trouble = {run ? FILM_THIS_RUN : FILM_WHOLE, code} });
 }
 
-/* Whether this is the block that the reader is waiting for. */
-static int answered(unsigned cursor, uint64_t run, uint64_t block) {
-    return wanted[cursor] >= 0 && run == wanted_run[cursor] && !answers[cursor].kind &&
-        block == (uint64_t)wanted[cursor] / FILM_BLOCK_BYTES;
+/* Whether the reader is at this block, or gets to it soon. */
+static int within(unsigned cursor, uint64_t run, uint64_t block) {
+    return run == first_run[cursor] && block >= first[cursor] &&
+        block - first[cursor] < FFMAX(1, FFMIN(FILM_LENT, limits.open.blocks / 8));
 }
 
 /* A late HAVE still owes a BACK. Never give an old run's bytes to a new one. */
@@ -166,9 +167,9 @@ static void receive(FilmMessage m) {
     case FILM_HAVE:
         if (!m.have.loan || m.have.slot >= limits.open.blocks || m.have.valid > FILM_BLOCK_BYTES)
             _exit(1);
-        if (m.have.cursor <= FILM_AUDIO && !m.have.file &&
-            answered(m.have.cursor, m.run, m.have.block) &&
-            m.have.valid > wanted[m.have.cursor] % FILM_BLOCK_BYTES) answers[m.have.cursor] = m;
+        if (m.have.cursor <= FILM_AUDIO && !m.have.file && within(m.have.cursor, m.run, m.have.block) &&
+            !ahead[m.have.cursor][m.have.block % FILM_LENT].kind)
+            ahead[m.have.cursor][m.have.block % FILM_LENT] = m;
         else {
             if (queued == RETURN_LIMIT) _exit(1);
             returns[(returning + queued) % RETURN_LIMIT] = (Return){ m.run, m.have.loan };
@@ -177,7 +178,7 @@ static void receive(FilmMessage m) {
         break;
     case FILM_NONE:
         if (m.none.cursor <= FILM_AUDIO && !m.none.file &&
-            answered(m.none.cursor, m.run, m.none.block)) answers[m.none.cursor] = m;
+            m.run == first_run[m.none.cursor] && m.none.block == first[m.none.cursor]) none[m.none.cursor] = m;
         break;
     default: _exit(1);
     }
@@ -235,13 +236,25 @@ static int read_block(void *ctx, uint8_t *dst, int size) {
         pthread_mutex_unlock(&lock);
         return AVERROR_EXIT;
     }
-    wanted[r->cursor] = r->pos;
-    wanted_run[r->cursor] = r->run;
+    unsigned c = r->cursor, drops = 0;
+    uint64_t block = r->pos / FILM_BLOCK_BYTES;
+    FilmMessage dropped[FILM_LENT], *here = &ahead[c][block % FILM_LENT];
+    int still = here->kind && first[c] == block && first_run[c] == r->run;
+    first[c] = block;
+    first_run[c] = r->run;
+    none[c].kind = 0;
+    for (unsigned i = 0; i < FILM_LENT; ++i)
+        if (ahead[c][i].kind && !within(c, ahead[c][i].run, ahead[c][i].have.block)) {
+            dropped[drops++] = ahead[c][i];
+            ahead[c][i].kind = 0;
+        }
     pthread_mutex_unlock(&lock);
-    put((FilmMessage){ .kind = FILM_NEED, .run = r->run,
+    // Before NEED, so that the app knows which blocks are still here.
+    for (unsigned i = 0; i < drops; ++i) back(dropped[i].run, dropped[i].have.loan, 0);
+    if (!still) put((FilmMessage){ .kind = FILM_NEED, .run = r->run,
         .need = { .byte = r->pos, .cursor = r->cursor } });
     pthread_mutex_lock(&lock);
-    while (!answers[r->cursor].kind && (protect || !r->run || !stale(r))) {
+    while (!here->kind && !none[c].kind && (protect || !r->run || !stale(r))) {
         if (protect && timed_out(r)) break;
         if (protect && stale(r) && (r->cursor == FILM_AUDIO || !queued)) {
 #ifdef __APPLE__
@@ -256,16 +269,14 @@ static int read_block(void *ctx, uint8_t *dst, int size) {
         } else if (r->cursor == FILM_AUDIO) pthread_cond_wait(&changed, &lock);
         else wait_for_input();
     }
-    FilmMessage m = answers[r->cursor];
-    answers[r->cursor].kind = 0;
-    wanted[r->cursor] = -1;
+    FilmMessage m = here->kind ? *here : none[c];
     pthread_mutex_unlock(&lock);
     if (!m.kind) return AVERROR_EXIT;
     if (m.kind == FILM_NONE) return m.none.reason == FILM_PAST_END ? AVERROR_EOF : AVERROR(EIO);
     unsigned from = r->pos % FILM_BLOCK_BYTES;
-    int n = FFMIN(left, FFMIN(size, (int)(m.have.valid - from)));
+    int n = m.have.valid > from ? FFMIN(left, FFMIN(size, (int)(m.have.valid - from))) : 0;
     memcpy(dst, blocks + (size_t)m.have.slot * FILM_BLOCK_BYTES + from, n);
-    back(m.run, m.have.loan);
+    if (!n) return AVERROR_EOF;
     r->pos += n;
     return n;
 }
@@ -1276,7 +1287,7 @@ int main(int argc, char **argv) {
     if (argc != 1) return 1;
 #ifdef __APPLE__
     long cpus = sysconf(_SC_NPROCESSORS_ONLN);
-    video_threads = FFMAX(1, FFMIN(4, cpus));
+    video_threads = FFMAX(1, FFMIN(8, cpus));
 #else
     cpu_set_t cpus;
     if (sched_getaffinity(0, sizeof cpus, &cpus) == 0)
@@ -1296,7 +1307,7 @@ int main(int argc, char **argv) {
         trouble(0, FILM_UNSUPPORTED);
         for (;;) {
             FilmMessage m = take();
-            if (m.kind == FILM_HAVE) back(m.run, m.have.loan);
+            if (m.kind == FILM_HAVE) back(m.run, m.have.loan, 1);
         }
     }
     blocks = pool(FILM_BLOCKS_FD, (size_t)limits.open.blocks * FILM_BLOCK_BYTES, PROT_READ);
