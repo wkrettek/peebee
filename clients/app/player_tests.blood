@@ -634,3 +634,35 @@ test "a new setting for sound also counts for what was got ready before" {
     press(mut a, .Play { id: "e1", from: 0 })
     assert !a.player.started && a.player.wish == -1
 }
+
+test "APP-34957 the next episode is got ready when somebody reaches for the controls or the end is near, once" {
+    let how = r#"{"MediaSources":[{"Id":"x","SupportsDirectPlay":true,"MediaStreams":[{"Type":"Audio","Index":1,"Language":"jpn"}]}]}"#
+    for moved in [true, false] {
+        let a = two_episodes()
+        a.host.readies = true
+        let _ = a.take()
+        press(mut a, .Play { id: "e1", from: 0 })
+        let (id, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id, status: 200, body: FILE.clone() })
+        a.player.next = "e2"
+        a.hear(.Media { now: .Playing, at: 100.0 })
+        a.player.next = "e2"
+        // Nobody knows its end yet.
+        a.hear(.Media { now: .Playing, at: 101.0 })
+        a.player.length = 400.0
+        a.hear(.Media { now: .Playing, at: 102.0 })
+        assert !a.waiting.any({ w => w.want is .Readied { .. } })
+        if moved { a.hear(.Moved) } else { a.hear(.Media { now: .Playing, at: a.player.length - 100.0 }) }
+        let asked = a.waiting.filter { w => w.want is .Readied { .. } }
+        assert asked.len() == 1
+        let _ = a.take()
+        a.hear(.Reply { id: asked[0].id, status: 200, body: how.clone() })
+        assert a.take().any({ d => d is .Ready { url, at, .. } && url.contains("/e2/") && at == 0.0 })
+        a.hear(.Moved)
+        assert !a.waiting.any({ w => w.want is .Readied { .. } })
+        // It plays without waiting for the server, and nobody takes it away before that.
+        assert !a.take().any({ d => d is .Unready })
+        press(mut a, .NextEpisode)
+        assert a.take().any({ d => d is .Play { url, .. } && url.contains("/e2/") })
+    }
+}

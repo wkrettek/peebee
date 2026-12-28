@@ -630,7 +630,10 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.player.film_w = w
             a.player.film_h = h
         }
-        .Moved => a.player.awake = a.player.at + STAY
+        .Moved => {
+            a.player.awake = a.player.at + STAY
+            a.lay_following()
+        }
         .Touched => {
             a.player.touch = true
             a.player.waking = !a.controls_shown()
