@@ -251,7 +251,11 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
     if !a.whole.is_empty() { a.start_whole() }
     if again { a.enter() }
     if key == "resume" { a.put_place_right() }
-    if key == "next" || key == "resume" { a.lay_next() }
+    if key == "next" || key == "resume" {
+        // Its card may be gone from under the pointer, and nothing says so.
+        if a.hover is .Some(h) && h.on is .Home && !a.going_on().any({ i => i.id == h.item }) { a.unhover() }
+        a.lay_next()
+    }
 }
 
 /// What is known about an item: its own page's answer if that is in, or else any list it is in.

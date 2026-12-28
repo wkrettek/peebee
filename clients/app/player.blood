@@ -364,7 +364,7 @@ fn App.ask_how(mut a: App, id: str) {
 fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     // On its page, on Home when it is this one's turn, or behind the episode before it.
     let lays = a.screen() is .Home && a.laying == item
-    let follows = a.screen() is .Player && a.player.next == item
+    let follows = a.screen() is .Player && a.player.next == item && a.player.laid
     let hovered = !a.player.open && a.is_hovered(item)
     if !lays && !follows && !hovered && !(a.screen() is .Page { id } && id == item) { return }
     let .Some(all) = v.get_view("MediaSources") else { return }

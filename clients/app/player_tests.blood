@@ -677,6 +677,15 @@ test "APP-34957 the next episode is got ready when somebody reaches for the cont
             assert again.len() == 1
             a.hear(.Reply { id: again[0].id, status: 200, body: how.clone() })
             assert a.take().any({ d => d is .Ready { .. } })
+            // The server took so long that nobody wants it any more.
+            a.hear(.Media { now: .Playing, at: 184.0 })
+            a.hear(.Moved)
+            let late = a.waiting.filter { w => w.want is .Readied { .. } }
+            a.hear(.Media { now: .Playing, at: 218.0 })
+            assert late.len() == 1 && !a.player.laid
+            let _ = a.take()
+            a.hear(.Reply { id: late[0].id, status: 200, body: how.clone() })
+            assert !a.take().any({ d => d is .Ready { .. } })
         }
         press(mut a, .NextEpisode)
         assert a.take().any({ d => d is .Play { url, .. } && url.contains("/e2/") })
@@ -748,6 +757,12 @@ test "APP-5876 the pointer on a picture in Continue watching is heard once, and 
     w.input_with(mut a, .Wheel { x: 120.0, y, dy: 0.0, dx: 5.0 }, draw, on)
     assert a.resume_dx == 5.0
     w.input_with(mut a, .Move { x: 1.0, y: 1.0 }, draw, on)
+    assert a.hover is .None
+    // Somebody saw it to its end elsewhere, so its card goes from under the pointer.
+    press(mut a, .Hover { id: "e1", from: 0 })
+    a.ask_for("resume", "/x")
+    let id = a.waiting[a.waiting.len() - 1].id
+    a.hear(.Reply { id, status: 200, body: "{\"Items\":[]}" })
     assert a.hover is .None
 }
 
