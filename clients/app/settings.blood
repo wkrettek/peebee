@@ -93,7 +93,7 @@ fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("settings", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
         top(a, "Settings", mut v)
         note(a, t, mut v)
-        v.scroll(a.settings_list(), ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: if low(mut v) { 4.0 } else { 8.0 }, align: .Center }) { mut v =>
+        v.scroll(a.settings_list(), ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: if v.height() < 640.0 { 4.0 } else { 8.0 }, align: .Center }) { mut v =>
             if a.confirming_out {
                 let room = sheet_room(mut v)
                 v.col("confirm-out", ui.Box { max_w: SHEET, gap: 12.0 }) { mut v =>

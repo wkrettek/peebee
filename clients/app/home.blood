@@ -190,6 +190,21 @@ fn settings_button(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+fn home_logo(a: App, on_home: bool, filtered: bool, mut v: ui.View<Msg>) {
+    v.stack("logo-home", ui.Box { w: .Fixed(HIT), h: .Fixed(HIT) }) { mut v =>
+        if !on_home || filtered || !a.search.value.is_empty() {
+            let face = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(look().border), radius: ROUND })
+            let action: Msg = if !on_home { .GoHome } else if filtered { .Back } else { .StopSearching }
+            v.button_box("open", if filtered { "Back" } else { "Home" }, .Fill, .Fill, face, move action)
+        }
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => logo(a, mut v, "logo", LOGO) }
+        if on_home && !filtered {
+            v.text_box("title", "Home", .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+            v.describe(0, HEADING)
+        }
+    }
+}
+
 /// The logo, the libraries, the search box and Settings: in one line, or where that is too narrow in up to three.
 fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let names: Vec<str> = []
@@ -200,7 +215,7 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let waiting = !tell && a.expects(.Reports)
     let label = if v.width() < NARROW { FEEDBACK } else { BUTTON }
     let right = HIT + (if tell || waiting { button_width(mut v, label) + BESIDE } else { 0.0 })
-    let base = LOGO
+    let base = HIT
     let libs = base
     for name in names { libs += button_width(mut v, name) + BESIDE }
     let inline = width - 2.0 * (std.num.max(libs, right) + BESIDE)
@@ -212,16 +227,7 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     if filtered { v.key(.Escape, ui.Mods {}, if a.choices == .Closed { .Back } else { .Choices(.Closed) }) }
     v.row("top", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
         v.row("left", ui.Box { w: .Fill, gap: BESIDE, align: .Center }) { mut v =>
-            v.stack("logo-home", ui.Box { w: .Fixed(LOGO), h: .Fixed(LOGO) }) { mut v =>
-                if filtered || !a.search.value.is_empty() {
-                    v.button_box("open", if filtered { "Back" } else { "Home" }, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: LOGO * 0.223 }), if filtered { .Back } else { .StopSearching })
-                }
-                logo(a, mut v, "logo", LOGO)
-                if !filtered {
-                    v.text_box("title", "Home", .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()) }))
-                    v.describe(0, HEADING)
-                }
-            }
+            home_logo(a, true, filtered, mut v)
             if fits && !names.is_empty() { libraries(a, names, beside, mut v) }
         }
         if roomy { search_box(a, search, t, mut v) }
@@ -417,7 +423,7 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             let inset: f32 = if here { FRAME } else if hot { 2.0 } else { 0.0 }
             wide_picture(a, i, w - 2.0 * inset, h - 2.0 * inset, hot || here, t, mut v)
             if hot || here {
-                v.col("over", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => play_sign(a, 48.0, i.position > 0, mut v) }
+                v.col("over", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => play_sign(a, 56.0, i.position > 0, mut v) }
             }
             if i.position > 0 && i.ticks > 0 {
                 v.col("bar", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0) }) { mut v =>
@@ -470,7 +476,8 @@ fn play_sign(a: App, size: f32, resume: bool, mut v: ui.View<Msg>) {
         v.decorative()
         return
     }
-    v.stack("sign", ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { bg: .Some(if resume { ui.Color.over_srgb(paint(PEANUT), paint(BREAD), 0.18) } else { paint(STRAWBERRY) }), radius: size / 2.0 }) }) { mut v =>
+    let fill = if resume { ui.Color.over_srgb(paint(PEANUT), paint(BREAD), 0.18) } else { paint(STRAWBERRY) }
+    v.stack("sign", ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { bg: .Some(fill.with_alpha(0.85)), radius: size / 2.0 }) }) { mut v =>
         v.canvas_static("triangle", ui.Size { w: size, h: size }) { mut c =>
             c.tri_solid(ui.canvas.Pt.new(size * 0.39, size * 0.29), ui.canvas.Pt.new(size * 0.73, size * 0.5), ui.canvas.Pt.new(size * 0.39, size * 0.71), if resume { paint(INK) } else { paint(0xffffff) }, 0)
         }

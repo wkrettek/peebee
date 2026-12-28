@@ -847,6 +847,11 @@ scenario('APP-13 search as you type', async () => {
   assert.deepEqual((await app.buttons()).filter(b => b.startsWith('Fin Tales')), ['Fin Tales'])
   await app.fill('Search', 'fin tales s02e01'); await app.see('Fin Tales S02E01', { role: 'button' })
   await app.type('zzz'); await app.see('Nothing found')
+  await app.fill('Search', 'fin tales s02e01'); await app.click('Fin Tales S02E01', 'button')
+  await app.click('Poster of Fin Tales', 'button')
+  await app.see('Season 2', { role: 'heading' })
+  await app.click('Back', 'button'); await app.see('Fin Tales S02E01', { role: 'heading' })
+  await app.click('Back', 'button'); await app.see('Fin Tales S02E01', { role: 'button' })
 })
 scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
   const { Id } = await movie('Long Drift'), original = await api.item(Id)
@@ -935,6 +940,12 @@ scenario('APP-16 a show lists its seasons and episodes', async () => {
   await until('its picture', async () => door.log.slice(pictures).some(l => l.includes(`/Items/${Id}/Images/Primary`)), 5000)
   await api.del(`/UserPlayedItems/${Id}?userId=${api.userId}`); await api.del(`/Items/${Id}/Images/Primary`)
   await app.click('Fin Tales S01E02', 'button'); await app.see('Mark watched', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
+  const homeIcon = await app.see('Home', { role: 'button' })
+  assert.ok(homeIcon.x + homeIcon.w <= (await app.see('Back', { role: 'button' })).x)
+  const show = await app.see('Fin Tales', { role: 'button' })
+  assert.ok(show.y + show.h <= (await app.see('Season 1 · Episode 2')).y)
+  await app.click('Fin Tales', 'button'); await app.see('Season 1', { role: 'heading' })
+  await app.click('Back', 'button'); await app.see('Shows', { role: 'heading' })
 })
 scenario('APP-10 APP-12207 going on with a show', async () => {
   const all = await api.episodes(), next = async (button, name) => {
@@ -978,6 +989,7 @@ scenario('APP-18 Back and Escape return to the previous screen', async () => {
   await home(); await film('Red Tide'); await app.click('Back', 'button'); await app.see('Deep Trench', { role: 'button' })
   await app.click('Deep Trench', 'button'); await app.see('Play', { role: 'button' }); await app.key('escape'); await app.see('Red Tide', { role: 'button' })
   await app.key('escape'); await app.see('Shows', { role: 'button' })
+  await film('Red Tide'); await app.click('Home', 'button'); await app.see('Home', { role: 'heading' })
 })
 
 scenario('APP-790 APP-791 play an album, skip a song and start on a song', async () => {
