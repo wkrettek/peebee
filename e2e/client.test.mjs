@@ -422,9 +422,17 @@ if (CLIENT === 'native') {
   }))
   scenario('APP-1544 a server that moved is found again', alone(async () => {
     const d = await at(8096); await app.fill('Server', 'localhost'); await home(); await app.close(); await shut(d)
-    const den = await other(8097), now = await at(8101); app = await person.open(); await app.see('Movies', { role: 'button' }); assert.ok(den.heard.every(h => !/token|MediaBrowser/i.test(h.headers)))
+    const den = await other(8097), now = await at(8101)
+    const reopen = async () => {
+      app = await person.open(); await app.see('Movies', { role: 'button' })
+      // Movies can come from disk before the server answers.
+      await until('fresh libraries from the new address', () => now.log.some(l => l.startsWith('GET /UserViews?')), 5000)
+    }
+    await reopen(); assert.ok(den.heard.every(h => !/token|MediaBrowser/i.test(h.headers)))
     // It is remembered, and it can move while the client is open too.
-    await app.close(); now.log.length = 0; app = await person.open(); await app.see('Movies', { role: 'button' }); assert.equal(now.log[0], 'GET /System/Info/Public')
+    await app.close()
+    assert.equal(JSON.parse(readFileSync(join(person.home, 'config/peebee/session.json'), 'utf8')).server, 'http://localhost:8101')
+    now.log.length = 0; await reopen(); assert.equal(now.log[0], 'GET /System/Info/Public')
     await shut(now); await at(8104); await app.click('Movies', 'button'); await app.see('Red Tide', { role: 'button' })
   }))
   scenario('APP-1545 another server in its place gets no sign-in', alone(async () => {
