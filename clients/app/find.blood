@@ -170,7 +170,11 @@ fn App.look_around(mut a: App) {
     for port in FIRST_PORT..LAST_PORT + 1 { a.meet("http://localhost:$port") }
 }
 
-fn App.meet(mut a: App, address: str) { a.knock(.Probe { round: 0, address: address.clone() }, address, SOON) }
+fn App.meet(mut a: App, address: str) {
+    // Saved addresses get their own availability check.
+    if a.servers.open && a.servers.index(address).is_some() { return }
+    a.knock(.Probe { round: 0, address: address.clone() }, address, SOON)
+}
 
 /// Servers that say they are at these addresses. Anyone on the network can say so, so each is asked.
 fn App.nearby(mut a: App, addresses: Vec<str>) {
@@ -234,6 +238,7 @@ fn App.nobody_there(mut a: App) {
 
 /// Goes on with this server, and signs in if there is a name to do it with.
 fn App.choose(mut a: App, address: str) {
+    a.servers.chosen = a.found.find({ f => f.address == address })
     a.stop_hunting()
     a.server.set(address)
     a.picked = address.clone()
