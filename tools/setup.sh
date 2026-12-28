@@ -29,11 +29,30 @@ packages() {
   missing=''
   for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
   [ -z "$missing" ] && return
-  echo "installing$missing"
+  if [ -n "${PEEBEE_CI:-}" ] && [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP/packages" ]; then
+    # shellcheck disable=SC2086
+    $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$RUNNER_TEMP"/packages/*.deb $missing >/dev/null && return
+    echo "runner packages differ, fetching from Ubuntu"
+  fi
+  echo "updating package lists"
   # A package server that takes the connection and says nothing would hold it up for half an hour.
   quick='-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=4'
+  if [ -n "${PEEBEE_CI:-}" ]; then
+    quick="--no-install-recommends -o Acquire::http::Timeout=8 -o Acquire::https::Timeout=8 -o Acquire::Retries=2"
+    # All CI packages come from Ubuntu. Skip the runner's third-party repositories.
+    if [ -s /etc/apt/sources.list.d/ubuntu.sources ]; then
+      quick="$quick -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-"
+    fi
+  fi
   # shellcheck disable=SC2086
   $sudo apt-get update -qq $quick
+  if [ "${PEEBEE_CI:-}" = packages ]; then
+    mkdir -p "$RUNNER_TEMP/packages/partial"
+    # shellcheck disable=SC2086
+    $sudo apt-get install -y -qq $quick --download-only -o "Dir::Cache::archives=$RUNNER_TEMP/packages" $missing
+    return
+  fi
+  echo "installing$missing"
   # shellcheck disable=SC2086
   $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $quick $missing >/dev/null
 }
@@ -72,6 +91,19 @@ ui_library() {
 }
 # One update and one install, also when setting up both the server and the clients.
 linux_packages() {
+  case "${PEEBEE_CI:-}" in
+    build) packages curl unzip xz-utils clang-19 lld-19 gcc nasm meson ninja-build pkg-config esbuild \
+      libvulkan-dev libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
+      libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev \
+      libxcb-render-util0-dev libxcb-sync-dev libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xkb-dev \
+      libx11-xcb-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libva-dev libdrm-dev; return ;;
+    packages|clients|player|film|source)
+      packages ffmpeg pulseaudio pulseaudio-utils libasound2-plugins xvfb xdotool openbox dbus playerctl \
+      libvulkan1 libwayland-client0 mesa-vulkan-drivers libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1-dev \
+      libxcb-randr0 libxcb-render-util0 libxcb-xkb1 libxcb-damage0-dev libxcb-shm0-dev libxcb-xtest0-dev \
+      libx11-dev fonts-dejavu-core; return ;;
+    peebee) packages ffmpeg; return ;;
+  esac
   case " $* " in
     " blood ") command -v clang >/dev/null || packages curl clang gcc; return ;;
     *" clients "*)
@@ -96,7 +128,8 @@ clients() {
     $sudo cp "$tools/wgpu/lib/libwgpu_native.so" /usr/local/lib/
     $sudo ldconfig
   fi
-  ui_library
+  case "${PEEBEE_CI:-}" in clients|player) ;; *) ui_library ;; esac
+  [ "${PEEBEE_CI:-clients}" = clients ] || return 0
   command -v google-chrome >/dev/null || [ -d "$tools/node/node_modules/playwright" ] || echo "note: Chrome is missing. If the client tests can't start a browser, run: cd $tools/node && npx playwright install chrome"
   node -e "require('playwright')" 2>/dev/null || [ -d "$(npm root -g)/playwright" ] || [ -d "$tools/node/node_modules/playwright" ] || npm install --silent --prefix "$tools/node" playwright
 }
@@ -127,8 +160,9 @@ if [ "$(uname)" = Darwin ]; then
   exit 0
 fi
 linux_packages "$@"
+[ "${PEEBEE_CI:-}" != packages ] || exit 0
 command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
-blood
+case "${PEEBEE_CI:-}" in peebee|clients|player) ;; *) blood; "$HOME/.blood/bin/blood" --version ;; esac
 for what in "$@"; do
   case "$what" in blood) ;; reference) reference ;; clients) clients ;; firefox) firefox ;; *) echo "setup: unknown part $what" >&2; exit 2 ;; esac
 done
@@ -140,7 +174,9 @@ pw=''; for d in "$tools/node/node_modules/playwright" "$(npm root -g 2>/dev/null
   echo "export JELLYFIN=\"$tools/jellyfin/jellyfin/jellyfin\" JELLYFIN_FFMPEG=\"$tools/ff/ffmpeg\""
   echo "export MEDIA=\"$tools/media\""
   if [ -n "$pw" ]; then echo "export PLAYWRIGHT=\"$pw\""; fi
-  if command -v clang-19 >/dev/null && [ -f /usr/local/lib/libwgpu_native.so ]; then echo "export BLOOD_CC=clang-19 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json"; fi
+  if [ -f /usr/local/lib/libwgpu_native.so ]; then
+    if command -v clang-19 >/dev/null; then echo "export BLOOD_CC=clang-19"; fi
+    echo "export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json"
+  fi
 } > "$tools/env"
-"$HOME/.blood/bin/blood" --version
 echo "ready. Now run:  . $tools/env"
