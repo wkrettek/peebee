@@ -1,6 +1,7 @@
 // The client behaviours in SPEC.md. Run with CLIENT=web or CLIENT=native: the steps are the same.
 import { sup } from './boxes.mjs'
-import { test, before, after, afterEach } from 'node:test'
+import { before, after, afterEach } from 'node:test'
+import { test } from './shard.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
@@ -108,13 +109,16 @@ const settings = async () => { await app.click('Settings', 'button'); await app.
 const out = async () => { await until('Settings or the way there', async () => await app.find('Settings', 'heading') || await app.find('Settings', 'button')); if (!await app.find('Settings', 'heading')) await settings(); await app.click('Sign out', 'button') }
 const signIn = async (name = USER, pass = PASS) => { await app.fill('Name', name); await app.fill('Password', pass); await app.click('Sign in', 'button') }
 const home = async () => { await signIn(); await app.see('Movies', { role: 'button' }) }
-// Native reports offscreen buttons before the scroll reaches the display.
+// Native reports a button inside the window while it is still moving.
 const scrollToEnd = async name => {
   const { height } = await app.size()
   await app.key('end')
-  await until(`${name} inside the window`, async () => {
+  let previous
+  await until(`${name} settled inside the window`, async () => {
     const button = await app.find(name, 'button')
-    return button && button.y >= 0 && button.y + button.h <= height
+    const settled = button && button.y === previous
+    previous = button?.y
+    return settled && button.y >= 0 && button.y + button.h <= height
   }, 5000)
 }
 /// Opens a library. Home shows some of the same films, so wait until it is really the library's.
@@ -1231,6 +1235,7 @@ scenario('APP-1110 the next episode starts by itself', async () => {
   const open = async e => {
     await app.see(`Play ${e.Name}`, { role: 'button' }); await scrollToEnd(e.Name)
     await app.click(e.Name, 'button'); await app.see(e.Name, { role: 'heading' })
+    await scrollToEnd('Play')
     await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
   }
   if (CLIENT === 'native') await app.manage()
