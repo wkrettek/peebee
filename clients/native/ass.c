@@ -100,7 +100,7 @@ static uint64_t frame(uint64_t w, uint64_t h, int64_t ms, uint64_t size, uint64_
         last_w = w;
         last_h = h;
     }
-    if (last_size != (int)size) set_font_scale(renderer, (last_size = size) / 100.0);
+    if (last_size != (int)size) set_font_scale(renderer, (last_size = size) * 1.25 / 100.0);
     if (last_lift != (int)lift) set_line_position(renderer, last_lift = lift);
     layers = render_frame(renderer, track, ms, &changed);
     if (!changed) return 0;
