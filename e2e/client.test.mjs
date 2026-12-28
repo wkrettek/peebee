@@ -1302,7 +1302,7 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
   const dir = mkdtempSync(join(tmpdir(), 'styles-')), d = join(dir, 'films/Drawn Words (2016)'); mkdirSync(d, { recursive: true })
   const styled = (f, words) => writeFileSync(f, `[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${['{\\p1\\pos(9,9)}m 0 0 l 100 0 100 100 b 1.5 -2 3 4 5 6{\\p0}', `{\\an8\\i1}${words}{\\i0}`, 'Down here, too'].map(w => `Dialogue: 0,0:00:01.00,0:00:38.00,Default,,0,0,0,,${w}\n`).join('')}`)
   styled(join(dir, 'inside.ass'), 'Mind the step'); styled(join(d, 'Drawn Words (2016).en.ass'), 'From the side')
-  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=40', '-i', join(dir, 'inside.ass'), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-c:s', 'copy', '-metadata:s:s:0', 'language=ger', join(d, 'Drawn Words (2016).mkv')])
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=40', '-i', join(dir, 'inside.ass'), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-c:s', 'copy', '-metadata:s:s:0', 'language=ger', '-metadata:s:s:0', 'title=Commentary from the director and the original cast with descriptions of music and effects', join(d, 'Drawn Words (2016).mkv')])
   try {
     assert.equal((await addLibrary(api, 'Styles', 'movies', join(dir, 'films'))).status, 204); const film = async () => (await api.items('recursive=true&searchTerm=Drawn Words')).Items.find(i => i.RunTimeTicks); await scan(api, 'the film', film); const { Id } = await film()
     await home(); await settings(); await app.key('end')
@@ -1321,8 +1321,27 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
     assert.ok(dialogue.y > height / 2 && dialogue.y + dialogue.h < (await app.see('Pause', { role: 'button' })).y)
     await until('dialogue settles near the bottom', async () => (await app.find('Down here, too'))?.y > height * 0.85, 7000)
     await app.key('k')
-    await app.click('Subtitles', 'button'); await app.click('Subtitle size · 125%', 'button'); await app.click('75%', 'button')
+    await app.click('Subtitles', 'button')
+    const smaller = await app.see('Smaller subtitles', { role: 'button' }), off = await app.see('Off', { role: 'button' })
+    const cc = await app.see('Subtitles', { role: 'button' })
+    assert.ok(smaller.y + smaller.h <= off.y && off.y + off.h < cc.y && off.x <= cc.x && off.x + off.w >= cc.x + cc.w / 2)
+    await app.see('125%'); await app.click('Smaller subtitles', 'button'); await app.see('100%')
+    await app.click('Smaller subtitles', 'button'); await app.see('75%')
     await until('a smaller subtitle', async () => (await app.find('From the side'))?.h < large.h, 3000)
+    await app.clickAt(smaller.x + smaller.w / 2, smaller.y + smaller.h / 2)
+    await app.see('Off', { role: 'button' })
+    await app.click('Larger subtitles', 'button'); await app.see('100%')
+    if (CLIENT === 'web') {
+      const long = tracks.find(t => !t.IsExternal).label
+      const full = await app.see(long, { role: 'button' })
+      await app.resize(320, 640)
+      await app.key('end')
+      const narrow = await until('the long track name to wrap', async () => {
+        const row = await app.find(long, 'button')
+        return row?.h > full.h && row
+      }, 3000)
+      assert.ok(narrow.x >= 0 && narrow.x + narrow.w <= 320)
+    }
   } finally { await api.del('/Library/VirtualFolders?name=Styles'); rmSync(dir, { recursive: true, force: true }) }
 })
 scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
@@ -1400,7 +1419,10 @@ scenario('APP-34952 another sound track', async () => {
     const [english, german] = (await api.item(Id)).MediaSources[0].MediaStreams.filter(s => s.Type === 'Audio').map(s => s.DisplayTitle.replace(/ - Default$/, '')), first = async () => (await api.post(`/Items/${Id}/PlaybackInfo?userId=${api.userId}`, {})).json.MediaSources[0].DefaultAudioStreamIndex
     await home(); await play('Red Tide'); assert.equal(await app.find('Audio'), undefined, 'there is only one'); await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Back', 'button')
     await app.click('Tongues', 'button'); await app.see('Back', { role: 'button' }); await app.click('Two Tongues', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.click('Forward 10 seconds', 'button'); await until('the jump', async () => (await app.position()) >= 11, 8000)
-    await app.click('Audio', 'button'); await app.see(english, { role: 'button' }); await app.click(german, 'button'); await app.gone(german, 2000); await until('the server to know', async () => (await first()) === 2, 5000)
+    await app.click('Audio', 'button')
+    const sound = await app.see('Audio', { role: 'button' }), row = await app.see(english, { role: 'button' })
+    assert.ok(row.y + row.h < sound.y && row.x <= sound.x && row.x + row.w >= sound.x + sound.w / 2)
+    await app.click(german, 'button'); await app.gone(german, 2000); await until('the server to know', async () => (await first()) === 2, 5000)
     const at = await app.position(); assert.ok(at >= 11 && at < 25, `it is at ${at} s`); await until('it to go on', async () => (await app.position()) >= at + 1, 15000); assert.ok((await app.position()) < at + 12, 'it jumped')
     await app.click('Back', 'button'); await app.see('Play', { role: 'button' }); const n = door.log.length; await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.click('Audio', 'button'); await app.click(german, 'button')
     // A browser, which can only play a file's first sound, gets a stream with the other.

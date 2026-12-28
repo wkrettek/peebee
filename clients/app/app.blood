@@ -396,7 +396,7 @@ pub enum Msg {
     /// The slider is held at this place.
     Drag { to: f64, dot: f64 }
     Undrag
-    Subtitles, Subtitle(Option<u64>), CaptionSizes, CaptionSize(i64)
+    Subtitles, Subtitle(Option<u64>), CaptionSize(i64)
     Speeds, Speed(f64), Shortcuts
     /// The list of the film's sounds, there and gone again, and one of it by its number at the server.
     Sounds
@@ -1461,8 +1461,11 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if a.host.peeks { a.todo.push(.Unpeek) }
         }
         .Subtitles => if !a.player.tracks.is_empty() { a.player.choose(.Subtitles) }
-        .CaptionSizes => a.player.choose(.Sizes)
-        .CaptionSize(size) => { a.player.caption_size = size; a.player.choosing = .Nothing }
+        .CaptionSize(size) => {
+            a.player.caption_size = size
+            if size == SIZES[0] && a.focus == size_key("less") { a.aim = size_key("more") }
+            if size == SIZES[SIZES.len() - 1] && a.focus == size_key("more") { a.aim = size_key("less") }
+        }
         .Subtitle(which) => a.subtitle(which)
         .Speeds => a.player.choose(.Speed)
         .Speed(rate) => { a.player.choosing = .Nothing; a.set_speed(rate) }

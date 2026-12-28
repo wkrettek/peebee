@@ -283,8 +283,15 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
     }
     match a.screen() {
         .Player => {
-            let count = match a.player.choosing { .Subtitles => a.player.tracks.len() + (if a.player.can_resize() { 2 } else { 1 }), .Sizes => SIZES.len(), .Sound => a.player.tongues.len(), .Speed => 7u64, _ => 0 }
+            let count = match a.player.choosing { .Subtitles => a.player.tracks.len() + 1, .Sound => a.player.tongues.len(), .Speed => 7u64, _ => 0 }
             let list = a.player.menu_id()
+            if a.player.choosing == .Subtitles && a.player.can_resize() {
+                let keys: Vec<ui.Id> = []
+                let i = size_index(a.player.caption_size)
+                if i > 0 { keys.push(size_key("less")) }
+                if i + 1 < SIZES.len() { keys.push(size_key("more")) }
+                out.push(move keys)
+            }
             for n in 0..count { out.push([list.child("option$n").child("open")]) }
         }
         .SignIn | .Welcome | .Moving => {}
@@ -389,6 +396,7 @@ fn App.placed(mut a: App) {
 /// Whether the control with the focus is out of the window, going by where the list is about to be.
 fn App.out_of_sight(a: App, scene: ui.Scene<Msg>) -> bool {
     let .Some(area) = scene.rect_of(a.list()) else { return false }
+    if a.player.choosing == .Subtitles && (a.focus == size_key("less") || a.focus == size_key("more")) { return false }
     let at = scene.scroll_of(a.list())
     let h = if scene.rect_of(a.focus) is .Some(it) { it.h } else { poster_grid(scene.vp().w).h }
     a.focus_y + h <= at || a.focus_y >= at + area.h

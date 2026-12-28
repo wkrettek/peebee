@@ -101,12 +101,13 @@ pub fn app_scrolled(handle: u64) -> f32 {
     s.app.scrolled(s.surface.win)
 }
 
-/// The pointer shape and whether the player takes wheel events.
+/// The pointer shape, volume wheel and player list navigation.
 @export("app_cursor")
 pub fn app_cursor(handle: u64) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.app.cursor(s.surface.win) | (if s.app.wheel_volume() { 8u32 } else { 0u32 })
+    let list = !s.app.report.open && s.app.player.choosing is .Sound | .Subtitles | .Speed
+    s.app.cursor(s.surface.win) | (if s.app.wheel_volume() { 8u32 } else { 0u32 }) | (if list { 16u32 } else { 0u32 })
 }
 
 /// Readies the screens from home to this one, as a JSON list, and gives its length, or 0 if it is still the same.
