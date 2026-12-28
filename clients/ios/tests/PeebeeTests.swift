@@ -70,9 +70,9 @@ final class PeebeeTests: XCTestCase {
             return title.frame.minY
         }
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.75))
-        func drag(_ dy: CGFloat, hold: Double = 0) {
+        func drag(_ dy: CGFloat, hold: Double = 0, speed: CGFloat = 400) {
             start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
-                        withVelocity: XCUIGestureVelocity(rawValue: 400), thenHoldForDuration: hold)
+                        withVelocity: XCUIGestureVelocity(rawValue: speed), thenHoldForDuration: hold)
         }
         let initial = heading()
         drag(-64, hold: 0.2)
@@ -82,9 +82,12 @@ final class PeebeeTests: XCTestCase {
         sleep(2)
         let coasted = heading()
         XCTAssertGreaterThan(held - coasted, 120)
-        drag(64)
+        // Leave room for the reverse flick to keep moving while XCTest schedules the tap.
+        drag(-app.frame.height * 0.5, hold: 0.2)
+        drag(110, speed: 1150)
         start.tap()
         let stopped = heading()
+        XCTAssertLessThan(stopped, initial - 2)
         sleep(1)
         XCTAssertEqual(heading(), stopped, accuracy: 2)
     }
