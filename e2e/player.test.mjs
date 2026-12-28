@@ -86,7 +86,10 @@ for (const name of FILMS) {
 }
 
 test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
-  await app.click('screen recording', 'button'); eye.seen.length = 0; const n = door.log.length; door.lists.length = 0; door.next({}); door.next({ late: 2000 }); await app.click('Play', 'button')
+  const n = door.log.length; door.lists.length = 0
+  await app.click('screen recording', 'button')
+  await until('Play to scroll into view', async () => (await app.find('Play', 'button'))?.h >= 44, 5000)
+  eye.seen.length = 0; door.next({}); door.next({ late: 2000 }); await app.click('Play', 'button')
   // The first piece is enough for the first picture.
   await until('a picture', () => eye.seen.some(s => s.top >= 0), 10000); assert.ok(!door.log.slice(n).filter(l => /hls1/.test(l.path))[1]?.status, 'it waited for the second piece')
   // For two hours it is 1.8 MB, and compressed 23 KB.
