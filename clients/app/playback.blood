@@ -43,7 +43,9 @@ fn sound_like(source: view std.json.Value, language: str, name: str) -> i64 {
     for i in 0..streams.len() {
         let .Some(t) = streams.at_view(i) else { continue }
         if text(t, "Type") != "Audio" || spoken(text(t, "Language")) != language { continue }
-        let fits = if track_name(t) == name { 3 } else if source.get_view("DefaultAudioStreamIndex").is_some() && number(t, "Index") == number(source, "DefaultAudioStreamIndex") { 2 } else { 1 }
+        let fits = 1u64
+        if source.get_view("DefaultAudioStreamIndex").is_some() && number(t, "Index") == number(source, "DefaultAudioStreamIndex") { fits += 1 }
+        if track_name(t) == name { fits += 2 }
         if fits > rank { best = number(t, "Index"); rank = fits }
     }
     best

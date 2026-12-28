@@ -435,6 +435,8 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
         let usual = if s.get_view("DefaultSubtitleStreamIndex") is .Some(_) { number(s, "DefaultSubtitleStreamIndex") } else { -1 }
         let tracks = a.tracks_here(s)
         a.player.track = a.wanted_track(tracks, usual)
+        // Nobody draws a picture subtitle into a smaller copy that is here.
+        if small && a.picture_in(tracks) >= 0 { a.player.track = .None }
         a.player.tracks = tracks
     }
     if a.host.loud { a.todo.push(.Volume { level: a.volume() }) }
@@ -1130,7 +1132,8 @@ fn App.apply_subtitle(mut a: App, which: Option<u64>) {
 }
 
 /// The picture subtitle that is on, or -1.
-fn App.picture(a: App) -> i64 { if a.player.track is .Some(i) && a.player.tracks[i].url.is_empty() { a.player.tracks[i].index } else { -1 } }
+fn App.picture(a: App) -> i64 { a.picture_in(a.player.tracks) }
+fn App.picture_in(a: App, tracks: Vec<Track>) -> i64 { if a.player.track is .Some(i) && tracks[i].url.is_empty() { tracks[i].index } else { -1 } }
 
 /// Where the words of a subtitle are, or empty if it has none. One with styles, such as ASS, is asked for without them.
 fn words_of(t: view std.json.Value) -> str {

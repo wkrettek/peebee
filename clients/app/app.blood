@@ -966,7 +966,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     if w.want is .PacksHow { id: item } && !fine && status != 401 { a.leave_behind(item) }
     // It plays from this device, and goes on without the server, or starts without it.
-    if status == 0 && w.want is .Stream && a.own_file(a.player.item) is .Some(_) { return if !a.player.started { let _ = a.start_known() } }
+    if status == 0 && w.want is .Stream && a.own_file(a.player.item) is .Some(_) { return a.start_alone() }
     // Then the film only starts a little later.
     if w.want is .Readied { .. } && status != 200 && status != 401 {
         // Without a line all the others would fail too.
