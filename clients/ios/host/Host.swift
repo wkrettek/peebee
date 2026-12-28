@@ -5,6 +5,7 @@ import UIKit
 final class Host {
     static let shared = Host()
     private var handle: UInt64 = 0
+    private weak var page: PlayerViewController?
     private weak var surface: UIView?
     private let film = Film()
     private let backdrop = UIImageView()
@@ -24,7 +25,8 @@ final class Host {
     // Posters may be kept: their address changes with the picture.
     private lazy var gallery = URLSession(configuration: .default)
 
-    func attach(to page: UIViewController) {
+    func attach(to page: PlayerViewController) {
+        self.page = page
         peebee_opened = { Host.shared.opened($0) }
         peebee_stepped = { kind in
             Host.shared.stepped()
@@ -60,6 +62,7 @@ final class Host {
             "server": "", "client": "Peebee iOS", "device": UIDevice.current.name, "device_id": Keep.device(),
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
             "saved": Keep.saved(), "kept": Keep.kept(), "can": text(Film.abilities()), "overlays": true, "under": true,
+            "windowed": true, "quick": true,
         ]
         give(app_start, start)
     }
@@ -141,6 +144,8 @@ final class Host {
         case "Picture": picture(url, whole: d["whole"] as? Bool ?? false)
         case "Drop": if let id = d["id"] as? NSNumber { pictures[id.uint32Value] = nil }
         case "Play": film.play(url, at: at, going: d["going"] as? Bool ?? true)
+        case "FullScreen": page?.setFullScreen(d["on"] as? Bool ?? false)
+        case "Speed": film.setSpeed(d["rate"] as? Float ?? 1)
         case "Pause": film.pause()
         case "Resume": film.resume()
         case "Seek": film.seek(to: at)
@@ -291,6 +296,13 @@ final class Host {
         for v in hung[used...] { v.isHidden = true; v.image = nil }
         if backdrop.image !== behind { backdrop.image = behind }
         film.isHidden = !showing
+        // Let the lower shade reach the home indicator when the film fills the height.
+        if let view = page?.view {
+            let inset = !showing || view.bounds.height >= view.bounds.width
+            if view.keyboardLayoutGuide.usesBottomSafeArea != inset {
+                view.keyboardLayoutGuide.usesBottomSafeArea = inset
+            }
+        }
         // The screen stays on while a film is up.
         UIApplication.shared.isIdleTimerDisabled = showing
     }
