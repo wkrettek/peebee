@@ -120,8 +120,10 @@ administrator may do it, until you allow somebody else.
 This is new, and **nobody has tried it on a real chip yet**. It is meant for AMD and Intel (VA-API). Run
 `/opt/peebee/peebee --check-video` first. If it says "right pictures" for "all on the chip", choose VA-API as hardware
 acceleration in the dashboard of Jellyfin's web client, under Playback, Transcoding, with the device
-`/dev/dri/renderD128`. If the chip fails, the film goes on in software, and `journalctl -u peebee` says so. HDR and drawn-in
-subtitles are still done in software. To stop using it, choose "None" there.
+`/dev/dri/renderD128`. Drawn-in picture subtitles use `overlay_vaapi`, and HDR films try Vulkan `libplacebo` (BT.2390
+tone mapping, which can differ slightly in look from the software/client LUT) first before falling back to VA-API with
+software HDR colours. If the chip fails, the film goes on in software, and `journalctl -u peebee` says so. To stop using
+it, choose "None" there.
 
 ## Update
 

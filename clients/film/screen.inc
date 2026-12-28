@@ -5,7 +5,8 @@
 //   with a graphics chip   the three planes are textures, and a shader makes the colours
 //   without one            the processor makes them, and they are copied into the window's buffer. Painting
 //                          two million points in software takes 30 to 60 ms, copying them 3
-// Both work from the same copy of the picture: upright, 8 bits, one plane for each of Y, U and V.
+// On Linux, upright progressive frames on a real graphics chip are uploaded straight from shared memory into
+// GPU textures (native NV12/P010/10-bit); software rendering, rotation and deinterlacing copy through `s->yuv`.
 //
 // Everything here runs on the window's thread.
 
@@ -42,6 +43,7 @@ typedef struct {
     uint32_t out_w, out_h;
     bool     made;
     // With one.
+    UiGpu              *gpu;
     WGPURenderPipeline  pso;
     WGPUBindGroupLayout bgl;
     WGPUSampler         sampler;
@@ -52,13 +54,21 @@ typedef struct {
     uint32_t            table_sent;
     WGPUBindGroup       group[3];
     uint32_t tex_w, tex_h, tex_cw, tex_ch, at;
-    bool     sent;
+    WGPUTextureFormat tex_fmt0, tex_fmt1;
+    bool     tex_packed;
+    bool     sent, direct, packed, has_16norm;
+    float    sample_scale;
     bool     no_chip, may_copy, asked;
 #endif
     char     driver[100];         // Its name, for a report.
     uint64_t id;                   // the picture's number
     uint64_t shown, shown_ns;      // the last one that went out, and when
 } Screen;
+
+#ifndef __APPLE__
+static bool screen_pipeline(UiGpu *g, Screen *s);
+static bool screen_ensure_textures(UiGpu *g, Screen *s, uint32_t w, uint32_t h, uint32_t cw, uint32_t ch, WGPUTextureFormat fmt0, WGPUTextureFormat fmt1, bool packed);
+#endif
 
 // --- the copy -----------------------------------------------------------------------------------
 /// In `clients/native/row.blood`: a row with more than 8 bits, sixteen samples at a time.
@@ -215,28 +225,73 @@ static bool screen_put(Screen *s, const uint8_t *bytes, uint64_t len, const Scre
         if (p->stride[i] < row || p->offset[i] + (uint64_t)p->stride[i] * (rows - 1u) + row > len) return false;
     }
     size_t ny = (size_t)p->w * p->h, nc = (size_t)cw * ch;
-    // Nothing that is made in halves is turned.
-    bool halves = p->field && !p->turn;
-    size_t line = halves ? 3u * (size_t)p->w : p->turn ? p->w : 0u;
-    if (s->yuv_cap < ny + 2u * nc + line) {
-        uint8_t *m = malloc(ny + 2u * nc + line);
-        if (!m) return false;
-        free(s->yuv);
-        s->yuv = m;
-        s->yuv_cap = ny + 2u * nc + line;
-    }
-    uint8_t *spare = s->yuv + ny + 2u * nc;
-    screen_plane(s->yuv, bytes + p->offset[0], p->stride[0], p->w, p->h, 1u, p->bits, p->turn, spare);
-    screen_plane(s->yuv + ny, bytes + p->offset[1], p->stride[1], cw, ch, pairs ? 2u : 1u, p->bits, p->turn, spare);
-    screen_plane(s->yuv + ny + nc, bytes + (pairs ? p->offset[1] + wide : p->offset[2]), p->stride[pairs ? 1 : 2], cw, ch, pairs ? 2u : 1u, p->bits, p->turn, spare);
-    if (halves) {
-        screen_fields(s->yuv, p->w, p->h, p->field - 1u, spare);
-        screen_fields(s->yuv + ny, cw, ch, p->field - 1u, spare);
-        screen_fields(s->yuv + ny + nc, cw, ch, p->field - 1u, spare);
-    }
     bool side = p->turn & 1u;
-    s->w = side ? p->h : p->w; s->h = side ? p->w : p->h;
-    s->cw = side ? ch : cw; s->ch = side ? cw : ch;
+    uint32_t nw = side ? p->h : p->w, nh = side ? p->w : p->h;
+    uint32_t ncw = side ? ch : cw, nch = side ? cw : ch;
+    bool uploaded = false;
+#ifndef __APPLE__
+    // Direct GPU upload: skip the CPU copy, NV12 de-interleave, and 10-bit CPU dithering when the
+    // picture is upright, progressive, and we have a real GPU adapter.
+    UiGpu *g = s->gpu;
+    if (g && g->device && !is_device_lost(g) && !s->no_chip && p->turn == 0u && p->field == 0u &&
+        nw <= g->max_dim && nh <= g->max_dim && (p->bits == 8u || s->has_16norm) && screen_pipeline(g, s)) {
+        WGPUTextureFormat fmt0 = p->bits == 8u ? WGPUTextureFormat_R8Unorm : (WGPUTextureFormat)WGPUNativeTextureFormat_R16Unorm;
+        WGPUTextureFormat fmt1 = pairs
+            ? (p->bits == 8u ? WGPUTextureFormat_RG8Unorm : (WGPUTextureFormat)WGPUNativeTextureFormat_Rg16Unorm)
+            : fmt0;
+        if (screen_ensure_textures(g, s, nw, nh, ncw, nch, fmt0, fmt1, pairs)) {
+            s->at = (s->at + 1u) % 3u;
+            uint32_t planes = pairs ? 2u : 3u;
+            const uint32_t pw[3] = { nw, ncw, ncw }, ph[3] = { nh, nch, nch };
+            for (uint32_t i = 0; i < planes; i++) {
+                uint64_t row = (uint64_t)pw[i] * wide * (i && pairs ? 2u : 1u);
+                size_t data_size = (size_t)p->stride[i] * (ph[i] - 1u) + (size_t)row;
+                WGPUTexelCopyTextureInfo to = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+                to.texture = s->tex[s->at][i];
+                WGPUTexelCopyBufferLayout l = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+                l.bytesPerRow = p->stride[i]; l.rowsPerImage = ph[i];
+                WGPUExtent3D x = { pw[i], ph[i], 1 };
+                wgpuQueueWriteTexture(g->queue, &to, bytes + p->offset[i], data_size, &l, &x);
+            }
+            // Flush staged texture writes immediately so staging memory never piles up if no frame is submitted.
+            wgpuQueueSubmit(g->queue, 0, NULL);
+            s->direct = true;
+            s->packed = pairs;
+            s->sample_scale = p->bits == 8u ? 1.0f : (65535.0f / (255.0f * (float)(1u << (p->bits - 8u))));
+            s->sent = true;
+            uploaded = true;
+        }
+    }
+#endif
+    if (!uploaded) {
+        // Nothing that is made in halves is turned.
+        bool halves = p->field && !p->turn;
+        size_t line = halves ? 3u * (size_t)p->w : p->turn ? p->w : 0u;
+        if (s->yuv_cap < ny + 2u * nc + line) {
+            uint8_t *m = malloc(ny + 2u * nc + line);
+            if (!m) return false;
+            free(s->yuv);
+            s->yuv = m;
+            s->yuv_cap = ny + 2u * nc + line;
+        }
+        uint8_t *spare = s->yuv + ny + 2u * nc;
+        screen_plane(s->yuv, bytes + p->offset[0], p->stride[0], p->w, p->h, 1u, p->bits, p->turn, spare);
+        screen_plane(s->yuv + ny, bytes + p->offset[1], p->stride[1], cw, ch, pairs ? 2u : 1u, p->bits, p->turn, spare);
+        screen_plane(s->yuv + ny + nc, bytes + (pairs ? p->offset[1] + wide : p->offset[2]), p->stride[pairs ? 1 : 2], cw, ch, pairs ? 2u : 1u, p->bits, p->turn, spare);
+        if (halves) {
+            screen_fields(s->yuv, p->w, p->h, p->field - 1u, spare);
+            screen_fields(s->yuv + ny, cw, ch, p->field - 1u, spare);
+            screen_fields(s->yuv + ny + nc, cw, ch, p->field - 1u, spare);
+        }
+#ifndef __APPLE__
+        s->direct = false;
+        s->packed = false;
+        s->sample_scale = 1.0f;
+        s->sent = false;
+#endif
+    }
+    s->w = nw; s->h = nh;
+    s->cw = ncw; s->ch = nch;
     // The colours sit on the left of each pair in the original picture. Turn that offset too.
     float shift = cw < p->w ? 0.25f : 0.0f;
     if (p->turn >= 2u) shift = -shift;
@@ -244,15 +299,15 @@ static bool screen_put(Screen *s, const uint8_t *bytes, uint64_t len, const Scre
     s->shift_y = side ? shift : 0.0f;
     s->shown_w = p->shown_w; s->shown_h = p->shown_h;
     static const double kr[3] = { 0.299, 0.2126, 0.2627 }, kb[3] = { 0.114, 0.0722, 0.0593 };
-    double r = kr[p->matrix], b = kb[p->matrix], g = 1.0 - r - b, y = p->full ? 1.0 : 255.0 / 219.0, c = p->full ? 1.0 : 255.0 / 224.0;
-    const double m[5] = { y, 2.0 * (1.0 - r) * c, -2.0 * b * (1.0 - b) / g * c, -2.0 * r * (1.0 - r) / g * c, 2.0 * (1.0 - b) * c };
+    double r = kr[p->matrix], b = kb[p->matrix], g_c = 1.0 - r - b, y = p->full ? 1.0 : 255.0 / 219.0, c = p->full ? 1.0 : 255.0 / 224.0;
+    const double m[5] = { y, 2.0 * (1.0 - r) * c, -2.0 * b * (1.0 - b) / g_c * c, -2.0 * r * (1.0 - r) / g_c * c, 2.0 * (1.0 - b) * c };
     for (int i = 0; i < 5; i++) s->mat[i] = (int32_t)lround(m[i] * 8192.0);
     s->mat[5] = p->full ? 0 : 16;
     // Without room for the table it is shown as it is.
     s->light = p->light && screen_table(s, p->light) ? p->light : 0u;
     s->here = true;
 #ifndef __APPLE__
-    s->made = s->sent = false;
+    s->made = false;
 #endif
     return true;
 }
@@ -432,26 +487,47 @@ static const char screen_wgsl[] =
     "  return O(vec4<f32>(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), q);\n"
     "}\n"
     "fn at(p: vec3<f32>) -> vec3<f32> { return textureLoad(table, vec3<i32>(p), 0).rgb; }\n"
-    // u.a: y, r-v, g-u, g-v. u.b: b-u, black, colour shift in x and y. u.light: whether it is HDR, the last of the table.
+    // u.a: y, r-v, g-u, g-v. u.b: b-u, black, colour shift in x and y.
+    // u.light: whether it is HDR, the last of the table, whether UV is packed in tu.rg, sample scale for 10/16-bit.
     "@fragment fn fs(o: O) -> @location(0) vec4<f32> {\n"
     "  let c = o.uv + u.b.zw;\n"
-    "  let y = (textureSampleLevel(ty, s, o.uv, 0.0).r - u.b.y) * u.a.x;\n"
-    "  let cu = textureSampleLevel(tu, s, c, 0.0).r - 0.50196078;\n"
-    "  let cv = textureSampleLevel(tv, s, c, 0.0).r - 0.50196078;\n"
+    "  let sc = u.light.w;\n"
+    "  let y = (min(textureSampleLevel(ty, s, o.uv, 0.0).r * sc, 1.0) - u.b.y) * u.a.x;\n"
+    "  var cu: f32;\n"
+    "  var cv: f32;\n"
+    "  if (u.light.z > 0.5) {\n"
+    "    let uv = min(textureSampleLevel(tu, s, c, 0.0).rg * sc, vec2<f32>(1.0));\n"
+    "    cu = uv.x - 0.50196078;\n"
+    "    cv = uv.y - 0.50196078;\n"
+    "  } else {\n"
+    "    cu = min(textureSampleLevel(tu, s, c, 0.0).r * sc, 1.0) - 0.50196078;\n"
+    "    cv = min(textureSampleLevel(tv, s, c, 0.0).r * sc, 1.0) - 0.50196078;\n"
+    "  }\n"
     "  let c0 = vec4<f32>(y + u.a.y * cv, y + u.a.z * cu + u.a.w * cv, y + u.b.x * cu, 1.0);\n"
-    "  if (u.light.x < 0.5) { return c0; }\n"
+    "  var rgb = c0.rgb;\n"
+    "  if (u.light.x >= 0.5) {\n"
     // An HDR film's colours are looked up, as in screen_light: `d` and `e` are the way over the largest part, and then the next.
-    "  let p = clamp(c0.rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * u.light.y;\n"
-    "  let i = min(floor(p), vec3<f32>(u.light.y - 1.0));\n"
-    "  let f = p - i;\n"
-    "  let g = step(f.yzx, f.xyz);\n"
-    "  let h = 1.0 - g.zxy;\n"
-    "  let d = min(g, h);\n"
-    "  let e = max(g, h);\n"
-    "  let most = max(f.x, max(f.y, f.z));\n"
-    "  let least = min(f.x, min(f.y, f.z));\n"
-    "  let mid = f.x + f.y + f.z - most - least;\n"
-    "  return vec4<f32>(at(i) * (1.0 - most) + at(i + d) * (most - mid) + at(i + e) * (mid - least) + at(i + 1.0) * least, 1.0);\n"
+    "    let p = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * u.light.y;\n"
+    "    let i = min(floor(p), vec3<f32>(u.light.y - 1.0));\n"
+    "    let f = p - i;\n"
+    "    let g = step(f.yzx, f.xyz);\n"
+    "    let h = 1.0 - g.zxy;\n"
+    "    let d = min(g, h);\n"
+    "    let e = max(g, h);\n"
+    "    let most = max(f.x, max(f.y, f.z));\n"
+    "    let least = min(f.x, min(f.y, f.z));\n"
+    "    let mid = f.x + f.y + f.z - most - least;\n"
+    "    rgb = at(i) * (1.0 - most) + at(i + d) * (most - mid) + at(i + e) * (mid - least) + at(i + 1.0) * least;\n"
+    "  }\n"
+    // Ordered 4x4 Bayer dither for >8-bit inputs so skies don't band on 8-bit displays.
+    "  if (sc > 1.001) {\n"
+    "    let bx = u32(o.p.x) & 3u;\n"
+    "    let by = u32(o.p.y) & 3u;\n"
+    "    var bayer = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);\n"
+    "    let dither = (bayer[by * 4u + bx] / 16.0 - 0.46875) / 255.0;\n"
+    "    rgb = clamp(rgb + vec3<f32>(dither), vec3<f32>(0.0), vec3<f32>(1.0));\n"
+    "  }\n"
+    "  return vec4<f32>(rgb, 1.0);\n"
     "}\n";
 
 /// The format without sRGB, because a film's values are ready to go out.
@@ -461,24 +537,42 @@ static WGPUTextureFormat screen_plain(WGPUTextureFormat f) {
     return f;
 }
 
+/// Ask for 16-bit normalized textures when the adapter offers them, so 10-bit P010 and YUV420P10 go straight to the chip.
+static void screen_request_features(WGPUAdapter adapter, WGPUDeviceDescriptor *ddesc, WGPUFeatureName feats[1]) {
+    if (adapter && wgpuAdapterHasFeature(adapter, (WGPUFeatureName)WGPUNativeFeature_TextureFormat16bitNorm)) {
+        feats[0] = (WGPUFeatureName)WGPUNativeFeature_TextureFormat16bitNorm;
+        ddesc->requiredFeatureCount = 1u;
+        ddesc->requiredFeatures = feats;
+    }
+}
+
+static void screen_probe(UiGpu *g, Screen *s) {
+    s->gpu = g;
+    if (s->asked) return;
+    s->asked = true;
+    WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
+    if (wgpuAdapterGetInfo(g->adapter, &info) == WGPUStatus_Success) {
+        s->no_chip = info.adapterType == WGPUAdapterType_CPU;
+        snprintf(s->driver, sizeof s->driver, "%.*s, %.*s", (int)info.device.length, info.device.data ? info.device.data : "", (int)info.description.length, info.description.data ? info.description.data : "");
+        wgpuAdapterInfoFreeMembers(info);
+    }
+    s->has_16norm = g->device && wgpuDeviceHasFeature(g->device, (WGPUFeatureName)WGPUNativeFeature_TextureFormat16bitNorm);
+    // Asked for its surface, wgpu-native 29 forgets to name CopyDst, though Mesa's software driver has it.
+    // So this is only relied on without a chip, and a chip never needs it.
+    s->may_copy = true;
+    // For comparing the two ways on one machine.
+    const char *way = getenv("PEEBEE_SCREEN");
+    if (way && strcmp(way, "draw") == 0) s->no_chip = false;
+}
+
+static void screen_attach(UiGpu *g) {
+    if (g) screen_probe(g, &the_screen);
+}
+
 /// What the window's buffers have to allow, besides being drawn into.
 static void screen_configure(UiGpu *g, WGPUSurfaceConfiguration *cfg, WGPUTextureFormat views[2]) {
     Screen *s = &the_screen;
-    if (!s->asked) {
-        s->asked = true;
-        WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
-        if (wgpuAdapterGetInfo(g->adapter, &info) == WGPUStatus_Success) {
-            s->no_chip = info.adapterType == WGPUAdapterType_CPU;
-            snprintf(s->driver, sizeof s->driver, "%.*s, %.*s", (int)info.device.length, info.device.data ? info.device.data : "", (int)info.description.length, info.description.data ? info.description.data : "");
-            wgpuAdapterInfoFreeMembers(info);
-        }
-        // Asked for its surface, wgpu-native 29 forgets to name CopyDst, though Mesa's software driver has it.
-        // So this is only relied on without a chip, and a chip never needs it.
-        s->may_copy = true;
-        // For comparing the two ways on one machine.
-        const char *way = getenv("PEEBEE_SCREEN");
-        if (way && strcmp(way, "draw") == 0) s->no_chip = false;
-    }
+    screen_probe(g, s);
     WGPUTextureFormat plain = screen_plain(g->surface_fmt);
     bool bytes = plain == WGPUTextureFormat_BGRA8Unorm || plain == WGPUTextureFormat_RGBA8Unorm;
     if (!bytes) s->may_copy = false;
@@ -497,6 +591,9 @@ static void screen_drop_textures(Screen *s) {
         for (int i = 0; i < 3; i++) { if (s->tex[k][i]) wgpuTextureRelease(s->tex[k][i]); s->tex[k][i] = NULL; }
     }
     s->tex_w = 0;
+    s->tex_fmt0 = WGPUTextureFormat_Undefined;
+    s->tex_fmt1 = WGPUTextureFormat_Undefined;
+    s->tex_packed = false;
 }
 
 static void screen_forget(void) {
@@ -587,36 +684,47 @@ static bool screen_send_table(UiGpu *g, Screen *s) {
 }
 
 /// Three sets of textures in turn: one that a frame on its way still reads is never written.
+static bool screen_ensure_textures(UiGpu *g, Screen *s, uint32_t w0, uint32_t h0, uint32_t cw, uint32_t ch, WGPUTextureFormat fmt0, WGPUTextureFormat fmt1, bool packed) {
+    if (s->tex_w == w0 && s->tex_h == h0 && s->tex_cw == cw && s->tex_ch == ch &&
+        s->tex_fmt0 == fmt0 && s->tex_fmt1 == fmt1 && s->tex_packed == packed) return true;
+    const uint32_t w[3] = { w0, cw, cw }, h[3] = { h0, ch, ch };
+    const WGPUTextureFormat fmts[3] = { fmt0, fmt1, fmt1 };
+    int planes = packed ? 2 : 3;
+    screen_drop_textures(s);
+    for (int k = 0; k < 3; k++) {
+        WGPUBindGroupEntry e[6];
+        memset(e, 0, sizeof e);
+        for (int i = 0; i < planes; i++) {
+            WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+            td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+            td.format = fmts[i];
+            td.size = (WGPUExtent3D){ w[i], h[i], 1 };
+            s->tex[k][i] = wgpuDeviceCreateTexture(g->device, &td);
+            if (!s->tex[k][i]) return false;
+            e[i].textureView = wgpuTextureCreateView(s->tex[k][i], NULL);
+        }
+        // Packed UV uses only two textures; reuse plane 1's view on binding 2 so one layout serves both.
+        if (packed) e[2].textureView = e[1].textureView;
+        for (uint32_t i = 0; i < 6u; i++) e[i].binding = i;
+        e[3].sampler = s->sampler;
+        e[4].buffer = s->uni; e[4].size = 64;
+        e[5].textureView = s->table_view;
+        WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+        bd.layout = s->bgl; bd.entryCount = 6; bd.entries = e;
+        s->group[k] = wgpuDeviceCreateBindGroup(g->device, &bd);
+        for (int i = 0; i < planes; i++) wgpuTextureViewRelease(e[i].textureView);
+        if (!s->group[k]) return false;
+    }
+    s->tex_w = w0; s->tex_h = h0; s->tex_cw = cw; s->tex_ch = ch;
+    s->tex_fmt0 = fmt0; s->tex_fmt1 = fmt1; s->tex_packed = packed;
+    return true;
+}
+
 static bool screen_send(UiGpu *g, Screen *s) {
     if (s->sent) return true;
     if (s->w > g->max_dim || s->h > g->max_dim) return false;
     const uint32_t w[3] = { s->w, s->cw, s->cw }, h[3] = { s->h, s->ch, s->ch };
-    if (s->tex_w != s->w || s->tex_h != s->h || s->tex_cw != s->cw || s->tex_ch != s->ch) {
-        screen_drop_textures(s);
-        for (int k = 0; k < 3; k++) {
-            WGPUBindGroupEntry e[6];
-            memset(e, 0, sizeof e);
-            for (int i = 0; i < 3; i++) {
-                WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
-                td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
-                td.format = WGPUTextureFormat_R8Unorm;
-                td.size = (WGPUExtent3D){ w[i], h[i], 1 };
-                s->tex[k][i] = wgpuDeviceCreateTexture(g->device, &td);
-                if (!s->tex[k][i]) return false;
-                e[i].textureView = wgpuTextureCreateView(s->tex[k][i], NULL);
-            }
-            for (uint32_t i = 0; i < 6u; i++) e[i].binding = i;
-            e[3].sampler = s->sampler;
-            e[4].buffer = s->uni; e[4].size = 64;
-            e[5].textureView = s->table_view;
-            WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-            bd.layout = s->bgl; bd.entryCount = 6; bd.entries = e;
-            s->group[k] = wgpuDeviceCreateBindGroup(g->device, &bd);
-            for (int i = 0; i < 3; i++) wgpuTextureViewRelease(e[i].textureView);
-            if (!s->group[k]) return false;
-        }
-        s->tex_w = s->w; s->tex_h = s->h; s->tex_cw = s->cw; s->tex_ch = s->ch;
-    }
+    if (!screen_ensure_textures(g, s, s->w, s->h, s->cw, s->ch, WGPUTextureFormat_R8Unorm, WGPUTextureFormat_R8Unorm, false)) return false;
     s->at = (s->at + 1u) % 3u;
     const uint8_t *from = s->yuv;
     for (int i = 0; i < 3; i++) {
@@ -663,9 +771,11 @@ static bool screen_draw(UiGpu *g, WGPUCommandEncoder enc, WGPUTexture frame) {
     if (!screen_pipeline(g, s) || !screen_send_table(g, s) || !screen_send(g, s)) return false;
     float u[16];
     screen_uniforms(s, g->px_w, g->px_h, u);
+    u[14] = s->packed ? 1.0f : 0.0f;
+    u[15] = s->sample_scale;
     wgpuQueueWriteBuffer(g->queue, s->uni, 0, u, sizeof u);
     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
-    vd.format = screen_plain(g->surface_fmt); vd.dimension = WGPUTextureViewDimension_2D; vd.mipLevelCount = 1; vd.arrayLayerCount = 1;
+    vd.format = g->headless ? g->view_fmt : screen_plain(g->surface_fmt); vd.dimension = WGPUTextureViewDimension_2D; vd.mipLevelCount = 1; vd.arrayLayerCount = 1;
     WGPUTextureView view = wgpuTextureCreateView(frame, &vd);
     if (!view) return false;
     WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
