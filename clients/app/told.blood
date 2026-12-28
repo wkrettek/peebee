@@ -21,6 +21,7 @@ pub fn event_in(said: str) -> Option<Event> {
         "Film" => .Some(.Film { id: whole(x, "id").to_u32(), w: real(x, "w").to_f32(), h: real(x, "h").to_f32() })
         "Moved" => .Some(.Moved)
         "Touched" => .Some(.Touched)
+        "SafeArea" => .Some(.SafeArea { side: real(x, "side").to_f32(), top: real(x, "top").to_f32(), bottom: real(x, "bottom").to_f32() })
         "FullScreen" => .Some(.FullScreen { on: truth(x, "on") })
         "Closing" => .Some(.Closing)
         "Copied" => .Some(.Copied { id: text(x, "id"), ok: truth(x, "ok") })

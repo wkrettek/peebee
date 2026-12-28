@@ -7,6 +7,8 @@ final class Host {
     private var handle: UInt64 = 0
     private weak var page: PlayerViewController?
     private weak var surface: UIView?
+    private var embedded: [NSLayoutConstraint] = []
+    private var edgeToEdge: [NSLayoutConstraint] = []
     private let film = Film()
     private let backdrop = UIImageView()
     private let fade = CAGradientLayer()
@@ -38,7 +40,14 @@ final class Host {
         let surface = page.view.subviews[0]
         self.surface = surface
         surface.backgroundColor = .clear
-        // Center the film on the display. Only the controls need the safe area.
+        // The library follows the keyboard. The player lays out its own safe controls.
+        embedded = page.view.constraints.filter { $0.firstItem === surface }
+        edgeToEdge = [
+            surface.topAnchor.constraint(equalTo: page.view.topAnchor),
+            surface.bottomAnchor.constraint(equalTo: page.view.bottomAnchor),
+            surface.leadingAnchor.constraint(equalTo: page.view.leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: page.view.trailingAnchor),
+        ]
         film.frame = page.view.bounds
         film.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         page.view.insertSubview(film, belowSubview: surface)
@@ -65,6 +74,11 @@ final class Host {
             "windowed": true, "quick": true,
         ]
         give(app_start, start)
+        if let page { safeArea(page.view.safeAreaInsets) }
+    }
+
+    func safeArea(_ inset: UIEdgeInsets) {
+        hear(["SafeArea": ["side": max(inset.left, inset.right), "top": inset.top, "bottom": inset.bottom]])
     }
 
     private func text(_ value: Any) -> String {
@@ -295,13 +309,10 @@ final class Host {
         }
         for v in hung[used...] { v.isHidden = true; v.image = nil }
         if backdrop.image !== behind { backdrop.image = behind }
-        film.isHidden = !showing
-        // Let the lower shade reach the home indicator when the film fills the height.
-        if let view = page?.view {
-            let inset = !showing || view.bounds.height >= view.bounds.width
-            if view.keyboardLayoutGuide.usesBottomSafeArea != inset {
-                view.keyboardLayoutGuide.usesBottomSafeArea = inset
-            }
+        if film.isHidden == showing {
+            film.isHidden = !showing
+            NSLayoutConstraint.deactivate(showing ? embedded : edgeToEdge)
+            NSLayoutConstraint.activate(showing ? edgeToEdge : embedded)
         }
         // The screen stays on while a film is up.
         UIApplication.shared.isIdleTimerDisabled = showing

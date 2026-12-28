@@ -721,20 +721,67 @@ test "landscape audio menu fits the main track and a long commentary label" {
     let main = "English - AAC - Stereo"
     let extra = "Commentary by the series creator, two writers, the lead actors and several members of the production team - English - AAC - Stereo"
     a.player.tongues = [Tongue { index: 1, stream: 1, name: main.clone(), language: "eng" }, Tongue { index: 2, stream: 2, name: extra.clone(), language: "eng" }]
+    a.safe = ui.Insets { left: 59.0, right: 59.0, bottom: 20.0 }
     for selected in [1i64, 2] {
         a.player.tongue = selected
+        a.hear(.Touched)
         press(mut a, .Sounds)
-        let scene = ui.Scene.open<Msg>(256, 814.0, 396.0)
+        let scene = ui.Scene.open<Msg>(256, 932.0, 416.0)
         let list = a.player.menu_id()
-        for n in 0..24 { frame(mut a, mut scene, n, []) }
+        for n in 0..24 {
+            frame(mut a, mut scene, n, [])
+            assert !scene.focus_visible()
+            if n == 0 || n == 23 {
+                let choice = if selected == 1 { main } else { extra }
+                assert seen(scene).any({ node => node.name == choice && node.value == "On" })
+            }
+        }
         let .Some(area) = scene.rect_of(list) else { assert false; return }
+        assert area.x >= 59.0 && area.x + area.w <= 873.0
+        assert seen(scene).any({ n => n.name == "Full screen" && n.x + n.w <= 873.0 && n.y + n.h <= 396.0 })
         let .Some(first) = scene.rect_of(list.child("option0").child("open")) else { assert false; return }
         let .Some(second) = scene.rect_of(list.child("option1").child("open")) else { assert false; return }
         assert first.y >= area.y && first.y + first.h <= second.y && second.y + second.h <= area.y + area.h
         assert second.h > first.h
         a.hear(.Touched)
-        scene.input_with(mut a, .Down { x: 32.0, y: 130.0 }, draw, on)
-        scene.input_with(mut a, .Up { x: 32.0, y: 130.0 }, draw, on)
+        scene.input_with(mut a, .Down { x: 466.0, y: 407.0 }, draw, on)
+        scene.input_with(mut a, .Up { x: 466.0, y: 407.0 }, draw, on)
         assert a.player.choosing == .Nothing && !a.controls_shown() && a.player.tongue == selected
+        a.hear(.Touched)
+        press(mut a, .Tap)
     }
+}
+
+test "a wrapped caption clears the title above a phone speed menu" {
+    let a = watching(0.0, FILE)
+    a.host.overlays = true
+    a.host.under = true
+    a.host.quick = true
+    a.host.windowed = true
+    a.safe = ui.Insets { top: 20.0 }
+    a.player.tongues = [Tongue { index: 1, stream: 1, name: "Main", language: "eng" }, Tongue { index: 2, stream: 2, name: "Commentary", language: "eng" }]
+    a.player.going = false
+    a.player.line = "Thirty kilometers from here to the campsite and the main road is closed."
+    a.hear(.Touched)
+    press(mut a, .Speeds)
+    let scene = ui.Scene.open<Msg>(256, 375.0, 667.0)
+    for n in 0..4 { frame(mut a, mut scene, n, []) }
+    let .Some(panel) = scene.rect_of(menu_panel()) else { assert false; return }
+    let .Some(header) = scene.rect_of(screen_key("player").child("over").child("above")) else { assert false; return }
+    let list = a.player.menu_id()
+    let .Some(viewport) = scene.rect_of(list) else { assert false; return }
+    for i in 0..7 {
+        let .Some(row) = scene.rect_of(list.child("option$i").child("open")) else { assert false; return }
+        if row.y < viewport.y + viewport.h && row.y + row.h > viewport.y {
+            assert row.y >= viewport.y && row.y + row.h <= viewport.y + viewport.h
+        }
+    }
+    let lines: Vec<str> = []
+    for node in seen(scene) {
+        if node.role == "text" && a.player.line.contains(node.name) {
+            assert node.y >= header.y + header.h && node.y + node.h <= panel.y
+            lines.push(node.name.clone())
+        }
+    }
+    assert lines.len() > 1 && std.text.join(lines, " ") == a.player.line
 }

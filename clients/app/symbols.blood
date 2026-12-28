@@ -171,7 +171,7 @@ fn player_hint(a: App, sign: Sign, mut v: ui.View<Msg>) {
     let align: ui.Align = if left { .Start } else if right { .End } else { .Center }
     let font = ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
     let hint = if sign.disabled { "No subtitles" } else if icon == CAPTIONS && !sign.value.is_empty() { "Subtitles · ${sign.value}" } else { sign.name.clone() }
-    let wide = std.num.min(width(mut v, hint, font).ceil() + 22.0, player_room(v.width()) - HIT - CONTROL_GAP)
+    let wide = std.num.min(width(mut v, hint, font).ceil() + 22.0, a.player_room(v.width()) - HIT - CONTROL_GAP)
     let style = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(paint(0x05090b).with_alpha(0.94)), radius: 7.0, pad: ui.Insets.xy(8.0, 5.0) })
     v.col("hint", ui.Box { align, h: .Fixed(0.0), justify: if top { .Start } else { .End } }) { mut v =>
         if top { v.spacer("above", .Fill, .Fixed(HIT + 6.0)) }
@@ -190,7 +190,7 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
     let gap: f32 = 6.0
     let next = !p.song && !p.next.is_empty() && !p.failed
     let used = HIT + gap + (if tells { HIT + gap } else { 0.0 }) + (if next { HIT + gap } else { 0.0 })
-    let room = std.num.max(player_room(v.width()) - used, 60.0)
+    let room = std.num.max(a.player_room(v.width()) - used, 60.0)
     let font = ui.Font.sized(if v.width() < NARROW { 16.0 } else { 20.0 }, ui.FACE_SEMIBOLD)
     let offer = p.offering() && offer_in_bar(v.width(), v.height())
     let captions = a.captions_in_bar(v.width(), v.height())

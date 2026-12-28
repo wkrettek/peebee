@@ -178,7 +178,7 @@ pub struct Player {
     drawn: Option<i64> = .None
     change: Option<SubtitleChange> = .None
     pub choosing: Choosing = .Nothing
-    reveal: bool = false
+    focus_choice: bool = false
     menu_view: ui.Rect = ui.Rect.zero()
     /// How many bits a second the film's file takes.
     bitrate: i64 = 0
@@ -1019,10 +1019,11 @@ fn stream_of(tongues: Vec<Tongue>, index: i64) -> i64 {
 }
 
 /// Opens this list, or closes it.
-fn Player.choose(mut p: Player, what: Choosing) {
+fn Player.choose(mut p: Player, what: Choosing, touch: bool = false) {
     p.stalls = Stalls {}
     p.choosing = if p.choosing == what { .Nothing } else { what }
-    p.reveal = p.choosing is .Subtitles | .Speed | .Sound
+    p.menu_view = ui.Rect.zero()
+    p.focus_choice = !touch && (p.choosing is .Subtitles | .Speed | .Sound)
 }
 
 /// Goes on in another quality, from where the film is. The next films have it too.
@@ -1275,13 +1276,13 @@ fn plain(l: str) -> str {
 const SIDE: f32 = 24.0
 
 /// Keep enough space for the transport, speed and quality on a narrow phone.
-fn player_inset(wide: f32) -> f32 {
+fn App.player_inset(a: App, wide: f32) -> f32 {
     let row = HIT * 3.0 + TRANSPORT + PACE + 5.0 * CONTROL_GAP
-    std.num.min(SIDE, std.num.max(0.0, (wide - row) / 2.0))
+    std.num.clamp((wide - row) / 2.0, a.safe.left, a.safe.left + SIDE)
 }
 
 /// Width shared by the bars, the timeline and its preview.
-fn player_room(wide: f32) -> f32 { wide - 2.0 * player_inset(wide) }
+fn App.player_room(a: App, wide: f32) -> f32 { wide - 2.0 * a.player_inset(wide) }
 
 fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
@@ -1330,11 +1331,11 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 })
             } else { v.on_click(.Tap) }
             v.decorative()
-            if !p.failed { v.spacer("footer", .Fill, .Fixed(a.controls_height(v.width()))) }
+            if !p.failed && !(a.host.overlays && a.host.under) { v.spacer("footer", .Fill, .Fixed(a.controls_height(v.width()))) }
         }
         let floating = !p.offering() && (!shown || !p.failed && p.choosing == .Nothing && p.looked_at().is_none() && a.note.is_empty() && p.change.is_none() && !p.waiting)
         v.col("over", ui.Box { h: .Fill }) { mut v =>
-            v.col("above", ui.Box { style: bar(opacity, true, mut v) }) { mut v => player_top(a, mut v) }
+            v.col("above", ui.Box { style: bar(a, opacity, true, mut v) }) { mut v => player_top(a, mut v) }
             v.stack("between", ui.Box { h: .Fill }) { mut v =>
                 if opacity > 0.001 {
                     v.col("shades", ui.Box { h: .Fill, style: v.style(ui.Style { opacity }) }) { mut v =>
@@ -1355,18 +1356,18 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            if !p.failed { v.col("below", ui.Box { gap: ROW_GAP, style: bar(opacity, false, mut v) }) { mut v => controls(a, t, mut v) } }
+            if !p.failed { v.col("below", ui.Box { gap: ROW_GAP, style: bar(a, opacity, false, mut v) }) { mut v => controls(a, t, mut v) } }
         }
         if floating && !p.line.is_empty() {
             // Move with the bars as they fade. Keep a five percent margin at rest.
             let edge = std.num.max(12.0, v.height() * 0.05)
-            let side = player_inset(v.width())
-            let top = edge + (HIT + 2.0 * BAR_PAD + SIDE - edge) * opacity
-            let bottom = edge + (a.controls_height(v.width()) + SIDE - edge) * opacity
+            let side = a.player_inset(v.width())
+            let top = a.safe.top + edge + (HIT + 2.0 * BAR_PAD + SIDE - edge) * opacity
+            let bottom = std.num.max(a.safe.bottom, edge + (a.controls_height(v.width()) + SIDE - edge) * opacity)
             v.col("captions", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side, top, bottom } }) { mut v =>
-                caption_group(a, true, false, mut v)
+                let _ = caption_group(a, true, false, mut v)
                 v.space()
-                caption_group(a, false, false, mut v)
+                let _ = caption_group(a, false, false, mut v)
             }
         }
     }
@@ -1378,16 +1379,17 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
     let shown = a.controls_shown()
     let compact = p.offering() && v.height() < SHORT_PLAYER || p.choosing != .Nothing && a.compact_menu(v.width(), v.height())
     let gap = if compact { 4.0 } else { 12.0 }
-    let pad = ui.Insets.xy(player_inset(v.width()), if compact { 0.0 } else { SIDE })
+    let pad = ui.Insets.xy(a.player_inset(v.width()), if compact { 0.0 } else { SIDE })
     v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap, pad }) { mut v =>
         let captions = !floating && !p.line.is_empty() && !a.captions_in_bar(v.width(), v.height())
-        if captions && !compact && p.upper > 0 {
-            caption_group(a, true, false, mut v)
+        let upper = if captions && !compact && p.upper > 0 {
+            let height = caption_group(a, true, false, mut v)
             v.space()
-        }
+            height + 24.0
+        } else { 0.0 }
         if p.song && !p.failed && p.choosing == .Nothing {
             v.space()
-            let side = std.num.min(std.num.min(player_room(v.width()), 360.0), v.height() - a.controls_height(v.width()) - 250.0)
+            let side = std.num.min(std.num.min(a.player_room(v.width()), 360.0), v.height() - a.controls_height(v.width()) - 250.0)
             if side > 48.0 { let _ = poster(a, p.cover, side, side, mut v) }
             if !p.album.is_empty() { heading(mut v, "album", p.album) }
             if !p.artist.is_empty() { quiet(mut v, "artist", p.artist, t) }
@@ -1400,7 +1402,7 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
             v.describe(0, ALERT)
             if p.missing {
                 let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
-                let why = wrap(mut v, "It may have been moved or deleted, or its drive isn't connected.", font, player_room(v.width()), 4)
+                let why = wrap(mut v, "It may have been moved or deleted, or its drive isn't connected.", font, a.player_room(v.width()), 4)
                 v.col("why", ui.Box { w: .Fill, align: .Center }) { mut v => for n in 0..why.len() { say(mut v, "line-$n", why[n], ui.Style { font }) } }
             }
             button(mut v, "once more", "Try again", .PlayAgain)
@@ -1416,7 +1418,7 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
             v.space()
         }
         if shown && p.change.is_some() && a.note.is_empty() && p.choosing == .Nothing {
-            on_black(mut v, "switching", "Preparing subtitles…", 14.0)
+            on_black(a, mut v, "switching", "Preparing subtitles…", 14.0)
         }
         // One way to try again is enough.
         if !p.failed { note(a, t, mut v) }
@@ -1425,32 +1427,36 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
             if p.looked_at() is .Some(at) && shown && !p.failed && p.length > 0.0 && p.choosing == .Nothing { preview(a, at, mut v) }
         }
         if !p.failed && p.choosing is .Sound | .Subtitles | .Speed | .Quality {
-            player_menu(a, captions, mut v)
+            player_menu(a, captions, upper, mut v)
         } else {
-            if captions { caption_group(a, false, compact, mut v) }
+            if captions { let _ = caption_group(a, false, compact, mut v) }
             if !p.failed && p.choosing == .Shortcuts { shortcuts(a, mut v) }
         }
     }
 }
 
-fn caption_group(a: App, top: bool, compact: bool, mut v: ui.View<Msg>) {
+/// Returns the height of the rows actually drawn, including the gaps between them.
+fn caption_group(a: App, top: bool, compact: bool, mut v: ui.View<Msg>) -> f32 {
     let p = a.player
     let lines = p.line.split("\n")
     let first = if top || compact { 0 } else { p.upper }
     let last = if top { p.upper } else { lines.len() }
-    if first >= last { return }
+    if first >= last { return 0.0 }
     let ios = a.host.overlays && a.host.under
-    let room = player_room(v.width()) - 20.0
+    let room = a.player_room(v.width()) - 20.0
     let preferred = p.caption_points(if compact { 18.0 } else { 24.0 })
     let size = caption_size(mut v, lines, room, preferred)
     if ios { size = std.num.max(size, std.num.min(preferred, 20.0)) }
-    v.col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0 }) { mut v =>
-        for i in first..last {
-            if !ios { on_black(mut v, "line$i", lines[i], size, 0.9); continue }
-            let rows = wrap(mut v, lines[i], ui.Font.sized(size, ui.FACE_MEDIUM), room - 6.0, std.u64.MAX)
-            for j in 0..rows.len() { on_black(mut v, "line$i-$j", rows[j], size, 0.8) }
-        }
+    let group = v.open_col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0 })
+    let count = 0u64
+    for i in first..last {
+        if !ios { on_black(a, mut v, "line$i", lines[i], size); count += 1; continue }
+        let rows = wrap(mut v, lines[i], ui.Font.sized(size, ui.FACE_MEDIUM), room - 6.0, std.u64.MAX)
+        for j in 0..rows.len() { on_black(a, mut v, "line$i-$j", rows[j], size, 0.8) }
+        count += rows.len()
     }
+    v.end(move group)
+    std.num.max(0.0, count.to_f32() * ((size * 1.25).ceil() + 8.0) - 2.0)
 }
 
 fn Player.caption_points(p: Player, base: f32) -> f32 {
@@ -1490,7 +1496,7 @@ fn App.compact_menu(a: App, w: f32, h: f32) -> bool {
     if h < SHORT_PLAYER { return true }
     if p.line.is_empty() { return false }
     let lines = p.line.split("\n").len().to_f32()
-    h < a.controls_height(w) + 302.0 + lines * p.caption_height(false)
+    h < a.safe.top + a.controls_height(w) + 302.0 + lines * p.caption_height(false)
 }
 
 fn App.captions_in_bar(a: App, w: f32, h: f32) -> bool {
@@ -1525,11 +1531,13 @@ fn screen(p: Player, mut v: ui.View<Msg>) {
 
 /// Behind the controls, so they can be read over any picture. Out of the way they are too faint to
 /// see, but not gone: a screen reader and the Tab key still find them.
-fn bar(opacity: f32, above: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+fn bar(a: App, opacity: f32, above: bool, mut v: ui.View<Msg>) -> ui.StyleId {
     let dark = paint(NIGHT_IN_FILM).with_alpha(0.94)
     let light = dark.with_alpha(SHADE)
     let fade = if above { ui.Gradient { from: dark, to: light, vertical: true } } else { ui.Gradient { from: light, to: dark, vertical: true } }
-    v.style(ui.Style { gradient: .Some(fade), opacity, pad: ui.Insets.xy(player_inset(v.width()), BAR_PAD) })
+    let pad = ui.Insets.xy(a.player_inset(v.width()), BAR_PAD)
+    if above { pad.top += a.safe.top } else { pad.bottom += a.safe.bottom }
+    v.style(ui.Style { gradient: .Some(fade), opacity, pad })
 }
 
 const NIGHT_IN_FILM: u32 = 0x020809
@@ -1549,11 +1557,11 @@ fn soft_edge(mut v: ui.View<Msg>, key: str, above: bool) {
 
 /// White words on a dark box, to be read over any picture. The box is one of its own, because `ui` draws none
 /// behind words.
-fn on_black(mut v: ui.View<Msg>, key: str, words: str, size: f32, alpha: f32 = 0.9) {
+fn on_black(a: App, mut v: ui.View<Msg>, key: str, words: str, size: f32, alpha: f32 = 0.9) {
     // Through a window that mixes colours by their light, as on Linux, much more of the film shines through.
     let black = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: alpha }
     v.col(key, ui.Box { w: .Hug, style: v.style(ui.Style { bg: .Some(black), radius: 4.0, pad: ui.Insets.xy(10.0, 3.0) }) }) { mut v =>
-        caption_words(mut v, "words", words, player_room(v.width()) - 20.0, size)
+        caption_words(mut v, "words", words, a.player_room(v.width()) - 20.0, size)
     }
 }
 
@@ -1628,7 +1636,7 @@ fn App.split_controls(a: App, wide: f32, audio: bool, quality: bool) -> bool {
     let space = HIT + gap
     let main = space * 2.0 + TRANSPORT + gap + (if a.host.quick && !a.player.song { PACE + gap } else { 0.0 }) + (if quality { space } else { 0.0 })
     let rest = (if a.host.loud { space + LOUD_WIDTH + gap } else { 0.0 }) + (if audio { space } else { 0.0 }) + (if a.player.song { 0.0 } else { space }) + (if a.host.windowed { space } else { 0.0 })
-    rest > 0.0 && main + rest > player_room(wide)
+    rest > 0.0 && main + rest > a.player_room(wide)
 }
 
 const BAR_PAD: f32 = 12.0
@@ -1637,7 +1645,7 @@ const ROW_GAP: f32 = 2.0
 /// Time line, transport and, when needed, a separate row of sound controls.
 fn App.controls_height(a: App, wide: f32) -> f32 {
     let split = a.split_controls(wide, a.player.tongues.len() > 1, a.rates().len() > 1)
-    2.0 * BAR_PAD + HIT + ROW_GAP + TRANSPORT + (if split { ROW_GAP + HIT } else { 0.0 })
+    a.safe.bottom + 2.0 * BAR_PAD + HIT + ROW_GAP + TRANSPORT + (if split { ROW_GAP + HIT } else { 0.0 })
 }
 
 fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
@@ -1649,7 +1657,7 @@ fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let at = p.drag ?? p.at
     v.row("time", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         time(mut v, "now", clock(ticks(at)), t)
-        slider(p, at, a.likes.skip.to_f64(), t, mut v)
+        slider(a, at, t, mut v)
         time(mut v, "length", clock(ticks(p.length)), t)
     }
     v.row("buttons", ui.Box { gap, align: .Center }) { mut v =>
@@ -1698,7 +1706,7 @@ fn loudness(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let speaker = if a.muted { Sign { mark: MUTED, name: "Unmute" } } else { Sign { mark: SPEAKER, name: "Mute" } }
     player_button(a, mut v, "mute", speaker, .Mute)
     let level = a.volume()
-    let wide = std.num.min(LOUD_WIDTH, std.num.max(58.0, player_room(v.width()) - 4.0 * HIT - 5.0 * CONTROL_GAP))
+    let wide = std.num.min(LOUD_WIDTH, std.num.max(58.0, a.player_room(v.width()) - 4.0 * HIT - 5.0 * CONTROL_GAP))
     v.stack("volume", ui.Box { w: .Fixed(wide), h: .Fixed(HIT) }) { mut v =>
         let owner = v.scope_id().child("level")
         v.button_box("level", VOLUME, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }), .Louder(LOUDER))
@@ -1709,7 +1717,7 @@ fn loudness(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         looks(wide, level.to_f32(), 0.0, owner, t.text, hot, mut v)
         if hot {
             v.col("readout", ui.Box { h: .Fixed(0.0), justify: .End, align: .Center }) { mut v =>
-                on_black(mut v, "percent", amount, 13.0)
+                on_black(a, mut v, "percent", amount, 13.0)
                 v.spacer("under", .Fill, .Fixed(2.0))
             }
         }
@@ -1732,7 +1740,7 @@ const TIME_ROOM: f32 = 120.0
 /// is the time alone.
 fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let p = a.player.previews
-    let room = player_room(v.width())
+    let room = a.player_room(v.width())
     // The middle of the thumb, from where this row starts.
     let from = TIME_WIDTH + 12.0 + THUMB / 2.0
     let part = std.num.min(std.num.max((at / a.player.length).to_f32(), 0.0), 1.0)
@@ -1751,7 +1759,7 @@ fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     v.row("preview", ui.Box { pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("both", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
             if picture is .Some(id) { cell(id, n % each, w, p, a.host.overlays, mut v) }
-            on_black(mut v, "time", clock(ticks(at)), 14.0)
+            on_black(a, mut v, "time", clock(ticks(at)), 14.0)
         }
     }
 }
@@ -1789,8 +1797,10 @@ pub const POSITION: str = "Position"
 
 /// Where the film is, which can be dragged. The film jumps when the pointer lets go, not before:
 /// each jump can make the server start converting from somewhere else.
-fn slider(p: Player, at: f64, skip: f64, t: ui.Theme, mut v: ui.View<Msg>) {
-    let room = player_room(v.width()) - 2.0 * (TIME_WIDTH + 12.0)
+fn slider(a: App, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
+    let p = a.player
+    let skip = a.likes.skip.to_f64()
+    let room = a.player_room(v.width()) - 2.0 * (TIME_WIDTH + 12.0)
     let width: f32 = if room > THUMB { room } else { THUMB }
     let part = if p.length > 0.0 { (at / p.length).to_f32() } else { 0.0 }
     let length = p.length

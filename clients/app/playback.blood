@@ -101,7 +101,7 @@ fn up_next(a: App, mut v: ui.View<Msg>) {
         heading(mut v, "title", "Up Next")
         if a.item(p.next) is .Some(i) {
             let title = if i.spot.is_empty() { i.title.clone() } else { i.spot.clone() }
-            lines(mut v, "episode", title, ui.Font.aligned(18.0, ui.FACE_MEDIUM, .Center), player_room(v.width()))
+            lines(mut v, "episode", title, ui.Font.aligned(18.0, ui.FACE_MEDIUM, .Center), a.player_room(v.width()))
         }
         say(mut v, "time", "Starting in ${p.countdown}…", ui.Style {})
         v.row("actions", ui.Box { w: .Hug, gap: BESIDE }) { mut v =>
@@ -163,7 +163,7 @@ fn App.reveal_choice(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     if a.player.choosing == .Nothing { return false }
     let .Some(panel) = scene.rect_of(menu_panel()) else { return false }
     let old = std.mem.replace(mut a.player.menu_view, panel)
-    if !a.player.reveal && old.w == panel.w && old.h == panel.h { return false }
+    if old.w == panel.w && old.h == panel.h { return false }
     let p = a.player
     let list = p.menu_id()
     let .Some(area) = scene.rect_of(list) else { return false }
@@ -175,13 +175,17 @@ fn App.reveal_choice(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     }
     let id = list.child("option$n").child("open")
     let .Some(it) = scene.rect_of(id) else { return false }
-    if a.player.reveal { a.aim = id }
-    a.player.reveal = false
-    let _ = scroll(mut scene, list, it.y - area.y - (area.h - it.h) / 2.0)
+    let offset = (area.h - it.h) / 2.0
+    if p.choosing == .Speed {
+        let step = it.h + 2.0
+        offset = (offset / step).floor() * step + 2.0
+    }
+    if std.mem.take(mut a.player.focus_choice) { a.aim = id }
+    let _ = scroll(mut scene, list, it.y - area.y - offset)
     true
 }
 
-fn player_menu(a: App, captions: bool, mut v: ui.View<Msg>) {
+fn player_menu(a: App, captions: bool, upper: f32, mut v: ui.View<Msg>) {
     let p = a.player
     let choices: Vec<(str, bool, Msg)> = []
     let title = match p.choosing {
@@ -213,7 +217,7 @@ fn player_menu(a: App, captions: bool, mut v: ui.View<Msg>) {
         }
         _ => return
     }
-    let room = player_room(v.width())
+    let room = a.player_room(v.width())
     let compact = a.compact_menu(v.width(), v.height())
     let resize = p.choosing == .Subtitles && p.can_resize()
     let wide = match p.choosing { .Quality => 426.0f32, .Speed => 188.0, _ => 256.0 }
@@ -230,7 +234,6 @@ fn player_menu(a: App, captions: bool, mut v: ui.View<Msg>) {
     let pin = room - a.menu_from_right(v.width())
     let left = std.num.clamp(pin - wide / 2.0, 0.0, room - wide)
     let lines = p.line.split("\n")
-    let upper = if captions && !compact && p.upper > 0 { p.upper.to_f32() * p.caption_height(false) + 24.0 } else { 0.0 }
     let dialogue: Vec<str> = []
     let size = p.caption_points(24.0)
     if captions && !compact && left >= 300.0 {
@@ -238,28 +241,27 @@ fn player_menu(a: App, captions: bool, mut v: ui.View<Msg>) {
         for n in p.upper..lines.len() {
             for part in wrap(mut v, lines[n], font, left - 46.0, lines[n].len() + 1) { dialogue.push(part.clone()) }
         }
-        let space = v.height() - a.controls_height(v.width()) - HIT - 2.0 * BAR_PAD - 2.0 * SIDE - upper - 12.0
+        let space = v.height() - a.safe.top - a.controls_height(v.width()) - HIT - 2.0 * BAR_PAD - 2.0 * SIDE - upper - 12.0
         if dialogue.len().to_f32() * p.caption_height(false) > space { dialogue.clear() }
     }
     let above = upper
     if captions && dialogue.is_empty() {
-        caption_group(a, false, compact, mut v)
-        let count = if compact { lines.len() } else { lines.len() - p.upper }
-        if count > 0 { above += p.caption_height(compact) * count.to_f32() + (if compact { 4.0 } else { 12.0 }) }
+        let height = caption_group(a, false, compact, mut v)
+        if height > 0.0 { above += height + (if compact { 4.0 } else { 12.0 }) }
     }
     let height = if compact { TALL } else { HIT }
     let gap = if compact { 4.0f32 } else { 6.0 }
     let pad = if compact { 4.0f32 } else { 10.0 }
     // Leave the header and the size controls outside the scrolling tracks.
     let fixed = HIT + 2.0 * BAR_PAD + 2.0 * pad + 7.0 + (if compact { 4.0 } else { 2.0 * SIDE + 12.0 + 24.0 + 2.0 * gap + 1.0 })
-    let available = v.height() - a.controls_height(v.width()) - above - fixed - (if resize { height + gap } else { 0.0 })
+    let available = v.height() - a.safe.top - a.controls_height(v.width()) - above - fixed - (if resize { height + gap } else { 0.0 })
     let rows = 0.0f32
     for label in labels { rows += label.height(height) + 2.0 }
     let face = paint(0x102321)
     v.row("anchor", ui.Box { w: .Fill, align: .End }) { mut v =>
         if !dialogue.is_empty() {
             v.col("dialogue", ui.Box { w: .Fixed(left), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-                for n in 0..dialogue.len() { on_black(mut v, "line$n", dialogue[n], size) }
+                for n in 0..dialogue.len() { on_black(a, mut v, "line$n", dialogue[n], size) }
             }
         } else { v.spacer("left", .Fixed(left), .Fixed(0.0)) }
         v.col("menu", ui.Box { w: .Fixed(wide) }) { mut v =>
@@ -269,11 +271,16 @@ fn player_menu(a: App, captions: bool, mut v: ui.View<Msg>) {
                 if resize { size_steps(p.caption_size, height, mut v) }
                 if p.choosing == .Quality { qualities(a, wide - 20.0, mut v); return }
                 if !compact { v.rect("rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(look().border) }) }) }
-                let visible = std.num.max(height, std.num.min(available, rows - 2.0))
-                v.scroll(title, ui.Box { h: .Fixed(visible), gap: 2.0 }) { mut v =>
+                let visible = std.num.max(height + 4.0, std.num.min(available, rows + 2.0))
+                // Speed rows have equal height. Open on complete rows even when the list scrolls.
+                if p.choosing == .Speed {
+                    let step = height + 2.0
+                    visible = ((visible - 2.0) / step).floor() * step + 2.0
+                }
+                v.scroll(title, ui.Box { h: .Fixed(visible), gap: 2.0, pad: ui.Insets.all(2.0) }) { mut v =>
                     for i in 0..choices.len() {
                         let (name, on, msg) = choices[i].clone()
-                        menu_option(mut v, "option$i", name, labels[i], on, wide - 24.0, height, move msg)
+                        menu_option(a, mut v, "option$i", name, labels[i], on, wide - 24.0, height, move msg)
                     }
                 }
             }
@@ -329,11 +336,12 @@ fn menu_label(mut v: ui.View<Msg>, name: str, audio: bool, room: f32) -> MenuLab
     MenuLabel { lines, details, wide, inline }
 }
 
-fn menu_option(mut v: ui.View<Msg>, key: str, name: str, label: MenuLabel, on: bool, wide: f32, height: f32, move msg: Msg) {
+fn menu_option(a: App, mut v: ui.View<Msg>, key: str, name: str, label: MenuLabel, on: bool, wide: f32, height: f32, move msg: Msg) {
     let h = label.height(height)
     let gold = paint(PEANUT)
     let style = v.style(ui.Style {
         color: .Some(ui.Color.clear()), bg: .Some(if on { paint(0x302f23) } else { ui.Color.clear() }), radius: 8.0
+        border: .Some(gold.with_alpha(0.65)), border_w: if on && a.host.overlays && a.host.under { 1.0 } else { 0.0 }
         hover_bg: .Some(look().surface), pressed_bg: .Some(look().border)
         focus_for: v.scope_id().child(key).child("open")
     })
@@ -397,9 +405,9 @@ fn shortcuts(a: App, mut v: ui.View<Msg>) {
     if a.host.loud { keys.push("↑ / ↓ or wheel    Volume"); keys.push("M    Mute") }
     if a.host.windowed { keys.push("F    Full screen") }
     keys.push("? or Esc    Close shortcuts")
-    let room = std.num.clamp(v.height() - a.controls_height(v.width()) - 170.0, 64.0, 300.0)
+    let room = std.num.clamp(v.height() - a.safe.top - a.controls_height(v.width()) - 170.0, 64.0, 300.0)
     let style = v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.96)), radius: 16.0 })
-    v.scroll("shortcuts", ui.Box { w: .Fixed(std.num.min(player_room(v.width()), 320.0)), h: .Fixed(room), pad: ui.Insets.all(14.0), gap: 6.0, style }) { mut v =>
+    v.scroll("shortcuts", ui.Box { w: .Fixed(std.num.min(a.player_room(v.width()), 320.0)), h: .Fixed(room), pad: ui.Insets.all(14.0), gap: 6.0, style }) { mut v =>
         heading(mut v, "keys", "Keyboard shortcuts")
         for n in 0..keys.len() { say(mut v, "key$n", keys[n], ui.Style { font: ui.Font.sized(14.0, ui.FACE_MEDIUM) }) }
     }

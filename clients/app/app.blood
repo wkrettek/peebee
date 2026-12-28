@@ -136,6 +136,7 @@ pub enum Event {
     Moved
     /// A finger came down in the player. Send it before what the finger does.
     Touched
+    SafeArea { side: f32, top: f32, bottom: f32 }
     /// The window fills the screen now, or no longer does, whoever did that.
     FullScreen { on: bool }
     /// The window is closing. Do what [[App.take]] then gives before it does.
@@ -426,6 +427,7 @@ pub enum Msg {
 
 pub struct App {
     pub host: Host
+    safe: ui.Insets = ui.Insets.zero()
     music: bool = false
     /// The screens behind the current one, which is last.
     pub screens: Vec<Screen> = []
@@ -634,6 +636,7 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.player.awake = a.player.at + STAY
             a.lay_following()
         }
+        .SafeArea { side, top, bottom } => a.safe = ui.Insets { left: side, right: side, top, bottom }
         .Touched => {
             a.player.touch = true
             a.player.waking = !a.controls_shown()
@@ -1463,14 +1466,14 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.player.drag = .None
             if a.host.peeks { a.todo.push(.Unpeek) }
         }
-        .Subtitles => if !a.player.tracks.is_empty() { a.player.choose(.Subtitles) }
+        .Subtitles => if !a.player.tracks.is_empty() { a.player.choose(.Subtitles, touch) }
         .CaptionSize(size) => {
             a.player.caption_size = size
             if size == SIZES[0] && a.focus == size_key("less") { a.aim = size_key("more") }
             if size == SIZES[SIZES.len() - 1] && a.focus == size_key("more") { a.aim = size_key("less") }
         }
         .Subtitle(which) => a.subtitle(which)
-        .Speeds => a.player.choose(.Speed)
+        .Speeds => a.player.choose(.Speed, touch)
         .Speed(rate) => { a.player.choosing = .Nothing; a.set_speed(rate) }
         .Shortcuts => a.player.choose(.Shortcuts)
         .WriteReport => a.open_report()
@@ -1488,7 +1491,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SetUpReports => a.set_up_reports()
         .ReportToken(c) => { let _ = a.report.token.apply_change(unmask(a.report.token.value, c)) }
         .KeepToken { gone } => a.keep_token(gone)
-        .Sounds => a.player.choose(.Sound)
+        .Sounds => a.player.choose(.Sound, touch)
         .Qualities => a.player.choose(.Quality)
         .Quality(rate) => a.choose_quality(rate)
         .Sound(n) => a.choose_sound(n)

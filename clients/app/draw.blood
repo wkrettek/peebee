@@ -340,9 +340,8 @@ fn servers(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
 
 /// How a box to type in looks.
 fn field(f: ui.TextField, t: ui.Theme, mut v: ui.View<Msg>) -> ui.FieldSpec {
-    // `ui` draws an empty box's name inside it, in the text's colour, as if it had been typed. The
-    // name is already above the box, so that one is drawn in the box's own colour.
-    let ink = if f.value.is_empty() { t.surface } else { t.text }
+    // The field's accessible name already appears above it.
+    let ink = if f.value.is_empty() { ui.Color.clear() } else { t.text }
     let hover_surface = ui.Color.over_srgb(t.surface, paint(BREAD), 0.04)
     ui.FieldSpec { h: .Fixed { pt: FIELD_H }, style: v.style(ui.Style {
         font: lettered(ui.Font.sized(15.0, ui.FACE_REGULAR), f.value), bg: .Some(t.surface), color: .Some(ink), caret_ink: .Some(t.text)
