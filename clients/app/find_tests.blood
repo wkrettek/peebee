@@ -261,4 +261,6 @@ test "saved servers appear before discovery and exclude their nearby addresses" 
     assert b.other_servers().len() == 1 && b.other_servers()[0].name == "attic"
     b.servers.saved[0].title = ""
     assert b.other_servers().len() == 1
+    b.inspected("http://nas:8098", 0, "")
+    assert b.other_servers().len() == 2
 }

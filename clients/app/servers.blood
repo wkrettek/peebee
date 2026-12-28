@@ -87,7 +87,10 @@ fn App.signed_in(a: App) -> bool { !a.me.token.is_empty() }
 fn App.other_servers(a: App) -> Vec<Found> {
     let list: Vec<Found> = []
     for f in a.near {
-        if !a.servers.saved.any({ s => s.profile.server == f.address || s.profile.id == f.id && (s.title.is_empty() || s.title == f.name) }) {
+        if !a.servers.saved.any({ s =>
+            s.profile.server == f.address || s.profile.id == f.id &&
+                (s.title.is_empty() || s.title == f.name) && !a.servers.offline.contains(s.profile.server)
+        }) {
             list.push(f.clone())
         }
     }
