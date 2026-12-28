@@ -131,7 +131,10 @@ class Web extends Client {
     return { kind: links.map(([rel]) => rel), icons }
   }
   async check() { if (this.errors.length) throw Error(`the page reported: ${this.errors.join('; ')}`) }
-  close() { return this.ctx.close() }
+  async close() {
+    // Let the tab finish closing before shutting down its persistent profile.
+    try { await this.page.close() } finally { await this.ctx.close() }
+  }
 }
 
 /// The app writes what is on the screen between two pictures of the film. A busy disk took up to 33 ms for that.

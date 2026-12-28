@@ -29,6 +29,11 @@ packages() {
   missing=''
   for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
   [ -z "$missing" ] && return
+  if [ -n "${PEEBEE_CI:-}" ] && [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP/packages" ]; then
+    # shellcheck disable=SC2086
+    $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "$RUNNER_TEMP"/packages/*.deb $missing >/dev/null && return
+    echo "runner packages differ, fetching from Ubuntu"
+  fi
   echo "updating package lists"
   # A package server that takes the connection and says nothing would hold it up for half an hour.
   quick='-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=4'
@@ -41,6 +46,12 @@ packages() {
   fi
   # shellcheck disable=SC2086
   $sudo apt-get update -qq $quick
+  if [ "${PEEBEE_CI:-}" = packages ]; then
+    mkdir -p "$RUNNER_TEMP/packages/partial"
+    # shellcheck disable=SC2086
+    $sudo apt-get install -y -qq $quick --download-only -o "Dir::Cache::archives=$RUNNER_TEMP/packages" $missing
+    return
+  fi
   echo "installing$missing"
   # shellcheck disable=SC2086
   $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $quick $missing >/dev/null
@@ -86,7 +97,7 @@ linux_packages() {
       libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev \
       libxcb-render-util0-dev libxcb-sync-dev libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xkb-dev \
       libx11-xcb-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libva-dev libdrm-dev; return ;;
-    clients|player|film|source)
+    packages|clients|player|film|source)
       packages ffmpeg pulseaudio pulseaudio-utils libasound2-plugins xvfb xdotool openbox dbus playerctl \
       libvulkan1 libwayland-client0 mesa-vulkan-drivers libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1-dev \
       libxcb-randr0 libxcb-render-util0 libxcb-xkb1 libxcb-damage0-dev libxcb-shm0-dev libxcb-xtest0-dev \
@@ -149,6 +160,7 @@ if [ "$(uname)" = Darwin ]; then
   exit 0
 fi
 linux_packages "$@"
+[ "${PEEBEE_CI:-}" != packages ] || exit 0
 command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
 case "${PEEBEE_CI:-}" in peebee|clients|player) ;; *) blood; "$HOME/.blood/bin/blood" --version ;; esac
 for what in "$@"; do
