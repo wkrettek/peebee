@@ -130,6 +130,7 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     // without one. Try the old control on this frame only, since it may be gone.
     let previous = std.mem.replace(mut a.refocus, ui.Id.none())
     let id = a.aim
+    if id.is_none() && a.in_list && scene.focused() == scroll_handle() && !scene.focus_visible() { id = a.here }
     if a.searching_aim && a.screen() is .Home {
         let top_search = screen_key("home").child("top").child("search-box").child("search")
         let row_search = screen_key("home").child("search-box").child("search")
@@ -155,8 +156,13 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     // Only a pointer needs the film itself. It precedes Back, so going from Back is Shift+Tab.
     let back = screen_key("player").child("over").child("above").child("top").child("back").child("open")
     let film = screen_key("player").child("touch").child("film")
-    let passed = a.player.open && scene.focused() == film && a.here != film && scene.focus_visible()
-    if passed { let _ = scene.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift: a.here == back } }, draw, on) }
+    let handle = scene.focused() == scroll_handle()
+    let passed = scene.focus_visible() && scene.focused() != a.here && (handle || a.player.open && scene.focused() == film)
+    if passed {
+        // The handle comes last. Shift+Tab from the first control wraps past it.
+        let shift = if handle { !scene.routing.displayed.tabs.is_empty() && scene.routing.displayed.tabs[0].owner.key == a.here.bits } else { a.here == back }
+        let _ = scene.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift } }, draw, on)
+    }
     a.here = scene.focused()
     aimed || passed
 }
@@ -436,15 +442,18 @@ fn App.measure_bar(a: App, scene: ui.Scene<Msg>) -> Scrollbar {
     Scrollbar { list, top: area.y, travel, offset: travel * scene.scroll_of(list) / range.most, height }
 }
 
+pub fn scroll_handle() -> ui.Id { screen_key("scrollbar").child("grab") }
+
 fn scrollbar(bar: Scrollbar, mut v: ui.View<Msg>) {
     if bar.list.is_none() { return }
     let pad = ui.Insets { top: bar.top + bar.offset, specified: true }
     v.col("scrollbar", ui.Box { h: .Fill, align: .End, pad }) { mut v =>
-        let hot = v.is_hovered(v.scope_id().child("grab"))
+        let hot = v.is_hovered(scroll_handle())
         v.col("grab", ui.Box { w: .Fixed(20.0), h: .Fixed(bar.height), align: .Center }) { mut v =>
             let ink = paint(BREAD).with_alpha(if hot { 0.85 } else { 0.48 })
             v.rect("thumb", ui.Box { w: .Fixed(if hot { 8.0 } else { 6.0 }), h: .Fill, style: v.style(ui.Style { bg: .Some(ink), radius: 4.0 }) })
         }
+        v.decorative()
         v.on_drag({ e: ui.DragEvent =>
             if e.kind is .Cancel { .None }
             else { .Some(Msg.ScrollTo(std.num.clamp((e.rect.y + e.y - e.start_y - bar.top) / bar.travel, 0.0, 1.0))) }

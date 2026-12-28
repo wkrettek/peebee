@@ -2238,6 +2238,9 @@ if (CLIENT === 'web') {
 scenario('APP-56 a finger scrolls a list', manyFilms(async () => {
   await library('Documentaries'); await app.see('Film 1', { role: 'button' })
   const films = async () => (await app.controls()).filter(c => c.role === 'button' && /^Film \d+$/.test(c.name)).map(c => ({ n: +c.name.slice(5) - 1, y: c.y }))
+  // Measure from the resting grid, after the library's 10 px entrance animation.
+  const sort = await app.see('Sort: Name', { role: 'button' })
+  await until('the grid below Sort', async () => (await films())[0]?.y <= sort.y + sort.h + 16.5, 5000)
   const first = await films(), top = first[0].y, across = first.filter(c => c.y === top).length, line = first[across].y - top
   // How far the list is scrolled, going by the lowest film, because one that is partly out at the top says where it is cut off.
   const at = async () => { const c = (await films()).filter(c => c.y > top + 1).at(-1); return Math.floor(c.n / across) * line - (c.y - top) }
@@ -2291,7 +2294,13 @@ scenario('APP-36 drag the scrollbar from the last film back to the first', manyF
   const { width, height } = await app.size(), x = width - 10
   const visible = async name => { const c = await app.find(name, 'button'); return c && c.y >= 0 && c.y + c.h <= height + 1 }
   await app.key('end'); await until('the last film', () => visible('Film ' + count), 5000)
-  await app.hold({ x, y: height - 36 }, { x, y: 10 })
+  const start = { x, y: height - 36 }, finish = { x, y: 10 }
+  if (CLIENT === 'web') {
+    await app.touch([start, finish], 200)
+    await until('the first film after a touch drag', () => visible('Film 1'), 5000)
+    await app.key('end'); await until('the last film again', () => visible('Film ' + count), 5000)
+  }
+  await app.hold(start, finish)
   try { await until('the first film while dragging', () => visible('Film 1'), 5000) } finally { await app.release() }
 }))
 scenario('APP-36 the arrow keys move through a list, and End and Home scroll it', manyFilms(async count => {

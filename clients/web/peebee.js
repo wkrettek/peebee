@@ -419,7 +419,8 @@ try {
     box.value = text; box.dispatchEvent(new Event('input'))
     if (access.contains(had)) had.focus({ preventScroll: true })
   }, true)
-  finger(surface, () => !film.shown() && !ui.dead, () => ui.exports.app_scrolled(ui.handle))
+  finger(surface, () => !film.shown() && !ui.dead, () => ui.exports.app_scrolled(ui.handle),
+    (x, y) => ui.exports.app_on_scrollbar(ui.handle, x, y))
   // Mouse wheel adjusts volume while watching a film.
   surface.addEventListener('wheel', e => {
     if (!wheelVolume || ui.dead || !e.deltaY || e.ctrlKey || e.metaKey) return
