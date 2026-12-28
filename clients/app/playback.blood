@@ -147,14 +147,17 @@ fn track_name(t: view std.json.Value) -> str {
     if name.is_empty() { "Track ${number(t, "Index")}" } else { name }
 }
 
-fn Player.can_resize(p: Player) -> bool { p.tracks.any({ t => !t.url.is_empty() }) }
+fn Player.can_resize(p: Player) -> bool {
+    if p.track is .Some(i) { return !p.tracks[i].url.is_empty() }
+    p.tracks.any({ t => !t.url.is_empty() })
+}
 
 fn menu_panel() -> ui.Id {
     screen_key("player").child("over").child("between").child("middle").child("anchor").child("menu").child("panel")
 }
 
 fn Player.menu_id(p: Player) -> ui.Id {
-    let name = match p.choosing { .Sound => "Audio", .Subtitles => "Subtitles", .Speed => "Speed", _ => return ui.Id.none() }
+    let name = match p.choosing { .Sound => "Audio", .Subtitles => "Subtitles", .Speed => "Speed", .Quality => "choices", _ => return ui.Id.none() }
     menu_panel().child(name)
 }
 
@@ -167,6 +170,21 @@ fn App.reveal_choice(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let p = a.player
     let list = p.menu_id()
     let .Some(area) = scene.rect_of(list) else { return false }
+    if p.choosing == .Quality {
+        // Use the rows laid out for this window, including a shorter last row.
+        let rows: Vec<Vec<ui.Id>> = []
+        let rates = a.rates()
+        let from = 0u64
+        for i in 0..rates.len() {
+            if scene.rect_of(list.child("from$i")).is_some() { from = i; rows.push([]) }
+            let id = list.child("from$from").child("choice$i").child("open")
+            if !rows.is_empty() { rows[rows.len() - 1].push(id) }
+            if rates[i] == a.likes.quality && (p.reveal || old.w != panel.w) { a.aim = id }
+        }
+        a.player.quality_rows = move rows
+        a.player.reveal = false
+        return true
+    }
     let n = match p.choosing {
         .Subtitles => if p.track is .Some(i) { i + 1 } else { 0u64 }
         .Sound => p.tongues.find_index({ t => t.index == p.tongue }) ?? 0

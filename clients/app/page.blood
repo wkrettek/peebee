@@ -130,7 +130,7 @@ fn episode(a: App, e: Item, whole: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>, row: Option<Carousel> = .None) {
     let h = w * 9.0 / 16.0
     let box = v.style(ui.Style { bg: .Some(if a.inline_open() { t.bg } else { t.surface }), radius: 6.0 })
     v.col("still", ui.Box { w: .Fixed(w), gap: 0.0 }) { mut v =>
@@ -139,7 +139,7 @@ fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             let label = if e.position > 0 { "Resume" } else { "Play" }
             let face = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: 6.0 })
             v.button_box("play", "$label ${e.title}", .Fill, .Fill, face, .Play { id: e.id.clone(), from: e.position })
-            hears(a.plays(e), mut v)
+            hears(a.plays(e), mut v, row)
             if a.adrift && a.focus == play { v.key(.Enter, ui.Mods {}, .Play { id: e.id.clone(), from: e.position }) }
             let hot = v.is_hovered(play) || a.focus == play
             let center = ui.Box { h: .Fill, align: .Center, justify: .Center }

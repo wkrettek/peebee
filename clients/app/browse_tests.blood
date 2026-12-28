@@ -136,6 +136,17 @@ test "search shows a series immediately and keeps matches from other shows" {
     let episodes = asked(mut a)[0].0
     a.hear(.Reply { id: episodes, status: 200, body: r#"{"Items":[{"Id":"e1","Name":"River One","Type":"Episode","SeriesId":"s1"},{"Id":"e2","Name":"River Two","Type":"Episode","SeriesId":"s1"},{"Id":"e3","Name":"River Three","Type":"Episode","SeriesId":"s2"}]}"# })
     assert a.shelf("found") is .Some(s) && s.items.len() == 3 && s.items[0].id == "s1" && s.items[1].id == "m1" && s.items[2].id == "e3"
+    type_search(mut a, "river r")
+    let old = asked(mut a)[0].0
+    type_search(mut a, "river road")
+    a.hear(.Reply { id: old, status: 500, body: "" })
+    let last = asked(mut a)
+    assert last.len() == 1 && last[0].2.contains("searchTerm=river") && a.note.is_empty()
+    assert screen_of(a).contains("button River Road")
+    a.hear(.Reply { id: last[0].0, status: 200, body: r#"{"Items":[]}"# })
+    assert screen_of(a).contains("button River Road")
+    a.hear(.Reply { id: asked(mut a)[0].0, status: 200, body: r#"{"Items":[]}"# })
+    assert screen_of(a).contains("status Nothing found")
 }
 
 test "a show lists its episodes under their seasons" {

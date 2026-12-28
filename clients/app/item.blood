@@ -356,11 +356,24 @@ fn App.ask_onward(mut a: App) {
     a.ask_for("next", "/Shows/NextUp?userId=${a.me.user}&limit=12&enableResumable=false")
 }
 
+fn App.clear_search(mut a: App) {
+    a.search.set("")
+    a.look()
+}
+
 /// Searches for what is in the box. Only one search is on its way at a time, so typing quickly
 /// doesn't send one for every letter, and an old answer never replaces a newer one.
 fn App.look(mut a: App) {
     let term = a.search.value.trim().clone()
-    if term.is_empty() || term == a.found_for { return }
+    let failed = a.failed.len()
+    a.failed.retain { w => !(w.want is .Found { .. }) }
+    if a.failed.len() < failed && a.failed.is_empty() { a.note = "" }
+    if term.is_empty() {
+        a.found_for = ""
+        a.shelves.retain { s => s.key != "found" }
+        return
+    }
+    if term == a.found_for { return }
     if a.waiting.any({ w => w.want is .Found { .. } }) || a.held.any({ w => w.want is .Found { .. } }) { return }
     a.look_for(term, false)
 }
@@ -374,18 +387,16 @@ fn App.look_for(mut a: App, term: str, episodes: bool) {
 /// Show titles as soon as they arrive. A matching series already contains its episodes.
 fn App.found(mut a: App, term: str, episodes: bool, move items: Vec<Item>, asked: u64) {
     if !episodes {
-        if a.search.value.trim() != term { return a.look() }
         a.found_for = if items.is_empty() { "" } else { term.clone() }
-        a.stock("found", move items, asked)
+        if !items.is_empty() { a.stock("found", move items, asked) }
         return a.look_for(term, true)
     }
-    let all: Vec<Item> = if a.shelf("found") is .Some(s) { s.items.clone() } else { [] }
+    let all: Vec<Item> = if a.found_for == term && a.shelf("found") is .Some(s) { s.items.clone() } else { [] }
     for i in items {
         if !all.any({ parent => parent.kind == "Series" && parent.id == i.show }) { all.push(i.clone()) }
     }
     a.stock("found", move all, asked)
     a.found_for = term.clone()
-    a.look()
 }
 
 fn App.set_flag(mut a: App, id: str, what: Flag, to: bool) {

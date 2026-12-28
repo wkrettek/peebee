@@ -302,6 +302,7 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
     }
     match a.browsing() {
         .Player => {
+            if a.player.choosing == .Quality { return a.player.quality_rows.clone() }
             let count = match a.player.choosing { .Subtitles => a.player.tracks.len() + 1, .Sound => a.player.tongues.len(), .Speed => 7u64, _ => 0 }
             let list = a.player.menu_id()
             if a.player.choosing == .Subtitles && a.player.can_resize() {
@@ -533,7 +534,7 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
         }
         .Home => {
             if !a.search.value.trim().is_empty() {
-                if a.found_for == a.search.value.trim() && a.shelf("found") is .Some(s) { for i in s.items { need.push(i.poster.clone()) } }
+                if a.shelf("found") is .Some(s) { for i in s.items { need.push(i.poster.clone()) } }
             } else {
                 let all = a.going_on()
                 let start = a.resume_start(all.len(), a.wide)
@@ -677,6 +678,7 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
     let last = std.num.min(upto, lines)
     let first = std.num.min(from, last)
     let drawn: Vec<u64> = []
+    let pending = key == "found" && a.found_for != a.search.value.trim()
     let expanded = a.inline_open() && v.scope_id().child(key) == a.panel.grid
     let at = std.num.min(a.panel.index / across, lines.saturating_sub(1))
     let held = a.focus_line - std.num.min(before, a.focus_line)
@@ -709,8 +711,9 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
                             let click: Msg = if i.kind is "Movie" | "Series" | "Episode" && a.grid_details() {
                                 .Card { id: i.id.clone(), grid: group, index: n }
                             } else { .Show(i.id.clone()) }
-                            enter_opens(a, open, click, mut v)
+                            if !pending { enter_opens(a, open, click, mut v) }
                             v.button_box("open", i.title, .Fill, .Fill, clear, move click)
+                            if pending { v.describe(ui.DISABLED, "") }
                             v.col("over", ui.Box { gap: 4.0 }) { mut v =>
                                 face_of(a, i, grid, if here { faces[1] } else if hot { faces[2] } else { faces[0] }, t, mut v)
                             }
