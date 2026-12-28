@@ -39,8 +39,11 @@ packages() {
   for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
   [ -z "$missing" ] && return
   if [ -n "${PEEBEE_CI:-}" ] && [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP/packages" ]; then
+    # APT otherwise prefers the runner's mirrors even for the same version of a local package.
+    : > "$RUNNER_TEMP/packages.list"
     # shellcheck disable=SC2086
-    install_packages --no-install-recommends "$RUNNER_TEMP"/packages/*.deb $missing && return
+    install_packages --no-install-recommends -o "Dir::Etc::sourcelist=$RUNNER_TEMP/packages.list" \
+      -o Dir::Etc::sourceparts=- "$RUNNER_TEMP"/packages/*.deb $missing && return
     echo "runner packages differ, fetching from Ubuntu"
   fi
   echo "updating package lists"
