@@ -200,7 +200,7 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let waiting = !tell && a.expects(.Reports)
     let label = if v.width() < NARROW { FEEDBACK } else { BUTTON }
     let right = HIT + (if tell || waiting { button_width(mut v, label) + BESIDE } else { 0.0 })
-    let base = LOGO + 1.0 + BESIDE
+    let base = LOGO
     let libs = base
     for name in names { libs += button_width(mut v, name) + BESIDE }
     let inline = width - 2.0 * (std.num.max(libs, right) + BESIDE)
@@ -212,15 +212,16 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     if filtered { v.key(.Escape, ui.Mods {}, if a.choices == .Closed { .Back } else { .Choices(.Closed) }) }
     v.row("top", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
         v.row("left", ui.Box { w: .Fill, gap: BESIDE, align: .Center }) { mut v =>
-            if filtered || !a.search.value.is_empty() {
-                v.stack("logo-home", ui.Box { w: .Fixed(LOGO), h: .Fixed(LOGO) }) { mut v =>
+            v.stack("logo-home", ui.Box { w: .Fixed(LOGO), h: .Fixed(LOGO) }) { mut v =>
+                if filtered || !a.search.value.is_empty() {
                     v.button_box("open", if filtered { "Back" } else { "Home" }, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: LOGO * 0.223 }), if filtered { .Back } else { .StopSearching })
-                    logo(a, mut v, "logo", LOGO)
                 }
-            } else { logo(a, mut v, "logo", LOGO) }
-            // The logo says where one is, and this says it to who can't see that.
-            v.text_box("title", if a.screen() is .Library { name, .. } { name } else { "Home" }, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
-            v.describe(0, HEADING)
+                logo(a, mut v, "logo", LOGO)
+                if !filtered {
+                    v.text_box("title", "Home", .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+                    v.describe(0, HEADING)
+                }
+            }
             if fits && !names.is_empty() { libraries(a, names, beside, mut v) }
         }
         if roomy { search_box(a, search, t, mut v) }
