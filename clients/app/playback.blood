@@ -110,9 +110,11 @@ fn track_name(t: view std.json.Value) -> str {
     if name.is_empty() { "Track ${number(t, "Index")}" } else { name }
 }
 
+fn Player.can_resize(p: Player) -> bool { p.tracks.any({ t => !t.url.is_empty() }) }
+
 fn Player.menu_id(p: Player) -> ui.Id {
-    let name = match p.choosing { .Sound => "Audio", .Subtitles => "Subtitles", .Speed => "Speed", _ => return ui.Id.none() }
-    ui.key("player").child("over").child("between").child("middle").child("menu").child(name)
+    let name = match p.choosing { .Sound => "Audio", .Subtitles => "Subtitles", .Sizes => "Subtitle size", .Speed => "Speed", _ => return ui.Id.none() }
+    screen_key("player").child("over").child("between").child("middle").child("menu").child(name)
 }
 
 /// A long track list opens on the current choice, then leaves scrolling to the viewer.
@@ -124,6 +126,7 @@ fn App.reveal_choice(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let n = match p.choosing {
         .Subtitles => if p.track is .Some(i) { i + 1 } else { 0u64 }
         .Sound => p.tongues.find_index({ t => t.index == p.tongue }) ?? 0
+        .Sizes => size_index(p.caption_size)
         .Speed => (a.likes.speed * 4.0 - 2.0).to_u64()
         _ => return false
     }
@@ -147,7 +150,12 @@ fn player_menu(a: App, mut v: ui.View<Msg>) {
                 let name = if duplicate { "${t.name} · Track ${t.index}" } else { t.name.clone() }
                 choices.push((name, p.track == .Some(n), .Subtitle(.Some(n))))
             }
+            if p.can_resize() { choices.push(("Subtitle size · ${p.caption_size}%", false, .CaptionSizes)) }
             "Subtitles"
+        }
+        .Sizes => {
+            for size in SIZES { choices.push(("$size%", p.caption_size == size, .CaptionSize(size))) }
+            "Subtitle size"
         }
         .Sound => {
             for t in p.tongues {
@@ -169,7 +177,7 @@ fn player_menu(a: App, mut v: ui.View<Msg>) {
     let wide = std.num.min(player_room(v.width()), if p.choosing == .Speed { 240.0 } else { 392.0 })
     let compact = v.height() < SHORT_PLAYER
     let height = if compact { TALL } else { HIT }
-    let captions = if p.line.is_empty() || p.captions_in_bar(v.width(), v.height()) { 0.0 } else { CAPTION * p.line.split("\n").len().to_f32() }
+    let captions = if p.line.is_empty() || p.captions_in_bar(v.width(), v.height()) { 0.0 } else { p.caption_height(compact) * p.line.split("\n").len().to_f32() }
     let available = v.height() - a.controls_height(v.width()) - captions - (if compact { 108.0 } else { 204.0 })
     let rows = std.num.max(height, std.num.min(available, choices.len().to_f32() * (height + 4.0) - 4.0))
     let panel = v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.96)), border: .Some(look().border), border_w: 1.0, radius: 16.0 })

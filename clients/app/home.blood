@@ -21,7 +21,7 @@ const EVERYTHING: str = ""
 const FIRST: u64 = 240
 
 /// What is in home's list, and in it the grid of everything.
-fn in_rows() -> ui.Id { ui.key("home").child("rows").child("in") }
+fn in_rows() -> ui.Id { screen_key("home").child("rows").child("in") }
 fn all_of_it() -> ui.Id { in_rows().child("all").child("films") }
 
 fn App.home_shortcut(mut a: App, search: bool) {
@@ -90,8 +90,9 @@ fn wide_across(width: f32) -> (u64, f32) {
     let n = std.num.max(((room + GAP) / (WIDE_MIN + GAP)).to_u64(), 1)
     (n, ((room + GAP) / n.to_f32() - GAP).floor())
 }
-/// Two lines of them, or three on a phone, until all are asked for.
-fn App.going_shown(a: App, across: u64) -> u64 { if a.more { std.u64.MAX } else { across * (if across == 1 { 3u64 } else { 2u64 }) } }
+fn App.resume_start(a: App, count: u64, across: u64) -> u64 {
+    std.num.min(a.resume_from, count.saturating_sub(across))
+}
 
 /// The lines of controls in home's list, and how many come before those of everything.
 fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
@@ -102,18 +103,21 @@ fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
         return (out, 0)
     }
     let all = a.going_on()
-    let shown = std.num.min(all.len(), a.going_shown(a.wide))
-    for from in 0..(shown + a.wide - 1) / a.wide {
+    let start = a.resume_start(all.len(), a.wide)
+    if all.len() > a.wide {
+        let head = rows.child("resume").child("head")
+        out.push([head.child("prev").child("open"), head.child("next").child("open")])
+    }
+    if !all.is_empty() {
         let (plays, names): (Vec<ui.Id>, Vec<ui.Id>) = ([], [])
-        for n in from * a.wide..std.num.min((from + 1) * a.wide, shown) {
-            let card = rows.child("resume").child("cards").index(from).child(all[n].key())
+        for n in start..std.num.min(start + a.wide, all.len()) {
+            let card = rows.child("resume").child("cards").child(all[n].key())
             plays.push(card.child("play").child("open"))
             names.push(card.child("name").child("open"))
         }
         out.push(plays)
         out.push(names)
     }
-    if shown < all.len() { out.push([rows.child("resume").child("more")]) }
     let latest = rows.child("latest")
     if a.shelf("latest") is .Some(s) && s.items.len() > a.across { out.push([latest.child("head").child("more-latest").child("open")]) }
     a.lines_of("latest", latest.child("cards"), if a.more_latest { std.u64.MAX } else { a.across }, mut out)
@@ -124,6 +128,17 @@ fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
     let before = out.len()
     a.lines_of("all", all_of_it(), std.u64.MAX, mut out)
     (out, before)
+}
+
+/// A brief lift as the grid changes, with the header fixed in place.
+fn filter_transition(a: App, mut v: ui.View<Msg>) -> ui.StyleId {
+    let moving = 0.0f32
+    for view in a.views {
+        if !(view.kind is "movies" | "tvshows") { continue }
+        let active: f32 = if a.screen() is .Library { id, .. } && id == view.id { 1.0 } else { 0.0 }
+        moving = std.num.max(moving, (active - v.spring("filter-${view.id}", active, ui.motion.SWIFT)).abs())
+    }
+    v.style(ui.Style { opacity: 1.0 - 0.35 * moving, pad: ui.Insets { top: 10.0 * moving, specified: true } })
 }
 
 fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
@@ -179,35 +194,40 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let tell = a.reports()
     // While the server decides, leave room for the button. It would appear under a press on Search.
     let waiting = !tell && a.expects(.Reports)
-    let right = HIT + (if tell || waiting { button_width(mut v, BUTTON) + BESIDE } else { 0.0 })
-    // Search sits beside the logo whenever it has at least 150 points. Only wrap whole buttons.
-    let room = width - LOGO - 1.0 - right - 4.0 * BESIDE
-    let roomy = room >= 150.0
-    let libs: f32 = 0.0
+    let label = if v.width() < NARROW { FEEDBACK } else { BUTTON }
+    let right = HIT + (if tell || waiting { button_width(mut v, label) + BESIDE } else { 0.0 })
+    let base = LOGO + 1.0 + BESIDE
+    let libs = base
     for name in names { libs += button_width(mut v, name) + BESIDE }
-    let fits = room >= libs + 168.0
-    let search = std.num.min(220.0, room - (if fits { libs } else { 0.0 }))
-    let beside = room - search - BESIDE
+    let inline = width - 2.0 * (std.num.max(libs, right) + BESIDE)
+    let search = std.num.min(280.0, if inline >= 150.0 { inline } else { width - 2.0 * (std.num.max(right, base) + BESIDE) })
+    let roomy = search >= 150.0
+    let beside = if roomy { (width - search) / 2.0 - BESIDE } else { width - right - BESIDE }
+    let fits = libs <= beside
+    let filtered = a.screen() is .Library { .. }
+    if filtered { v.key(.Escape, ui.Mods {}, if a.choices == .Closed { .Back } else { .Choices(.Closed) }) }
     v.row("top", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
-        if !a.search.value.is_empty() {
-            v.stack("logo-home", ui.Box { w: .Fixed(LOGO), h: .Fixed(LOGO) }) { mut v =>
-                v.button_box("open", "Home", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: LOGO * 0.223 }), .StopSearching)
-                logo(a, mut v, "logo", LOGO)
-            }
-        } else { logo(a, mut v, "logo", LOGO) }
-        // The logo says where one is, and this says it to who can't see that.
-        v.text_box("title", "Home", .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
-        v.describe(0, HEADING)
-        if fits && !names.is_empty() { libraries(a, names, beside, mut v) }
-        v.space()
-        if roomy { search_box(a, search, t, mut v) }
-        if tell { short_button(mut v, "tell", BUTTON, FEEDBACK, .WriteReport) }
-        else if waiting {
-            let label = if v.width() < NARROW { FEEDBACK } else { BUTTON }
-            let w = button_width(mut v, label)
-            v.spacer("waiting", .Fixed(w), .Fixed(TALL))
+        v.row("left", ui.Box { w: .Fill, gap: BESIDE, align: .Center }) { mut v =>
+            if filtered || !a.search.value.is_empty() {
+                v.stack("logo-home", ui.Box { w: .Fixed(LOGO), h: .Fixed(LOGO) }) { mut v =>
+                    v.button_box("open", if filtered { "Back" } else { "Home" }, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: LOGO * 0.223 }), if filtered { .Back } else { .StopSearching })
+                    logo(a, mut v, "logo", LOGO)
+                }
+            } else { logo(a, mut v, "logo", LOGO) }
+            // The logo says where one is, and this says it to who can't see that.
+            v.text_box("title", if a.screen() is .Library { name, .. } { name } else { "Home" }, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+            v.describe(0, HEADING)
+            if fits && !names.is_empty() { libraries(a, names, beside, mut v) }
         }
-        settings_button(a, mut v)
+        if roomy { search_box(a, search, t, mut v) }
+        v.row("right", ui.Box { w: if roomy { .Fill } else { .Hug }, gap: BESIDE, align: .Center, justify: .End }) { mut v =>
+            if tell { short_button(mut v, "tell", BUTTON, FEEDBACK, .WriteReport) }
+            else if waiting {
+                let w = button_width(mut v, label)
+                v.spacer("waiting", .Fixed(w), .Fixed(TALL))
+            }
+            settings_button(a, mut v)
+        }
     }
     if !roomy { search_box(a, width, t, mut v) }
     if !fits && !names.is_empty() { libraries(a, names, width, mut v) }
@@ -218,7 +238,12 @@ fn libraries(a: App, names: Vec<str>, room: f32, mut v: ui.View<Msg>) {
     v.col("views", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
         for n in 0..lines.len() {
             v.row_ix(n, ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
-                for i in lines[n].0..lines[n].1 { named_button(mut v, a.views[i].id, a.views[i].name, room, .Open(i)) }
+                for i in lines[n].0..lines[n].1 {
+                    let view = a.views[i]
+                    let selected = a.screen() is .Library { id, .. } && id == view.id
+                    let w = std.num.min(button_width(mut v, view.name), room)
+                    action_face(mut v, view.id, view.name, view.name, if selected { "Selected" } else { "" }, .Fixed(w), TALL, if selected { .Chosen } else { .Quiet }, .Open(i))
+                }
             }
         }
     }
@@ -263,7 +288,7 @@ fn search_box(a: App, wide: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     if has_text { v.key(.Escape, ui.Mods {}, .StopSearching) }
 }
 fn App.searching(a: App) -> bool {
-    let home = ui.key("home")
+    let home = screen_key("home")
     a.here == home.child("search-box").child("search") || a.here == home.child("top").child("search-box").child("search")
 }
 
@@ -286,7 +311,7 @@ fn no_libraries(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
 
 /// What home has below its top: what was found, or the rows that have something in them, and everything.
 fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
-    v.scroll("rows", ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: 28.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+    v.scroll("rows", ui.Box { h: .Fill, style: filter_transition(a, mut v) }) { mut v => v.col("in", ui.Box { gap: 28.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
         let term = a.search.value.trim()
         if !term.is_empty() {
             if a.found_for != term {
@@ -339,17 +364,38 @@ fn going_on(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let all = a.going_on()
     if all.is_empty() { return }
     let (across, w) = wide_across(v.width())
-    let shown = std.num.min(all.len(), a.going_shown(across))
+    let start = a.resume_start(all.len(), across)
     v.col("resume", ui.Box { gap: 12.0 }) { mut v =>
-        heading(mut v, "title", "Continue watching")
-        v.col("cards", ui.Box { gap: GAP }) { mut v =>
-            for line in 0..(shown + across - 1) / across {
-                v.row_ix(line, ui.Box { gap: GAP }) { mut v =>
-                    for n in line * across..std.num.min((line + 1) * across, shown) { going_card(a, all[n], w, t, mut v) }
-                }
+        v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            let font = if v.width() < 360.0 { ui.Font.sized(17.0, ui.FACE_BOLD) } else { TITLE_FONT }
+            say(mut v, "title", "Continue watching", ui.Style { font, color: .Some(t.text) })
+            v.describe(0, HEADING)
+            if all.len() > across {
+                v.space()
+                let last = all.len() - across
+                carousel_button(mut v, "prev", "Previous titles", "‹", start.saturating_sub(across), start > 0)
+                carousel_button(mut v, "next", "Next titles", "›", std.num.min(last, start + across), start < last)
             }
         }
-        if shown < all.len() { button(mut v, "more", "Show all ${all.len()}", .MoreToGoOn) }
+        v.row("cards", ui.Box { gap: GAP }) { mut v =>
+            for n in start..std.num.min(start + across, all.len()) { going_card(a, all[n], w, t, mut v) }
+        }
+    }
+}
+
+fn carousel_button(mut v: ui.View<Msg>, key: str, label: str, mark: str, to: u64, enabled: bool) {
+    let t = look()
+    let style = v.style(ui.Style {
+        bg: .Some(t.surface), hover_bg: .Some(if enabled { paint(PLATE) } else { t.surface })
+        color: .Some(ui.Color.clear()), corners: .Circle, focus_for: v.scope_id().child(key).child("open")
+    })
+    v.stack(key, ui.Box { w: .Fixed(TALL), h: .Fixed(TALL) }) { mut v =>
+        v.button_box("open", label, .Fill, .Fill, style, .ResumePage(to))
+        if !enabled { v.describe(ui.DISABLED, "") }
+        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            say(mut v, "mark", mark, ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(if enabled { t.text } else { t.subtle }) })
+            v.decorative()
+        }
     }
 }
 
@@ -364,10 +410,14 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             let face = card_face(here, hot, t, mut v)
             v.button_box("open", "${if i.position > 0 { "Resume" } else { "Play" }} ${i.title}", .Fill, .Fill, face, .Play { id: i.id.clone(), from: i.position })
             let inset: f32 = if here { FRAME } else if hot { 2.0 } else { 0.0 }
-            wide_picture(a, i, w - 2.0 * inset, h - 2.0 * inset, t, mut v)
-            v.col("over", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0), gap: 10.0 }) { mut v =>
-                play_sign(a, 40.0, i.position > 0, mut v)
-                if i.position > 0 && i.ticks > 0 { progress(a, w - 24.0, std.num.min(i.position.to_f32() / i.ticks.to_f32(), 1.0), t, mut v) }
+            wide_picture(a, i, w - 2.0 * inset, h - 2.0 * inset, hot || here, t, mut v)
+            if hot || here {
+                v.col("over", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => play_sign(a, 48.0, i.position > 0, mut v) }
+            }
+            if i.position > 0 && i.ticks > 0 {
+                v.col("bar", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0) }) { mut v =>
+                    progress(a, w - 24.0, std.num.min(i.position.to_f32() / i.ticks.to_f32(), 1.0), t, mut v)
+                }
             }
         }
         v.stack("name", ui.Box { h: .Fixed(UNDER_H) }) { mut v =>
@@ -397,9 +447,9 @@ fn going_words(i: Item) -> str {
 }
 
 /// Fill the card with the wide picture. Until it arrives, show the title.
-fn wide_picture(a: App, i: Item, w: f32, h: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+fn wide_picture(a: App, i: Item, w: f32, h: f32, playing: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-        if poster(a, i.glimpse(), w, h, mut v) { return }
+        if poster(a, i.glimpse(), w, h, mut v) || playing { return }
         let font = ui.Font.aligned(18.0, ui.FACE_SEMIBOLD, .Center)
         let words = wrap(mut v, if i.series.is_empty() { i.title.clone() } else { i.series.clone() }, font, w - 40.0, 3)
         for n in 0..words.len() {

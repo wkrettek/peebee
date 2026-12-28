@@ -223,7 +223,7 @@ fn Round.play(mut r: Round) -> str needs { std.sys.Stdio } {
                 } else if r.one_in(8) && a.screen() is .Home {
                     let words = r.pick(["red", " ", "%", "é", "a&b=c"])
                     r.tell("search $words")
-                    w.input_with(mut a, .Focus { id: ui.key("home").child("search-box").child("search") }, peebee.app.draw, peebee.app.on)
+                    w.input_with(mut a, .Focus { id: ui.key("window").child("home").child("search-box").child("search") }, peebee.app.draw, peebee.app.on)
                     w.input_with(mut a, .Commit { text: words }, peebee.app.draw, peebee.app.on)
                 } else {
                     let m = r.press()

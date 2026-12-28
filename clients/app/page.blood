@@ -10,7 +10,7 @@ const ABOVE: f32 = 420.0
 /// From this width on, an episode's picture is as large as that.
 const WIDE: f32 = 720.0
 
-fn page_list() -> ui.Id { ui.key("page").child("over").child("episodes") }
+fn page_list() -> ui.Id { screen_key("page").child("over").child("episodes") }
 
 fn page_of(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     if a.item(id) is .Some(i) { return details(a, i, t, mut v) }

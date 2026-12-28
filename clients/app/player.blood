@@ -53,6 +53,7 @@ pub struct Likes {
     /// Preferred track languages. Empty follows the server and "off" disables subtitles.
     pub audio: str = ""
     pub subtitles: str = ""
+    pub caption_size: i64 = 100
     pub skip: i64 = 10
     pub autoplay: bool = true
     /// How many bits a second a film may take, or 0 for any number.
@@ -92,7 +93,7 @@ fn App.next_decoding(mut a: App) {
 
 /// Which list is up in the player.
 @derive(Copy, Eq)
-pub enum Choosing { Nothing, Sound, Quality, Subtitles, Speed, Shortcuts }
+pub enum Choosing { Nothing, Sound, Quality, Subtitles, Sizes, Speed, Shortcuts }
 
 /// What there is to choose from, in bits a second.
 const QUALITIES: [i64; 7] = [20_000_000, 10_000_000, 6_000_000, 4_000_000, 2_000_000, 1_000_000, 420_000]
@@ -172,6 +173,7 @@ pub struct Player {
     cues: Vec<Cue> = []
     /// The subtitle on screen now.
     pub line: str = ""
+    pub caption_size: i64 = 100
     /// Where the line next changes, as the host was asked to report.
     alert: f64 = -1.0
     /// The host's picture of the film, and its size, if it draws one.
@@ -229,7 +231,7 @@ fn App.play(mut a: App, item: str, from: f64) {
 fn App.open_film(mut a: App, i: Item, from: f64) {
     let song = a.music && i.kind == "Audio"
     a.player = Player {
-        open: true, item: i.id.clone(), title: i.title.clone(), song
+        open: true, caption_size: a.likes.caption_size, item: i.id.clone(), title: i.title.clone(), song
         length: i.ticks.to_f64() / 10000000.0, at: from, told_at: from, awake: from + STAY
         before: if from == 0.0 { i.to_lose("Started from the beginning.") } else { .None }
     }
@@ -979,7 +981,7 @@ fn stream_of(tongues: Vec<Tongue>, index: i64) -> i64 {
 fn Player.choose(mut p: Player, what: Choosing) {
     p.stalls = Stalls {}
     p.choosing = if p.choosing == what { .Nothing } else { what }
-    p.reveal = p.choosing is .Subtitles | .Speed | .Sound
+    p.reveal = p.choosing is .Subtitles | .Sizes | .Speed | .Sound
 }
 
 /// Goes on in another quality, from where the film is. The next films have it too.
@@ -1234,7 +1236,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.key(.Char { ch: ',' }, ui.Mods {}, .Jump(p.at - 1.0 / p.fps))
         v.key(.Char { ch: '.' }, ui.Mods {}, .Jump(p.at + 1.0 / p.fps))
     }
-    if a.host.loud && !(p.choosing is .Subtitles | .Speed | .Sound) {
+    if a.host.loud && !(p.choosing is .Subtitles | .Sizes | .Speed | .Sound) {
         v.key(.Up, ui.Mods {}, .Louder(LOUDER))
         v.key(.Down, ui.Mods {}, .Louder(-LOUDER))
     }
@@ -1247,7 +1249,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'k' - up }, ui.Mods {}, .Toggle)
         v.key(.Char { ch: 'j' - up }, ui.Mods {}, .Skip(-skip))
         v.key(.Char { ch: 'l' - up }, ui.Mods {}, .Skip(skip))
-        if !p.song { v.key(.Char { ch: 'c' - up }, ui.Mods {}, .Subtitles) }
+        if !p.song { v.key(.Char { ch: 'c' - up }, ui.Mods {}, if p.tracks.len() == 1 { .Subtitle(if p.track.is_some() { .None } else { .Some(0) }) } else { .Subtitles }) }
         if a.host.loud { v.key(.Char { ch: 'm' - up }, ui.Mods {}, .Mute) }
         if a.host.windowed { v.key(.Char { ch: 'f' - up }, ui.Mods {}, .FullScreen) }
     }
@@ -1274,7 +1276,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 if p.offering() && !offer_in_bar(v.width(), v.height()) {
                     // Leave room for two lines even between cues. A subtitle ending mustn't move the button.
                     let small = v.height() < SHORT_PLAYER
-                    let line = if small { 33.0 } else { CAPTION }
+                    let line = p.caption_height(small)
                     let below = (if small { 12.0 } else { SIDE + 12.0 }) + (if p.track.is_some() { 2.0 * line } else { 0.0 })
                     v.col("offer", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
                         offer_quality(p, mut v)
@@ -1334,11 +1336,11 @@ fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         }
         if !p.line.is_empty() && !p.captions_in_bar(v.width(), v.height()) {
             let lines = p.line.split("\n")
-            let size = caption_size(mut v, lines, player_room(v.width()) - 20.0, if compact { 18.0 } else { 24.0 })
+            let size = caption_size(mut v, lines, player_room(v.width()) - 20.0, p.caption_points(compact))
             for i in 0..lines.len() { on_black(mut v, "line$i", lines[i], size) }
         }
         if !p.failed { match p.choosing {
-            .Sound | .Subtitles | .Speed => player_menu(a, mut v)
+            .Sound | .Subtitles | .Sizes | .Speed => player_menu(a, mut v)
             .Quality => qualities(a, mut v)
             .Shortcuts => shortcuts(a, mut v)
             .Nothing => {}
@@ -1346,8 +1348,14 @@ fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-/// One line of subtitles including the gap above it.
-const CAPTION: f32 = 48.0
+fn Player.caption_points(p: Player, compact: bool) -> f32 {
+    p.caption_size.to_f32() / 100.0 * (if compact { 18.0 } else { 24.0 })
+}
+
+fn Player.caption_height(p: Player, compact: bool) -> f32 {
+    (p.caption_points(compact) * 1.25).ceil() + (if compact { 10.0 } else { 18.0 })
+}
+
 const SHORT_PLAYER: f32 = 500.0
 
 /// Keep the same type on both lines. A wide cue shouldn't grow another row into the buttons.
@@ -1621,7 +1629,7 @@ fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let each = p.across * p.down
     let picture = if p.count > 0 { p.picture(n / each) } else { Option<u32>.None }
     // On a short phone reserve room for the title, controls, time stamp and any captions.
-    let captions = if a.player.line.is_empty() { 0.0 } else { CAPTION * a.player.line.split("\n").len().to_f32() }
+    let captions = if a.player.line.is_empty() { 0.0 } else { a.player.caption_height(v.height() < SHORT_PLAYER) * a.player.line.split("\n").len().to_f32() }
     let high = std.num.max(44.0, v.height() - 128.0 - captions - a.controls_height(v.width()))
     let w = if picture is .Some(_) {
         let fit = high * p.w.to_f32() / std.num.max(p.h.to_f32(), 1.0)

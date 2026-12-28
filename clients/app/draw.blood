@@ -1,13 +1,21 @@
 namespace peebee.app
 
+fn screen_key(name: str) -> ui.Id { ui.key("window").child(name) }
+
 pub fn draw(a: App, mut v: ui.View<Msg>) {
+    v.stack("window", ui.Box.fill()) { mut v =>
+        content(a, mut v)
+        if a.report.open { report(a, look(), mut v) }
+    }
+}
+
+fn content(a: App, mut v: ui.View<Msg>) {
     let t = look()
     let page = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
     if a.servers.open { return choose_server(a, t, page, mut v) }
-    if a.report.open { return report(a, t, page, mut v) }
     if a.reports() { v.key(.F { n: 8 }, ui.Mods {}, .WriteReport) }
     if a.password.open { return password_form(a, t, page, mut v) }
-    list_keys(a, mut v)
+    if !a.report.open { list_keys(a, mut v) }
     match a.screen() {
         .SignIn => sign_in(a, t, page, mut v)
         .Home => home(a, t, page, mut v)
@@ -218,6 +226,13 @@ pub fn wrap(mut v: ui.View<Msg>, words: str, font: ui.Font, room: f32, most: u64
 /// What went wrong, if anything, with a way to try again when that could help.
 pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     if a.note.is_empty() { return }
+    if a.restoring && a.away && (a.note == "Can't reach the server" || a.note.starts_with("Server error (5")) {
+        if a.views.is_empty() {
+            quiet(mut v, "connecting", "Connecting…", t)
+            v.describe(0, STATUS)
+        }
+        return
+    }
     v.row("note", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         // Something that is still going on isn't a fault.
         say(mut v, "words", a.note, ui.Style { color: .Some(if a.note.ends_with("…") { t.muted } else { t.accent }) })
@@ -251,7 +266,7 @@ fn App.busy_first(a: App) -> bool { a.found.len() > 2 || a.near.len() > 2 }
 const FORM_W: f32 = 360.0
 
 fn App.sign_in_list(a: App) -> ui.Id {
-    if a.asks_server() { ui.key("login").child("sign-in") } else { ui.key("sign-in") }
+    if a.asks_server() { screen_key("login").child("sign-in") } else { screen_key("sign-in") }
 }
 
 fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {

@@ -229,7 +229,7 @@ fn App.make_list(mut a: App) {
     a.ask(.MadeList, "POST", "/Playlists", std.json.encode<NewList>(NewList { name, ids: [a.sorting.clone()], user: a.me.user.clone(), open: !a.only_mine }))
 }
 
-fn new_list_box() -> ui.Id { ui.key("in-lists").child("form").child("name") }
+fn new_list_box() -> ui.Id { screen_key("in-lists").child("form").child("name") }
 
 fn in_lists(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("in-lists", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: page }) { mut v =>

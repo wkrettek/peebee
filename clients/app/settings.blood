@@ -2,7 +2,7 @@
 namespace peebee.app
 
 @derive(Eq)
-pub enum Preference { Quality(i64), Audio(str), Subtitles(str), Skip(i64) }
+pub enum Preference { Quality(i64), Audio(str), Subtitles(str), CaptionSize(i64), Skip(i64) }
 
 fn App.has_downloads(a: App) -> bool {
     if a.bag.is_empty() { return false }
@@ -22,11 +22,19 @@ const LANGUAGES: [(str, str); 18] = [
     ("swe", "Swedish"), ("tur", "Turkish")
 ]
 
+const SIZES: [i64; 4] = [75, 100, 125, 150]
+
+fn size_index(size: i64) -> u64 {
+    for i in 0..SIZES.len() { if SIZES[i] == size { return i } }
+    1
+}
+
 fn Preference.title(p: Preference) -> str {
     match p {
         .Quality(_) => "Streaming quality"
         .Audio(_) => "Audio language"
         .Subtitles(_) => "Subtitle language"
+        .CaptionSize(_) => "Subtitle size"
         .Skip(_) => "Skip interval"
     }
 }
@@ -34,6 +42,7 @@ fn Preference.title(p: Preference) -> str {
 fn Preference.label(p: Preference) -> str {
     match p {
         .Quality(rate) => rate_name(rate)
+        .CaptionSize(size) => "$size%"
         .Skip(seconds) => "$seconds seconds"
         .Audio(code) | .Subtitles(code) => {
             if code == "off" { return "Off" }
@@ -50,6 +59,7 @@ fn Preference.options(p: Preference) -> Vec<Preference> {
             choices.push(.Quality(0))
             for rate in QUALITIES { choices.push(.Quality(rate)) }
         }
+        .CaptionSize(_) => for size in SIZES { choices.push(.CaptionSize(size)) }
         .Skip(_) => for seconds in [10i64, 15, 30] { choices.push(.Skip(seconds)) }
         .Audio(_) | .Subtitles(_) => {
             if p is .Subtitles(_) { choices.push(.Subtitles("off")) }
@@ -66,6 +76,7 @@ fn App.prefer(mut a: App, move p: Preference) {
         .Quality(rate) => a.likes.quality = rate
         .Audio(code) => a.likes.audio = move code
         .Subtitles(code) => a.likes.subtitles = move code
+        .CaptionSize(size) => a.likes.caption_size = size
         .Skip(seconds) => a.likes.skip = seconds
     }
     a.preference = .None
@@ -111,7 +122,7 @@ fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 door(mut v, "plugins", "Plugins", "", "", t, .OpenPlugins)
             }
             settings_heading(mut v, "playback", "Playback", "", t)
-            for (key, p) in [("quality", Preference.Quality(a.likes.quality)), ("audio", Preference.Audio(a.likes.audio.clone())), ("subtitles", Preference.Subtitles(a.likes.subtitles.clone())), ("skip", Preference.Skip(a.likes.skip))] {
+            for (key, p) in [("quality", Preference.Quality(a.likes.quality)), ("audio", Preference.Audio(a.likes.audio.clone())), ("subtitles", Preference.Subtitles(a.likes.subtitles.clone())), ("caption-size", Preference.CaptionSize(a.likes.caption_size)), ("skip", Preference.Skip(a.likes.skip))] {
                 door(mut v, key, p.title(), p.label(), "", t, .EditPreference(p.clone()))
             }
             tick(mut v, "pref-autoplay", "Play next episode automatically", a.likes.autoplay, t, .Autoplay)

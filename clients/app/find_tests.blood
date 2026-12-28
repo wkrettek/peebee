@@ -264,3 +264,19 @@ test "saved servers appear before discovery and exclude their nearby addresses" 
     b.inspected("http://nas:8098", 0, "")
     assert b.other_servers().len() == 2
 }
+
+test "when restoring, connection failures get a grace period" {
+    let a = lone(SAVED)
+    answer(mut a, [])
+    answer(mut a, [])
+    assert a.misses() && a.screen() is .Home && a.signed_in()
+    let before = screen_of(a)
+    assert before.contains("status Connecting…") && !before.contains("button Try again")
+    let early = a.clone()
+    early.hear(.Awake { id: WAKE_BACK })
+    for _ in 0..2 { answer(mut early, [("http://nas:8096", "aa", "den")]) }
+    early.hear(.Awake { id: WAKE_START })
+    assert early.note.is_empty() && early.signed_in() && early.trusts()
+    a.hear(.Awake { id: WAKE_START })
+    assert screen_of(a).contains("button Try again")
+}

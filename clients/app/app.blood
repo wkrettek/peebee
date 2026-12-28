@@ -13,7 +13,7 @@ pub enum Do {
     /// the same server, so the connection should stay open for it.
     Fetch { id: u64, method: str, url: str, auth: str, body: str, within: u64 = 0, keep: bool = false }
     /// Answer with [[Event.Awake]] and the same `id` in `after` milliseconds, but not while nobody can see the app: then when
-    /// they can again. It replaces an earlier one with that `id`, which is below 2.
+    /// they can again. It replaces an earlier one with that `id`, which is below 4.
     Wake { id: u64, after: u64 }
     /// Open the socket at `url`, and answer each message with [[Event.Told]] and its end with [[Event.Deaf]]. Say something at least
     /// every half a minute, as Jellyfin wants it. It replaces the one before, of which nothing more may be told. An empty
@@ -375,8 +375,8 @@ pub enum Msg {
     Only(Only)
     /// Shows the genres from this line on.
     MoreGenres(u64)
-    /// Shows all that can be gone on with.
-    MoreToGoOn
+    /// First title in Continue watching.
+    ResumePage(u64)
     /// Turns a flag of an item over.
     Flip { id: str, what: Flag }
     /// Brings back the place in a film that the last press lost.
@@ -396,7 +396,7 @@ pub enum Msg {
     /// The slider is held at this place.
     Drag { to: f64, dot: f64 }
     Undrag
-    Subtitles, Subtitle(Option<u64>)
+    Subtitles, Subtitle(Option<u64>), CaptionSizes, CaptionSize(i64)
     Speeds, Speed(f64), Shortcuts
     /// The list of the film's sounds, there and gone again, and one of it by its number at the server.
     Sounds
@@ -471,6 +471,7 @@ pub struct App {
     failed: Vec<Waiting> = []
     /// Whether some of them never got to the server, how often the server was asked since whether it is back, and whether
     /// it is about to be asked again. See `find.blood`.
+    restoring: bool = false
     away: bool = false, tries: u64 = 0, dozing: bool = false
     /// Whether something came while a film was open that the page below has to ask about.
     missed: bool = false
@@ -499,8 +500,8 @@ pub struct App {
     from: u64 = 0, upto: u64 = 8
     /// How many cards fit side by side and the width of the picture to ask for.
     across: u64 = 1, card_w: f32 = CARD_W
-    /// The same for the wide pictures on home, and whether all of those are shown.
-    wide: u64 = 1, more: bool = false
+    /// The same for the wide pictures on home, and the first one shown.
+    wide: u64 = 1, resume_from: u64 = 0
     /// Set while the list has to go to its end once all films are in.
     to_end: bool = false
     pub player: Player = Player {}
@@ -585,6 +586,10 @@ pub fn App.start(move host: Host) -> App {
         // The web client knows its server, so it can see at once whether anyone has set it up.
         if a.asks_server() { a.open_servers() } else { a.ask_about() }
     }
+    if a.signed_in() {
+        a.restoring = true
+        a.todo.push(.Wake { id: WAKE_START, after: 2000 })
+    }
     a
 }
 
@@ -607,7 +612,7 @@ pub fn App.hear(mut a: App, move e: Event) {
     a.moved = true
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
-        .Awake { id } => if id == WAKE_NEXT { a.count_down() } else if id == WAKE_NEWS { a.rested() } else { a.awake() }
+        .Awake { id } => if id == WAKE_START { a.restoring = false } else if id == WAKE_NEXT { a.count_down() } else if id == WAKE_NEWS { a.rested() } else { a.awake() }
         .Told { text } => a.told(text)
         .Deaf => a.deaf()
         .Recalled { folder, key, path, text: kept } => a.recalled(folder, key, path, kept)
@@ -791,13 +796,14 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
         .Welcome => [("name", a.name.value.is_empty()), ("password", a.pass.value.is_empty()), ("again", a.again.value.is_empty())]
         _ => []
     }
-    let page = if a.screen() is .Welcome { ui.key("welcome") } else { a.sign_in_list() }
+    let page = if a.screen() is .Welcome { screen_key("welcome") } else { a.sign_in_list() }
     let form = page.child("in").child("form")
     for (key, empty) in boxes { if empty { return .Some(form.child(key)) } }
     .None
 }
 
 fn App.reset_account(mut a: App, note: str, keep_near: bool) {
+    a.restoring = false
     a.preference = .None
     a.confirming_out = false
     // What was on its way goes on when they are back.
@@ -860,7 +866,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.invite = Invite {}
     a.report = Complaint {}
     a.ours = false
-    a.more = false
+    a.resume_from = 0
     a.to_end = false
     a.first = false
     a.finding = false
@@ -1220,6 +1226,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     }
     match move msg {
         .SwitchServer => if a.asks_server() { a.open_servers() }
+        .Back if a.report.open => a.close_report()
         .Back if a.servers.open => {
             if !a.servers.removing.is_empty() { a.servers.removing = "" }
             else {
@@ -1346,6 +1353,17 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Open(i) => {
             if a.views.get_cloned(i) is .Some(v) {
+                a.search.set("")
+                if a.screen() is .Library { id, .. } {
+                    let clear = id == v.id
+                    let _ = try a.screens.pop()
+                    a.come_back()
+                    a.choices = .Closed
+                    a.note = ""
+                    a.failed = []
+                    a.lost = .None
+                    if clear { a.enter(); return move cmds }
+                }
                 a.go(.Library { id: v.id.clone(), name: v.name.clone() })
             }
         }
@@ -1385,7 +1403,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Search(c) => {
             let _ = a.search.apply_change(c)
             a.choices = .Closed
-            a.look()
+            if a.screen() is .Library { .. } { a.home_shortcut(true) } else { a.look() }
         }
         .StopSearching => a.search.set("")
         .Far { end } => a.far = .Some(end)
@@ -1414,10 +1432,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SortBy { by, down } => a.sort_by(by, down)
         .Only(what) => a.show_part(what)
         .MoreGenres(line) => a.more_genres = line
-        .MoreToGoOn => {
-            a.more = true
-            a.moved = true
-        }
+        .ResumePage(from) => a.resume_from = from
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
@@ -1440,8 +1455,9 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.player.drag = .None
             if a.host.peeks { a.todo.push(.Unpeek) }
         }
-        .Subtitles => if a.player.tracks.len() > 1 { a.player.choose(.Subtitles) }
-            else if !a.player.tracks.is_empty() { a.subtitle(if a.player.track.is_some() { .None } else { .Some(0) }) }
+        .Subtitles => if !a.player.tracks.is_empty() { a.player.choose(.Subtitles) }
+        .CaptionSizes => a.player.choose(.Sizes)
+        .CaptionSize(size) => { a.player.caption_size = size; a.player.choosing = .Nothing }
         .Subtitle(which) => a.subtitle(which)
         .Speeds => a.player.choose(.Speed)
         .Speed(rate) => { a.player.choosing = .Nothing; a.set_speed(rate) }

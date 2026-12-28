@@ -31,13 +31,19 @@ fn poster_grid(width: f32) -> PosterGrid {
 
 fn across(width: f32) -> u64 { poster_grid(width).columns }
 
+fn App.library_root(a: App, id: str) -> str {
+    if a.views.any({ v => v.id == id && v.kind is "movies" | "tvshows" }) { "home" } else { "library" }
+}
+
 fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
-    v.col("library", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
-        top(a, if a.lists.contains(id) && a.item(id) is .Some(l) { l.title } else { name }, mut v)
+    let root = a.library_root(id)
+    v.col(root, ui.Box { h: .Fill, gap: if root == "home" { 16.0 } else { 20.0 }, style: page }) { mut v =>
+        if root == "home" { home_top(a, t, mut v) }
+        else { top(a, if a.lists.contains(id) && a.item(id) is .Some(l) { l.title } else { name }, mut v) }
         note(a, t, mut v)
         if a.sorts(id) { choices(a, id, t, mut v) }
         if a.lists.contains(id) { list_actions(a, id, t, mut v) }
-        v.scroll(id, ui.Box { h: .Fill }) { mut v =>
+        v.scroll(id, ui.Box { h: .Fill, style: filter_transition(a, mut v) }) { mut v =>
             if a.shelf("library/$id") is .Some(s) {
                 if s.items.is_empty() { a.nothing(id, t, mut v) } else { cards(a, "films", s.items, a.from, a.upto, 0, t, mut v) }
             } else if a.expects(.Shelf { key: "library/$id" }) && a.note.is_empty() {
@@ -75,6 +81,7 @@ fn library_skeleton(t: ui.Theme, mut v: ui.View<Msg>) {
 /// It also asks for the posters that are needed, so call it before taking what the app wants done.
 pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let aimed = a.take_aim(mut scene)
+    if a.report.open { return a.keep_in_view(mut scene) || aimed }
     let was = a.focus
     let scrolled = a.reveal_choice(mut scene) || a.keep_in_view(mut scene) || a.show_target(mut scene) || a.go_far(mut scene)
     let listed = a.in_list
@@ -91,7 +98,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     a.adrift = a.in_list && a.going.is_none() && a.out_of_sight(scene)
     let redraw = aimed || scrolled || a.in_list != listed || a.adrift != drifted || a.focus != was
     let (at, tall): (f32, f32) = match a.screen() {
-        .Library { id, name: _ } => (scene.scroll_of(ui.key("library").child(id)), grid.step)
+        .Library { id, name: _ } => (scene.scroll_of(screen_key(a.library_root(id)).child(id)), grid.step)
         .Page { .. } => (scene.scroll_of(page_list()) - ABOVE, EPISODE_H)
         .Home => (scene.scroll_of(a.list()) - (films_top(scene) ?? 0.0), grid.step)
         _ => (0.0, grid.step)
@@ -121,8 +128,8 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let previous = std.mem.replace(mut a.refocus, ui.Id.none())
     let id = a.aim
     if a.searching_aim && a.screen() is .Home {
-        let top_search = ui.key("home").child("top").child("search-box").child("search")
-        let row_search = ui.key("home").child("search-box").child("search")
+        let top_search = screen_key("home").child("top").child("search-box").child("search")
+        let row_search = screen_key("home").child("search-box").child("search")
         if scene.rect_of(top_search) is .Some(_) { id = top_search; a.searching_aim = false }
         else if scene.rect_of(row_search) is .Some(_) { id = row_search; a.searching_aim = false }
     }
@@ -143,8 +150,8 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         let _ = scene.input_with(mut a, .Focus { id }, draw, on)
     }
     // Only a pointer needs the film itself. It precedes Back, so going from Back is Shift+Tab.
-    let back = ui.key("player").child("over").child("above").child("top").child("back").child("open")
-    let film = ui.key("player").child("touch").child("film")
+    let back = screen_key("player").child("over").child("above").child("top").child("back").child("open")
+    let film = screen_key("player").child("touch").child("film")
     let passed = a.player.open && scene.focused() == film && a.here != film && scene.focus_visible()
     if passed { let _ = scene.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift: a.here == back } }, draw, on) }
     a.here = scene.focused()
@@ -157,17 +164,17 @@ const PEEK: f32 = 110.0
 
 /// The part of this screen that scrolls.
 fn App.list(a: App) -> ui.Id {
-    if a.servers.open { return ui.key("choose-server").child("list") }
+    if a.servers.open { return screen_key("choose-server").child("list") }
     match a.screen() {
-        .Home => ui.key("home").child("rows")
-        .Library { id, name: _ } => ui.key("library").child(id)
+        .Home => screen_key("home").child("rows")
+        .Library { id, name: _ } => screen_key(a.library_root(id)).child(id)
         .Page { .. } => page_list()
-        .AddLibrary => ui.key("add-library").child("body").child("picker").child("folders")
-        .Settings => ui.key("settings").child(a.settings_list())
-        .People => ui.key("people").child("list")
-        .Plugins => ui.key("plugins").child("list")
-        .Person { .. } => ui.key("person").child("limits")
-        .InLists { .. } => ui.key("in-lists").child("lists")
+        .AddLibrary => screen_key("add-library").child("body").child("picker").child("folders")
+        .Settings => screen_key("settings").child(a.settings_list())
+        .People => screen_key("people").child("list")
+        .Plugins => screen_key("plugins").child("list")
+        .Person { .. } => screen_key("person").child("limits")
+        .InLists { .. } => screen_key("in-lists").child("lists")
         .Player => a.player.menu_id()
         .SignIn | .Welcome | .Moving => ui.Id.none()
     }
@@ -183,8 +190,9 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     if now == a.focus || !a.going.is_none() && now.is_none() { return false }
     // The first forms scroll too, but Home and End still belong to their text fields.
     let list = match a.screen() {
+        _ if a.report.open => screen_key("dialog").child("report")
         .SignIn if !a.servers.open => a.sign_in_list()
-        .Welcome => ui.key("welcome")
+        .Welcome => screen_key("welcome")
         _ => a.list()
     }
     let was = a.focus_y
@@ -238,7 +246,7 @@ fn list_keys(a: App, mut v: ui.View<Msg>) {
 
 /// Whether the focus is in a box above a list.
 fn App.typing(a: App) -> bool {
-    let add = ui.key("add-library").child("body")
+    let add = screen_key("add-library").child("body")
     a.searching() || a.here == new_list_box() || a.here == add.child("form").child("name") || a.here == add.child("form").child("sift")
 }
 
@@ -266,7 +274,7 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
     }
     match a.screen() {
         .Player => {
-            let count = match a.player.choosing { .Subtitles => a.player.tracks.len() + 1, .Sound => a.player.tongues.len(), .Speed => 7u64, _ => 0 }
+            let count = match a.player.choosing { .Subtitles => a.player.tracks.len() + (if a.player.can_resize() { 2 } else { 1 }), .Sizes => SIZES.len(), .Sound => a.player.tongues.len(), .Speed => 7u64, _ => 0 }
             let list = a.player.menu_id()
             for n in 0..count { out.push([list.child("option$n").child("open")]) }
         }
@@ -283,16 +291,16 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
                 if a.host.chips { out.push([list.child("decoding").child("open")]) }
                 out.push([list.child("out").child("open")])
                 if a.me.admin { for key in ["people", "add", "plugins"] { out.push([list.child(key).child("open")]) } }
-                for key in ["quality", "audio", "subtitles", "skip"] { out.push([list.child(key).child("open")]) }
+                for key in ["quality", "audio", "subtitles", "caption-size", "skip"] { out.push([list.child(key).child("open")]) }
                 out.push([list.child("pref-autoplay").child("action")])
             }
         }
         .AddLibrary => for f in a.adding.shown() { out.push([a.list().child(f.path).child("open")]) }
-        .People => for p in a.people { out.push([ui.key("people").child("list").child("in").child(p.id).child("open")]) }
-        .Plugins => for p in a.plugins { if !p.action().is_empty() { out.push([ui.key("plugins").child("list").child("in").child(p.id).child("turn").child("open")]) } }
-        .InLists { .. } => for c in a.choice { if c.known { out.push([ui.key("in-lists").child("lists").child("in").child(c.id).child("action")]) } }
+        .People => for p in a.people { out.push([screen_key("people").child("list").child("in").child(p.id).child("open")]) }
+        .Plugins => for p in a.plugins { if !p.action().is_empty() { out.push([screen_key("plugins").child("list").child("in").child(p.id).child("turn").child("open")]) } }
+        .InLists { .. } => for c in a.choice { if c.known { out.push([screen_key("in-lists").child("lists").child("in").child(c.id).child("action")]) } }
         .Person { id } => if a.person(id) is .Some(n) {
-            let list = ui.key("person").child("limits").child("in")
+            let list = screen_key("person").child("limits").child("in")
             for (key, _, _) in a.switches(a.people[n]) { out.push([list.child(key).child("action")]) }
             let ages: Vec<ui.Id> = [list.child("ages").child("any").child("open")]
             for n in AGES { ages.push(list.child("ages").child("up-to-$n").child("open")) }
@@ -301,7 +309,7 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
             if a.may_remove(id) { out.push([list.child("remove-person").child("open")]) }
         }
         .Home => out = a.home_lines().0
-        .Library { id, name: _ } => a.lines_of("library/$id", ui.key("library").child(id).child("films"), std.u64.MAX, mut out)
+        .Library { id, name: _ } => a.lines_of("library/$id", screen_key(a.library_root(id)).child(id).child("films"), std.u64.MAX, mut out)
         .Page { id } => for key in ["show/$id", "tracks/$id"] {
             if a.shelf(key) is .Some(s) {
                 let list = page_list().child(if key.starts_with("show/") { "parts" } else { "songs" })
@@ -335,6 +343,18 @@ fn App.step(mut a: App, way: Way) -> bool {
     let from = if a.going.is_none() { a.focus } else { a.going }
     let .Some(line) = lines.find_index({ l => l.contains(from) }) else { return false }
     let at = lines[line].find_index({ id => id == from }) ?? return false
+    if a.screen() is .Home && a.search.value.trim().is_empty() && (line == 1 || line == 2) {
+        let count = a.going_on().len()
+        if count > a.wide {
+            let start = a.resume_start(count, a.wide)
+            if way == .Right && at + 1 == a.wide && start + a.wide < count || way == .Left && at == 0 && start > 0 {
+                a.resume_from = if way == .Right { start + 1 } else { start - 1 }
+                a.going = a.home_lines().0[line][at]
+                a.going_line = line
+                return true
+            }
+        }
+    }
     let end = lines.len() - 1
     let (to, n) = match way {
         .Up => (line - std.num.min(line, 1), at)
@@ -430,7 +450,8 @@ fn App.want_posters(mut a: App, across: u64) {
                 if a.found_for == a.search.value.trim() && a.shelf("found") is .Some(s) { for i in s.items { need.push(i.poster.clone()) } }
             } else {
                 let all = a.going_on()
-                for n in 0..std.num.min(all.len(), a.going_shown(a.wide)) { need.push(all[n].glimpse()) }
+                let start = a.resume_start(all.len(), a.wide)
+                for n in start..std.num.min(all.len(), start + a.wide) { need.push(all[n].glimpse()) }
                 if a.shelf("latest") is .Some(s) {
                     let count = if a.more_latest { s.items.len() } else { std.num.min(across, s.items.len()) }
                     for n in 0..count { need.push(s.items[n].poster.clone()) }
