@@ -425,8 +425,8 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
                 let reading = fork { far.run(crews, queues, calls, desk, errands, waker) }
                 let scanning = fork { scan.run(state, bell, errands, waker) }
                 let transcoding = fork { media.run(data, events, launches, desk, errands, waker) }
-                let drawing = fork { pictures.run(data, state, sizes, desk, errands, waker) }
-                let previewing = fork { pictures.run(data, state, sheets, desk, errands, waker) }
+                let drawing = fork { pictures.run_pool(data, state, sizes, desk, errands, waker, 2, 0) }
+                let previewing = fork { pictures.run_pool(data, state, sheets, desk, errands, waker, 2, 2) }
                 let plugging = fork { plugins.run(data, state, plugs, errands, waker) }
                 let listening = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
                 for _ in 0..media.RUNS { listening.push_linear(fork { media.listen(launches, events) }) }
