@@ -652,6 +652,10 @@ test "APP-34957 the next episode is got ready when somebody reaches for the cont
         a.player.length = 400.0
         a.hear(.Media { now: .Playing, at: 102.0 })
         assert !a.waiting.any({ w => w.want is .Readied { .. } })
+        a.player.song = true
+        a.hear(.Moved)
+        assert !a.player.laid
+        a.player.song = false
         if moved { a.hear(.Moved) } else { a.hear(.Media { now: .Playing, at: a.player.length - 100.0 }) }
         let asked = a.waiting.filter { w => w.want is .Readied { .. } }
         assert asked.len() == 1

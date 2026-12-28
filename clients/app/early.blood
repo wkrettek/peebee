@@ -73,7 +73,7 @@ const COMING: f64 = 180.0
 fn App.lay_following(mut a: App) {
     let next = a.player.next.clone()
     // Not while a picture is missing, so that nothing slows it down.
-    if !a.host.readies || !a.player.started || a.player.waiting || a.player.laid || next.is_empty() { return }
+    if !a.host.readies || a.player.song || !a.player.started || a.player.waiting || a.player.laid || next.is_empty() { return }
     a.player.laid = true
     a.usual = Usual {}
     a.ask_how(next)

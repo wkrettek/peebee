@@ -446,6 +446,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     a.player.started = true
     a.player.tongue = tongue
     a.player.tongues = if small { [] } else { tongues_in(s) }
+    a.player.laid = false
     a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, sound: if a.player.direct { stream_of(a.player.tongues, a.player.tongue) } else { -1 } })
     a.ready = ""
     // After a film that had to be converted after all, they are here or on their way.
@@ -1067,6 +1068,7 @@ fn App.cancel_change(mut a: App) {
     a.waiting.retain({ w => !(w.want is .Stream) })
     a.held.retain({ w => !(w.want is .Stream) })
     a.todo.push(.Unstage)
+    a.player.laid = false
 }
 
 /// Keep the old stream and its captions until the replacement is ready.

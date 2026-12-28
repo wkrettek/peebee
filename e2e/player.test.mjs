@@ -256,7 +256,7 @@ test('APP-5871 going on from Home while the server is slow', { timeout: 90000 },
 })
 
 test('APP-34957 the next episode is ready before the one that is on has ended', { timeout: 60000 }, async () => {
-  const own = mkdtempSync(join(tmpdir(), 'serial-')), season = join(own, 'Serial (2001)/Season 01'), api = await new Api(server.url).as('player'); mkdirSync(season, { recursive: true })
+  const own = mkdtempSync(join(tmpdir(), 'serial-')), season = join(own, 'Serial (2001)/Season 01'), api = await new Api(server.url).as('serial'); mkdirSync(season, { recursive: true })
   for (const [n, f] of [[1, 'h264.mp4'], [2, LONG]]) copyFileSync(film(f), join(season, `Serial S01E0${n}.mp4`))
   try {
     await addLibrary(api, 'Serials', 'tvshows', own); const all = async () => (await api.items('recursive=true&includeItemTypes=Episode')).Items; await scan(api, 'the episodes', async () => (await all()).filter(i => i.RunTimeTicks > 0).length === 2)
