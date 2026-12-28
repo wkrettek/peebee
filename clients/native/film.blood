@@ -1,4 +1,4 @@
-/// A film in the window, by our own player: `peebee.film` decides, `peebee-film` decodes, `source.blood` fetches, and
+/// A film in the window, by our own player: `peebee.film` decides, the embedded decoder decodes, `source.blood` fetches, and
 /// `screen.blood` shows. The pictures go by the film's clock, each at the refresh that `pace.blood` gives it.
 namespace peebee.native
 
@@ -77,9 +77,15 @@ fn Own.note(f: Own, what: str) needs { std.sys.Clock, std.sys.Stdio } { if f.tra
 
 fn micros(s: f64) -> i64 { if s > 0.0 && s < 3600000.0 { (s * 1000000.0).to_i64() } else { 0 } }
 
-/// The helpers lie beside this program. The one with the graphics chip does all that the other does, and goes on without the
-/// chip by itself. Only a driver that crashes or hangs ends it.
-fn helper_path(chip: bool) -> str needs { std.sys.Fs } { "${std.path.parent(std.sys.Fs.read_link("/proc/self/exe") ?? "") ?? "."}/peebee-film${if chip { "-chip" } else { "" }}" }
+/// Starts the embedded sandboxed decoder. Test-only overrides: PEEBEE_DECODER / PEEBEE_DECODER_CHIP.
+priv fn start_decoder(joint: u64, chip: bool, room: u64, frames: u64) -> i64 needs { std.sys.Env, peebee.film.JointHost } {
+    let custom = std.sys.Env.var(if chip { "PEEBEE_DECODER_CHIP" } else { "PEEBEE_DECODER" }) ?? ""
+    if !custom.is_empty() {
+        peebee.film.JointHost.start(joint, std.bytes.of_str(custom), room, frames)
+    } else {
+        peebee.film.JointHost.start_embedded(joint, if chip { 1 } else { 0 }, room, frames)
+    }
+}
 /// From the next film on.
 fn Own.decode(mut f: Own, chip: bool) { f.tries = chip }
 
@@ -335,15 +341,15 @@ fn Own.go_on(mut f: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sy
     drawn
 }
 
-/// Starts a helper, and listens to it.
-fn Own.begin(mut f: Own, mut window: ui.Window) -> bool needs { std.sys.Fs, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
+/// Starts the sandboxed decoder, and listens to it.
+fn Own.begin(mut f: Own, mut window: ui.Window) -> bool needs { std.sys.Env, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
     f.drop_wake()
     f.broken = false
     // What the old one had made is gone with it.
     f.at = f.place(std.sys.Clock.now())
     f.settle()
-    f.chipped = f.tries && !f.spent && peebee.film.JointHost.start(f.joint, std.bytes.of_str(helper_path(true)), peebee.film.ROOM, f.core.shape.sound_frames) == 0
-    if !f.chipped && peebee.film.JointHost.start(f.joint, std.bytes.of_str(helper_path(false)), peebee.film.ROOM, f.core.shape.sound_frames) != 0 { return false }
+    f.chipped = f.tries && !f.spent && start_decoder(f.joint, true, peebee.film.ROOM, f.core.shape.sound_frames) == 0
+    if !f.chipped && start_decoder(f.joint, false, peebee.film.ROOM, f.core.shape.sound_frames) != 0 { return false }
     f.wake = window.watch_fd(peebee.film.JointHost.socket(f.joint).to_i32())
     true
 }
@@ -431,7 +437,7 @@ fn Own.act_on(mut f: Own, acts: Vec<peebee.film.Act>, line: std.sync.Shared<std.
 
 /// Does what is due. Gives what the app should hear, and whether the window has to be drawn again.
 fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> (Vec<peebee.app.Event>, bool)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost, FilmScreen, ScreenMemory }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost, FilmScreen, ScreenMemory }
 {
     let news: Vec<peebee.app.Event> = []
     let drawn = false

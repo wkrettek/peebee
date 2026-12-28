@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { openDoor, trouble } from './door.mjs'
 import { sleep, until } from './lib.mjs'
 
-const root = fileURLToPath(new URL('..', import.meta.url)), program = join(root, 'build/peebee-try'), helper = process.env.PEEBEE_FILM ?? join(root, 'build/peebee-film'); let dir, mp4, mkv, other, front
+const root = fileURLToPath(new URL('..', import.meta.url)), program = join(root, 'build/peebee-try'), helper = process.env.PEEBEE_DECODER ?? process.env.PEEBEE_FILM ?? join(root, 'build/peebee-client'); let dir, mp4, mkv, other, front
 /// Writes down when each picture of `f` is due.
 const timed = f => {
   const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 })); writeFileSync(`${f}.times`, [format.start_time, ...frames.map(x => x.best_effort_timestamp_time)].map(t => Math.round(t * 1e6)).join('\n'))

@@ -1,19 +1,19 @@
 // The core of the Linux player without a window: random jumps, blocks that come late and in any order, helpers that are killed.
 //   e2e/run.sh film [--for SECONDS] [--seed N] [--min-jumps-per-film N] [--strict-helper]
 // A stand-in helper draws the number that it finds in the film's own bytes, and every picture is looked at (clients/tryout).
-// If clients/film/build.sh was run, the real helper has to do the same with films of several kinds.
+// If clients/build.sh native was run, the real helper has to do the same with films of several kinds.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 
 const root = join(import.meta.dirname, '../..'), program = join(root, 'build/peebee-try')
-const REAL = resolve(root, process.env.PEEBEE_FILM ?? 'build/peebee-film')
+const REAL = resolve(root, process.env.PEEBEE_DECODER ?? process.env.PEEBEE_FILM ?? 'build/peebee-client')
 const option = (name, usual) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? usual : process.argv[i + 1] }
 const minimumArg = option('min-jumps-per-film', '0'), minimum = +minimumArg
 const strictHelper = process.argv.includes('--strict-helper')
 if (!/^\d+$/.test(minimumArg) || !Number.isSafeInteger(minimum)) throw Error('--min-jumps-per-film needs a nonnegative integer')
-if ((minimum || process.env.PEEBEE_FILM !== undefined) && !existsSync(REAL)) throw Error(`missing helper ${REAL}`)
+if ((minimum || process.env.PEEBEE_DECODER !== undefined || process.env.PEEBEE_FILM !== undefined) && !existsSync(REAL)) throw Error(`missing helper ${REAL}`)
 const dir = mkdtempSync(join(tmpdir(), 'film-')), film = join(dir, 'numbers.film'), helper = join(dir, 'numbers')
 const seconds = +option('for', '60'); let seed = +option('seed', `${Date.now() % 1e9}`)
 if (!existsSync(join(root, 'clients/pkg/.commit'))) { console.error('run tools/setup.sh clients first'); process.exit(2) }
@@ -106,7 +106,7 @@ try {
   go('--seed 349 --blocks 4 --kill 1 --to 0', 20)
   for (const k of KEPT) go(k, 2000)
   if (existsSync(REAL)) for (const [name, args] of Object.entries(FILMS)) { make(name, args); const n = bad; go('--seed 1 --blocks 16', 300, films.at(-1)); if (!/damaged/.test(name)) { const said = last; go('--seed 2 --blocks 16 --follow 60', 40, films.at(-1)); last = said } if (bad === n && +/(\d+) blocks/.exec(last)[1] > 400) { bad++; console.log(`${name} reads too much: ${last}`) } else if (bad === n) console.log(`${name.padEnd(12)} ${last.replace(/^.*?helpers, /, '').replace(/ for 10 jumps.*/, ' for 10 jumps')}`) }
-  else console.log('without the real helper: clients/film/build.sh makes it')
+  else console.log('without the real helper: clients/build.sh native makes it')
   if (films.length) {
     // Keep the precise open-GOP seek that used to land on a picture shown too late.
     go('--to 35252535 --blocks 16', 1, join(dir, 'open.mp4'))
