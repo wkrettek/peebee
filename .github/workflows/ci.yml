@@ -26,23 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 2 } # a pull request's first parent is main
       - id: which
-        run: |
-          code=true clients=true
-          # If it can't be told, everything runs.
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && files="$(git diff --name-only HEAD^1 HEAD)"; then
-            echo "$files"
-            echo "$files" | grep -qvE '\.md$|^(design|packaging|perf)/' || code=false
-            # The server alone can't break how a film is drawn, but the apps need it to play. So only words, and tests of the server alone, spare the apps.
-            echo "$files" | grep -qvE '\.md$|^(design|packaging|perf)/|^e2e/(server\.test\.mjs|jellyfin-passed|layouts\.json|fuzz/)' || clients=false
-          fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          # One builder and up to nineteen test machines. All parts of a suite come from the same count.
-          suites='{"peebee":2}'
-          if [ "$clients" = true ]; then
-            suites='{"peebee":2,"web":5,"native":7,"player":3,"film":1,"source":1}'
-          fi
-          jq -c '"matrix=" + ([to_entries[] | . as $s | range(1; .value + 1) |
-            {suite: $s.key, shard: "\(.)/\($s.value)"}] | tostring)' -r <<< "$suites" >> "$GITHUB_OUTPUT"
+        run: node tools/ci.mjs >> "$GITHUB_OUTPUT"
 
   # Always, also if only words changed.
   spec:
@@ -66,6 +50,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: tools/setup.sh clients
+        env: { PEEBEE_CI: build }
       # What Blood compiled for main, so that only the change is compiled here. A pull request reads it and never writes it.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -73,12 +58,20 @@ jobs:
             .blood
             clients/.blood
           key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock', 'clients/package.lock') }}-${{ github.sha }}
-          restore-keys: compiled-${{ hashFiles('tools/setup.sh', 'package.lock', 'clients/package.lock') }}-
+          restore-keys: |
+            compiled-${{ hashFiles('tools/setup.sh', 'package.lock', 'clients/package.lock') }}-
+            compiled-3ed7a44ce04a9972079e0f3b0b3428d08746ae51b75e9c91e470447f2b75a019-
       # FFmpeg and dav1d for the Linux app's player, which take minutes to build and seldom change.
       - id: film
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: ~/.peebee/film-*, key: "film-${{ hashFiles('clients/film/build.sh') }}" }
-      - run: . ~/.peebee/env && ./build.sh
+      - run: |
+          . ~/.peebee/env
+          mkdir -p build
+          (blood pkg fetch && blood build peebee.main -o build/peebee) &
+          server=$!
+          clients/build.sh
+          wait "$server"
       # A folder in an artifact forgets which files are programs.
       - run: tar czf build.tar.gz build
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -111,6 +104,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: tools/setup.sh ${{ matrix.suite != 'peebee' && 'clients' || '' }}
+        env: { PEEBEE_CI: "${{ matrix.suite }}" }
       # Set up while the build runs. The artifact is ready before lint and the unit tests finish.
       - name: Wait for this run's build
         env: { GH_TOKEN: "${{ github.token }}" }
@@ -130,6 +124,14 @@ jobs:
           . ~/.peebee/env
           export E2E_SHOTS=$PWD/shots
           case "$SUITE" in
+            clients)
+              e2e/fixtures.sh "$MEDIA"
+              e2e/run.sh web &
+              web=$!
+              result=0
+              e2e/run.sh native || result=1
+              wait "$web" || result=1
+              exit "$result" ;;
             film) (cd clients && blood pkg fetch) && e2e/run.sh loans && e2e/run.sh film --for 60 ;;
             source) (cd clients && blood pkg fetch) && e2e/run.sh source && e2e/run.sh sound ;;
             *) e2e/run.sh "$SUITE" ;;

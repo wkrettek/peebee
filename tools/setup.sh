@@ -32,6 +32,7 @@ packages() {
   echo "installing$missing"
   # A package server that takes the connection and says nothing would hold it up for half an hour.
   quick='-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=4'
+  if [ -n "${PEEBEE_CI:-}" ]; then quick="$quick --no-install-recommends"; fi
   # shellcheck disable=SC2086
   $sudo apt-get update -qq $quick
   # shellcheck disable=SC2086
@@ -72,6 +73,18 @@ ui_library() {
 }
 # One update and one install, also when setting up both the server and the clients.
 linux_packages() {
+  case "${PEEBEE_CI:-}" in
+    build) packages curl unzip xz-utils clang-19 lld-19 gcc nasm meson ninja-build pkg-config esbuild \
+      libvulkan-dev libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
+      libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev \
+      libxcb-render-util0-dev libxcb-sync-dev libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xkb-dev \
+      libx11-xcb-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libva-dev libdrm-dev; return ;;
+    clients|player) packages ffmpeg pulseaudio pulseaudio-utils libasound2-plugins xvfb xdotool openbox dbus playerctl \
+      mesa-vulkan-drivers libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1-dev \
+      libxcb-randr0 libxcb-render-util0 libxcb-xkb1 libxcb-damage0-dev libxcb-shm0-dev libxcb-xtest0-dev \
+      libx11-dev fonts-dejavu-core; return ;;
+    peebee) packages ffmpeg; return ;;
+  esac
   case " $* " in
     " blood ") command -v clang >/dev/null || packages curl clang gcc; return ;;
     *" clients "*)
@@ -140,7 +153,10 @@ pw=''; for d in "$tools/node/node_modules/playwright" "$(npm root -g 2>/dev/null
   echo "export JELLYFIN=\"$tools/jellyfin/jellyfin/jellyfin\" JELLYFIN_FFMPEG=\"$tools/ff/ffmpeg\""
   echo "export MEDIA=\"$tools/media\""
   if [ -n "$pw" ]; then echo "export PLAYWRIGHT=\"$pw\""; fi
-  if command -v clang-19 >/dev/null && [ -f /usr/local/lib/libwgpu_native.so ]; then echo "export BLOOD_CC=clang-19 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json"; fi
+  if [ -f /usr/local/lib/libwgpu_native.so ]; then
+    if command -v clang-19 >/dev/null; then echo "export BLOOD_CC=clang-19"; fi
+    echo "export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json"
+  fi
 } > "$tools/env"
 "$HOME/.blood/bin/blood" --version
 echo "ready. Now run:  . $tools/env"
