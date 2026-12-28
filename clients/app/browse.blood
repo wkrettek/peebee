@@ -84,6 +84,9 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     if a.report.open { return a.keep_in_view(mut scene) || aimed }
     let was = a.focus
     let scrolled = a.reveal_choice(mut scene) || a.keep_in_view(mut scene) || a.show_target(mut scene) || a.go_far(mut scene)
+    let bar = a.measure_bar(scene)
+    let bar_changed = bar != a.bar
+    a.bar = bar
     let listed = a.in_list
     let grid = poster_grid(scene.vp().w)
     let wide = wide_across(scene.vp().w).0
@@ -96,7 +99,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     }
     let drifted = a.adrift
     a.adrift = a.in_list && a.going.is_none() && a.out_of_sight(scene)
-    let redraw = aimed || scrolled || a.in_list != listed || a.adrift != drifted || a.focus != was
+    let redraw = aimed || scrolled || bar_changed || a.in_list != listed || a.adrift != drifted || a.focus != was
     let (at, tall): (f32, f32) = match a.screen() {
         .Library { id, name: _ } => (scene.scroll_of(screen_key(a.library_root(id)).child(id)), grid.step)
         .Page { .. } => (scene.scroll_of(page_list()) - ABOVE, EPISODE_H)
@@ -127,6 +130,7 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     // without one. Try the old control on this frame only, since it may be gone.
     let previous = std.mem.replace(mut a.refocus, ui.Id.none())
     let id = a.aim
+    if id.is_none() && a.in_list && scene.focused() == scroll_handle() && !scene.focus_visible() { id = a.here }
     if a.searching_aim && a.screen() is .Home {
         let top_search = screen_key("home").child("top").child("search-box").child("search")
         let row_search = screen_key("home").child("search-box").child("search")
@@ -152,8 +156,13 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     // Only a pointer needs the film itself. It precedes Back, so going from Back is Shift+Tab.
     let back = screen_key("player").child("over").child("above").child("top").child("back").child("open")
     let film = screen_key("player").child("touch").child("film")
-    let passed = a.player.open && scene.focused() == film && a.here != film && scene.focus_visible()
-    if passed { let _ = scene.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift: a.here == back } }, draw, on) }
+    let handle = scene.focused() == scroll_handle()
+    let passed = scene.focus_visible() && scene.focused() != a.here && (handle || a.player.open && scene.focused() == film)
+    if passed {
+        // The handle comes last. Shift+Tab from the first control wraps past it.
+        let shift = if handle { !scene.routing.displayed.tabs.is_empty() && scene.routing.displayed.tabs[0].owner.key == a.here.bits } else { a.here == back }
+        let _ = scene.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift } }, draw, on)
+    }
     a.here = scene.focused()
     aimed || passed
 }
@@ -230,8 +239,8 @@ fn list_keys(a: App, mut v: ui.View<Msg>) {
     }
     // The search box is the only place where they mean something else.
     if !a.list().is_none() && !a.typing() {
-        v.key(.End, ui.Mods {}, .Far { end: true })
-        v.key(.Home, ui.Mods {}, .Far { end: false })
+        v.key(.End, ui.Mods {}, .ScrollTo(1.0))
+        v.key(.Home, ui.Mods {}, .ScrollTo(0.0))
     }
     if !a.in_list { return }
     for (key, way) in [(ui.KeyIn.Up, Way.Up), (ui.KeyIn.Down, Way.Down), (ui.KeyIn.Left, Way.Left), (ui.KeyIn.Right, Way.Right)] {
@@ -386,14 +395,14 @@ fn App.out_of_sight(a: App, scene: ui.Scene<Msg>) -> bool {
 }
 
 fn App.go_far(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
-    if a.to_end && a.far is .None && a.all_laid_out(scene) { a.far = .Some(true) }
-    let .Some(end) = std.mem.replace(mut a.far, .None) else { return false }
+    if a.to_end && a.scroll_to is .None && a.all_laid_out(scene) { a.scroll_to = .Some(1.0) }
+    let .Some(part) = std.mem.replace(mut a.scroll_to, .None) else { return false }
     // Whoever goes to the end means the last film, which may still have to be asked for.
-    a.to_end = end && a.sorted() is .Some(id) && a.more_coming(id)
+    a.to_end = part == 1.0 && a.sorted() is .Some(id) && a.more_coming(id)
     let list = a.list()
     let .Some(range) = scene.scroll_range_for(list.bits) else { return false }
     let at = scene.scroll_of(list)
-    scroll(mut scene, list, if end { range.most - at } else { -at })
+    scroll(mut scene, list, part * range.most - at)
 }
 
 /// Moves the list to where the focus is going.
@@ -414,6 +423,42 @@ fn App.show_target(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let by = if y - spare < at { y - spare - at } else { std.num.max(y + h + spare - area.h - at, 0.0) }
     a.focus_y = y
     scroll(mut scene, list, by)
+}
+
+@derive(Copy, Eq)
+struct Scrollbar {
+    list: ui.Id = ui.Id.none()
+    top: f32 = 0.0, travel: f32 = 0.0, offset: f32 = 0.0, height: f32 = 0.0
+}
+
+fn App.measure_bar(a: App, scene: ui.Scene<Msg>) -> Scrollbar {
+    let list = a.list()
+    if list.is_none() || a.screen() is .Player { return Scrollbar {} }
+    let .Some(area) = scene.rect_of(list) else { return Scrollbar {} }
+    let .Some(range) = scene.scroll_range_for(list.bits) else { return Scrollbar {} }
+    if range.most <= 0.0 || area.h <= 32.0 { return Scrollbar {} }
+    let height = std.num.max(28.0, area.h * area.h / (area.h + range.most))
+    let travel = area.h - height
+    Scrollbar { list, top: area.y, travel, offset: travel * scene.scroll_of(list) / range.most, height }
+}
+
+pub fn scroll_handle() -> ui.Id { screen_key("scrollbar").child("grab") }
+
+fn scrollbar(bar: Scrollbar, mut v: ui.View<Msg>) {
+    if bar.list.is_none() { return }
+    let pad = ui.Insets { top: bar.top + bar.offset, specified: true }
+    v.col("scrollbar", ui.Box { h: .Fill, align: .End, pad }) { mut v =>
+        let hot = v.is_hovered(scroll_handle())
+        v.col("grab", ui.Box { w: .Fixed(20.0), h: .Fixed(bar.height), align: .Center }) { mut v =>
+            let ink = paint(BREAD).with_alpha(if hot { 0.85 } else { 0.48 })
+            v.rect("thumb", ui.Box { w: .Fixed(if hot { 8.0 } else { 6.0 }), h: .Fill, style: v.style(ui.Style { bg: .Some(ink), radius: 4.0 }) })
+        }
+        v.decorative()
+        v.on_drag({ e: ui.DragEvent =>
+            if e.kind is .Cancel { .None }
+            else { .Some(Msg.ScrollTo(std.num.clamp((e.rect.y + e.y - e.start_y - bar.top) / bar.travel, 0.0, 1.0))) }
+        })
+    }
 }
 
 /// Scrolls a list, no further than its ends, and tells whether it moved.

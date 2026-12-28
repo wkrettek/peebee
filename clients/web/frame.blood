@@ -86,6 +86,13 @@ pub fn app_seen(handle: u64) -> u32 {
     s.out.len().to_u32()
 }
 
+@export("app_on_scrollbar")
+pub fn app_on_scrollbar(handle: u64, x: f32, y: f32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.surface.win.rect_of(peebee.app.scroll_handle()) is .Some(rect) && rect.contains(x, y)
+}
+
 /// How far the list on the screen is scrolled.
 @export("app_scrolled")
 pub fn app_scrolled(handle: u64) -> f32 {

@@ -328,6 +328,22 @@ fn frame(mut a: App, mut w: ui.Scene<Msg>, n: u64, press: [ui.KeyIn]) {
     let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
 }
 
+test "Tab wraps between the last film and the first control" {
+    let a = with_posters(45)
+    let w = ui.Scene.open<Msg>(256, 800.0, 600.0)
+    for n in 0..4 { frame(mut a, mut w, n, []) }
+    frame(mut a, mut w, 4, [.End])
+    frame(mut a, mut w, 5, [.Tab])
+    let first = w.focused()
+    w.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift: true } }, draw, on)
+    for n in 6..9 { frame(mut a, mut w, n, []) }
+    let lines = a.lines()
+    let last = lines[lines.len() - 1]
+    assert w.focused() == last[last.len() - 1]
+    frame(mut a, mut w, 9, [.Tab])
+    assert w.focused() == first
+}
+
 test "End and Home scroll and leave the focus, and the arrows go on from it" {
     let a = with_posters(400)
     let w = ui.Scene.open<Msg>(256, 800.0, 600.0)

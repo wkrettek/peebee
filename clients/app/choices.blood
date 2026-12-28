@@ -82,7 +82,6 @@ fn App.got_genres(mut a: App, library: str, v: std.json.Value) {
 
 fn App.sort_by(mut a: App, by: By, down: bool) {
     let .Some(id) = a.sorted() else { return }
-    a.choices = .Closed
     a.likes.orders.retain { o => o.library != id }
     if by != .Name || down { a.likes.orders.push(Order { library: id.clone(), by: by.asked(), down }) }
     if a.likes.orders.len() > ORDERS { let _ = try a.likes.orders.remove(0) }
@@ -113,7 +112,7 @@ fn App.list_anew(mut a: App) {
     a.failed = []
     a.to_end = false
     if a.screen() is .Home { return a.ask_grid(EVERYTHING, false) }
-    a.far = .Some(false)
+    a.scroll_to = .Some(0.0)
     a.enter()
 }
 
@@ -127,7 +126,8 @@ fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     if n > 0 { labels.push("Show all") }
     let room = v.width() - 2.0 * EDGE
     let narrow = v.width() < NARROW
-    let rows = action_rows(mut v, labels, room, narrow)
+    let arrow: f32 = 22.0
+    let rows = action_rows(mut v, labels, room - arrow, narrow)
     labels[0] = "Sort: ${by.label()}"
     labels[1] = if n == 0 { "Filter" } else { "Filter ($n)" }
     let below = false
@@ -143,8 +143,10 @@ fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
                     else { ("everything", .Only(.Everything)) }
                 let open = b == 0 && a.choices == .Sorting || b == 1 && a.choices == .Filtering
                 let on = open || b == 1 && n > 0
-                action_face(mut v, key, labels[b], labels[b], if open { "open" } else { "" }, .Fixed(std.num.min(row.widths[i], room)),
-                    if narrow { 44.0 } else { TALL }, if on { .Chosen } else { .Quiet }, move click)
+                let w = if b == 0 { row.widths[i] + arrow } else { row.widths[i] }
+                let mark = if b == 0 { if open { CHEVRON_UP } else { CHEVRON_DOWN } } else { 0u32 }
+                action_face(mut v, key, labels[b], labels[b], if open { "open" } else { "" }, .Fixed(std.num.min(w, room)),
+                    if narrow { 44.0 } else { TALL }, if on { .Chosen } else { .Quiet }, move click, mark, a.host.overlays && !a.host.under)
             }
         }
     }
