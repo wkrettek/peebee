@@ -8,7 +8,8 @@ if (!Number.isInteger(part) || !Number.isInteger(count) || part < 1 || part > co
 const seconds = {
   'noticing changes': 33, transcoding: 14, 'changing the files': 18, updating: 11,
   2861: 40, 790: 25, 1110: 40, 5160: 45, 1116: 20, 12212: 24, 1112: 32, 1229: 17,
-  3230: 30, 5870: 30, 5871: 25, 3518: 30
+  1224: 15, 2020: 15, 6071: 14, 12213: 13,
+  3230: 40, 5870: 30, 5871: 25, 3518: 30, 4730: 18, 3497: 18, 34950: 12, 34956: 12
 }
 const load = Array(count).fill(0)
 function share(register, usual) {

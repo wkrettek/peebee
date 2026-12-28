@@ -9,7 +9,7 @@ import { extname, join } from 'node:path'
 import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, talking, until } from './lib.mjs'
 import { Person, SIZE } from './clients.mjs'
 import { openDoor } from './door.mjs'
-import { Room, film as speaking } from './ear.mjs'
+import { Room, film as speaking, now } from './ear.mjs'
 import { Eye } from './eye.mjs'
 import { due, film, key, truth } from './films.mjs'
 import { Server } from './server.mjs'
@@ -368,7 +368,9 @@ test('APP-34950 the sound of a film is heard with its picture, and only then', {
 test('APP-34956 a song plays, stands still, jumps and ends', { timeout: 40000 }, async () => {
   await app.click('Song', 'button'); await app.see('Play', { role: 'button' }); await room.listen(); await room.further(100); began = door.log.length; await app.click('Play', 'button'); const at = Date.now()
   const wait = ms => sleep(ms), press = async key => await eye.press(`key ${key}`) * 1e6 // sleep: it plays, and is listened to
-  await wait(2800); ours(); const stops = await press('space'); await wait(800); const goes = await press('space'); await wait(900); const jumps = await press('Right'); await wait(2300)
+  // Seek between the numbered tones. Waiting for the key acknowledgement can itself take 200 ms.
+  await wait(2800); ours(); const stops = await press('space'); await wait(800); const goes = await press('space')
+  await wait(900 - (now() - goes) / 1e6); const jumps = await press('Right'); await wait(2100 - (now() - jumps) / 1e6)
   const { x, y, to } = await slider(17.5), moves = await eye.press(`move ${x} ${y}`, 'click') * 1e6
   // It ends by itself, and with its last tone.
   await app.see('Play', { role: 'button', ms: 6000 }); await room.further(300); assert.ok(Date.now() - at < 12500, 'it ends late'); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })

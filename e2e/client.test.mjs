@@ -109,13 +109,16 @@ const settings = async () => { await app.click('Settings', 'button'); await app.
 const out = async () => { await until('Settings or the way there', async () => await app.find('Settings', 'heading') || await app.find('Settings', 'button')); if (!await app.find('Settings', 'heading')) await settings(); await app.click('Sign out', 'button') }
 const signIn = async (name = USER, pass = PASS) => { await app.fill('Name', name); await app.fill('Password', pass); await app.click('Sign in', 'button') }
 const home = async () => { await signIn(); await app.see('Movies', { role: 'button' }) }
-// Native reports offscreen buttons before the scroll reaches the display.
+// Native reports a button inside the window while it is still moving.
 const scrollToEnd = async name => {
   const { height } = await app.size()
   await app.key('end')
-  await until(`${name} inside the window`, async () => {
+  let previous
+  await until(`${name} settled inside the window`, async () => {
     const button = await app.find(name, 'button')
-    return button && button.y >= 0 && button.y + button.h <= height
+    const settled = button && button.y === previous
+    previous = button?.y
+    return settled && button.y >= 0 && button.y + button.h <= height
   }, 5000)
 }
 /// Opens a library. Home shows some of the same films, so wait until it is really the library's.

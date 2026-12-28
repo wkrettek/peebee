@@ -154,7 +154,7 @@ class Native extends Client {
     for (const p of [c.proc.stdout, c.proc.stderr]) p.on('data', d => { c.log = (c.log + d).slice(-10000) })
     await until('the window', async () => { await c.check(); return (await c.controls()).length > 0 }, 20000, 25)
     c.win = execFileSync('xdotool', ['search', '--onlyvisible', '--pid', `${c.proc.pid}`], { env: c.env }).toString().trim().split('\n').at(-1)
-    c.x11('windowmove', c.win, '0', '0'); c.x11('windowfocus', c.win)
+    c.x11('windowmove', c.win, '0', '0', 'windowfocus', c.win)
     // The tests give a new window their server. An empty URL leaves the first screen as it is.
     if (url && await c.find('Add server', 'button')) {
       await c.click('Add server', 'button')
@@ -177,11 +177,11 @@ class Native extends Client {
     await until('the window manager', () => { this.x11('windowactivate', this.win); return execFileSync('xdotool', ['getactivewindow'], { env: this.env, stdio: 'pipe' }).toString().trim() === this.win }, 10000)
   }
   async full() { const { width, height } = await this.size(); return width === 1920 && height === 1080 }
-  async clickAt(x, y) { this.x11('mousemove', '--window', this.win, Math.round(x), Math.round(y)); this.x11('click', 1) }
+  async clickAt(x, y) { this.x11('mousemove', '--window', this.win, Math.round(x), Math.round(y), 'click', 1) }
   async hold(...points) { this.x11('mousemove', Math.round(points[0].x), Math.round(points[0].y)); this.x11('mousedown', 1); await this.pull(...points.slice(1)) }
   async pull(...points) { for (const p of points) { this.x11('mousemove', Math.round(p.x), Math.round(p.y)); await sleep(50) } }
   async release() { this.x11('mouseup', 1) }
-  async type(text) { this.x11('type', '--delay', '15', text) }
+  async type(text) { this.x11('type', '--delay', '5', text) }
   async key(k) { this.x11('key', { space: 'space', left: 'Left', right: 'Right', up: 'Up', down: 'Down', home: 'Home', end: 'End', escape: 'Escape', enter: 'Return', tab: 'Tab', 'shift+tab': 'shift+Tab', '>': 'greater', '<': 'less', ']': 'bracketright', '[': 'bracketleft' }[k] ?? k) }
   async screenshot(path) {
     const { width, height } = await this.size()
