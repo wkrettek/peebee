@@ -1232,6 +1232,7 @@ scenario('APP-1110 the next episode starts by itself', async () => {
   const open = async e => {
     await app.see(`Play ${e.Name}`, { role: 'button' }); await scrollToEnd(e.Name)
     await app.click(e.Name, 'button'); await app.see(e.Name, { role: 'heading' })
+    await scrollToEnd('Play')
     await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
   }
   if (CLIENT === 'native') await app.manage()

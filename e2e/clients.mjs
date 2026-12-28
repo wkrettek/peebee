@@ -22,8 +22,8 @@ class Client {
     const all = await this.controls()
     return all.find(c => c.name === name && (!role || c.role === role) && c.w > 0 && c.h > 0)
   }
-  see(name, { role, ms = 10000 } = {}) { return until(`"${name}"${role ? ` (${role})` : ''} to appear`, () => this.find(name, role), ms, 25) }
-  gone(name, ms = 10000) { return until(`"${name}" to go`, async () => !(await this.find(name)), ms, 25) }
+  see(name, { role, ms = 10000 } = {}) { return until(`"${name}"${role ? ` (${role})` : ''} to appear`, () => this.find(name, role), ms) }
+  gone(name, ms = 10000) { return until(`"${name}" to go`, async () => !(await this.find(name)), ms) }
   async click(name, role) { const c = await this.see(name, { role }); await this.clickAt(c.x + c.w / 2, c.y + c.h / 2) }
   async fill(name, text) { await this.click(name, 'textbox'); await this.key('ctrl+a'); await this.type(text) }
   /// Names of buttons, in the order they are on screen.

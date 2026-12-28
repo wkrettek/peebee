@@ -79,8 +79,10 @@ linux_packages() {
       libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev \
       libxcb-render-util0-dev libxcb-sync-dev libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xkb-dev \
       libx11-xcb-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libva-dev libdrm-dev; return ;;
-    clients|player) packages ffmpeg pulseaudio pulseaudio-utils libasound2-plugins xvfb xdotool openbox dbus playerctl \
-      mesa-vulkan-drivers libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1-dev \
+    clients|player|film|source)
+      if [ "$PEEBEE_CI" = source ]; then set -- pipewire pipewire-pulse wireplumber; else set --; fi
+      packages "$@" ffmpeg pulseaudio pulseaudio-utils libasound2-plugins xvfb xdotool openbox dbus playerctl \
+      libvulkan1 libwayland-client0 mesa-vulkan-drivers libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1-dev \
       libxcb-randr0 libxcb-render-util0 libxcb-xkb1 libxcb-damage0-dev libxcb-shm0-dev libxcb-xtest0-dev \
       libx11-dev fonts-dejavu-core; return ;;
     peebee) packages ffmpeg; return ;;
@@ -110,6 +112,7 @@ clients() {
     $sudo ldconfig
   fi
   ui_library
+  [ "${PEEBEE_CI:-clients}" = clients ] || return 0
   command -v google-chrome >/dev/null || [ -d "$tools/node/node_modules/playwright" ] || echo "note: Chrome is missing. If the client tests can't start a browser, run: cd $tools/node && npx playwright install chrome"
   node -e "require('playwright')" 2>/dev/null || [ -d "$(npm root -g)/playwright" ] || [ -d "$tools/node/node_modules/playwright" ] || npm install --silent --prefix "$tools/node" playwright
 }
