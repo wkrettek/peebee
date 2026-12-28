@@ -40,7 +40,7 @@ packages() {
   [ -z "$missing" ] && return
   if [ -n "${PEEBEE_CI:-}" ] && [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP/packages" ]; then
     # shellcheck disable=SC2086
-    install_packages --no-download --no-install-recommends "$RUNNER_TEMP"/packages/*.deb $missing && return
+    install_packages --no-install-recommends "$RUNNER_TEMP"/packages/*.deb $missing && return
     echo "runner packages differ, fetching from Ubuntu"
   fi
   echo "updating package lists"
