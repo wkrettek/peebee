@@ -67,6 +67,11 @@ final class Film: UIView {
         if going { player.play() }
     }
 
+    func setSpeed(_ rate: Float) {
+        player.defaultRate = rate
+        if player.rate != 0 { player.rate = rate }
+    }
+
     func pause() { player.pause() }
     func resume() { player.play() }
 
