@@ -88,7 +88,7 @@ class Web extends Client {
   async pull(...points) { for (const p of points) await this.page.mouse.move(p.x, p.y, { steps: 5 }) }
   release() { return this.page.mouse.up() }
   type(text) { return this.page.keyboard.type(text) }
-  key(k) { return this.page.keyboard.press({ 'ctrl+a': 'Control+a', 'shift+tab': 'Shift+Tab', space: 'Space', left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown', home: 'Home', end: 'End', escape: 'Escape', enter: 'Enter', tab: 'Tab' }[k] ?? k) }
+  key(k) { return this.page.keyboard.press({ 'ctrl+a': 'ControlOrMeta+a', 'shift+tab': 'Shift+Tab', space: 'Space', left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown', home: 'Home', end: 'End', escape: 'Escape', enter: 'Enter', tab: 'Tab' }[k] ?? k) }
   screenshot(path) { return this.page.screenshot({ path }) }
   /// A finger that goes down at the first of `points`, along the others, and up. Two points are a tap if
   /// they are the same. It rests for `rest` ms before it lets go, and without a rest it is a flick.

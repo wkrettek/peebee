@@ -41,7 +41,14 @@ test "what is taken along belongs to one person, and a server names no path" {
     a.settled("f1", 503, "")
     a.settled("f1", 0, "")
     assert a.packed("f1") is .Some(_)
-    a.leave("")
+    a.servers.open = false
+    a.screens = [.Home, .Settings]
+    press(mut a, .SignOut)
+    assert a.confirming_out && a.along().len() == 2 && a.me.token == "t"
+    press(mut a, .Back)
+    assert !a.confirming_out && a.along().len() == 2
+    press(mut a, .SignOut)
+    press(mut a, .ConfirmSignOut)
     assert a.bag.len() == 1 && a.bag[0].folder == "s1-u2" && does(mut a).contains("leave s1-u1")
 }
 test "the later place counts" {

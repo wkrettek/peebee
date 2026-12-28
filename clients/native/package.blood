@@ -1,4 +1,4 @@
-/// Runs `peebee.app` in a Linux window.
+/// Runs `peebee.app` in a Linux or macOS window.
 Package {
     name: "peebee.native"
     version: "0.1.0"

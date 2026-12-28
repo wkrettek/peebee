@@ -98,7 +98,8 @@ priv fn look_around() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clo
     let fd = std.sys.bind_udp(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.UNSPECIFIED, port: 0 })?
     defer std.sys.Net.close_quiet(move fd)
     std.sys.Net.set_nonblocking(fd, true)?
-    std.os.set_option(fd, std.os.SOL_SOCKET, SO_BROADCAST, 1)?
+    let broadcast: i32 = if std.os.target() is .MacOs { 32 } else { 6 }
+    std.os.set_option(fd, std.os.SOL_SOCKET, broadcast, 1)?
     let _ = std.sys.Net.send_to(fd, std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.from_bits(0xffff_ffff), port: 7359 }, QUESTION)?
     let poll = std.sys.Poll.open()?
     defer std.sys.Poll.close(mut poll) ?? ()
@@ -118,8 +119,6 @@ priv fn look_around() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clo
     }
     out
 }
-/// From <asm/socket.h>.
-priv const SO_BROADCAST: i32 = 6
 
 /// On a connection of its own.
 priv fn fetch_alone(method: str, url: str, auth: str, body: str, within: u64) -> (u64, str)

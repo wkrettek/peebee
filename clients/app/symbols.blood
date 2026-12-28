@@ -18,14 +18,25 @@ const SHRINK: u32 = 11
 const RETURN: u32 = 12
 const REPORT: u32 = 13
 const RATE: u32 = 14
+const PREVIOUS: u32 = 15
+const NEXT: u32 = 16
+const CHEVRON_UP: u32 = 17
+const CHEVRON_DOWN: u32 = 18
 
 pub fn player_mark(n: u32) -> Vec<Vec<f32>> {
     let out: Vec<Vec<f32>> = []
-    if n == GO {
+    if n == CHEVRON_UP || n == CHEVRON_DOWN {
+        let y: f32 = if n == CHEVRON_UP { 15.0 } else { 9.0 }
+        out.push([2.6, 5.0, y, 12.0, 24.0 - y, 19.0, y])
+    } else if n == GO {
         for i in 0..13 {
             let x = i.to_f32()
             out.push([2.8, 7.0 + x, 5.0 + x * 7.0 / 12.0, 7.0 + x, 19.0 - x * 7.0 / 12.0])
         }
+    } else if n == NEXT || n == PREVIOUS {
+        out.push([2.4, 5.0, 5.0, 15.0, 12.0, 5.0, 19.0, 5.0, 5.0])
+        out.push([2.4, 18.0, 5.0, 18.0, 19.0])
+        if n == PREVIOUS { for line in mut out { for i in 1..line.len() { if i % 2 == 1 { line[i] = 24.0 - line[i] } } } }
     } else if n == HOLD {
         out.push([4.5, 8.0, 5.8, 8.0, 18.2])
         out.push([4.5, 16.0, 5.8, 16.0, 18.2])
@@ -82,25 +93,45 @@ struct Sign {
     on: bool = false, disabled: bool = false
 }
 
+fn draw_mark(mut v: ui.View<Msg>, icon: u32, size: f32, ink: ui.Color, web: bool, disabled: bool) {
+    // On iOS posters lie on top, but the film is under the canvas. It can draw the same signs as Linux.
+    if web {
+        v.surface("sign", (if disabled { DIM_MARK } else { MARK }) + icon, .Fill, .Fill)
+    } else {
+        v.canvas_static("sign", ui.Size { w: size, h: size }) { mut c =>
+            let k = size / 24.0
+            for line in player_mark(icon) {
+                let pen = ui.canvas.StrokeStyle { width: line[0] * k, ink, caps: ui.CAP_ROUND }
+                let n: u64 = 3
+                while n + 1 < line.len() {
+                    c.line(ui.canvas.Pt.new(line[n - 2] * k, line[n - 1] * k), ui.canvas.Pt.new(line[n] * k, line[n + 1] * k), pen)
+                    n += 2
+                }
+            }
+        }
+    }
+    v.decorative()
+}
+
 fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Msg) {
     let primary = sign.mark == HOLD || sign.mark == GO
     let side = if primary { TRANSPORT } else { HIT }
     let wide = if sign.mark == RATE { PACE } else { side }
     let icon = sign.mark
-    let fill = if primary { paint(STRAWBERRY) } else { ui.Color.clear() }
     let white = paint(0xffffff).with_alpha(if sign.disabled { 0.45 } else { 1.0 })
+    let fill = if primary { white } else { ui.Color.clear() }
     let focus = v.scope_id().child(key).child("open")
     let hot = v.is_hovered(focus)
     let style = v.style(ui.Style {
         color: .Some(ui.Color.clear()), bg: .Some(fill), corners: .Circle, focus_for: focus
-        hover_bg: .Some(if sign.disabled { fill } else if primary { paint(0xc92042) } else { white.with_alpha(0.16) })
-        pressed_bg: .Some(if sign.disabled { fill } else if primary { paint(JELLY) } else { white.with_alpha(0.26) })
+        hover_bg: .Some(if sign.disabled { fill } else if primary { paint(0xe8e8e8) } else { white.with_alpha(0.16) })
+        pressed_bg: .Some(if sign.disabled { fill } else if primary { paint(0xcccccc) } else { white.with_alpha(0.26) })
         pad: ui.Insets.zero()
     })
     v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(side) }) { mut v =>
         v.button_box("open", sign.name, .Fill, .Fill, style, move msg)
         v.describe(if sign.disabled { ui.DISABLED } else { 0 }, sign.value)
-        if !a.controls_shown() { return }
+        if a.host.overlays && !a.host.under && !a.controls_shown() { return }
         v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             if icon == RATE {
                 say(mut v, "pace", sign.value, ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(white) })
@@ -109,26 +140,10 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
             }
             let size: f32 = if primary || icon == REWIND || icon == FORWARD { 26.0 } else { 22.0 }
             v.stack("picture", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
-                // On iOS posters lie on top, but the film is under the canvas. It can draw the same signs as Linux.
-                if a.host.overlays && !a.host.under {
-                    v.surface("sign", (if sign.disabled { DIM_MARK } else { MARK }) + icon, .Fill, .Fill)
-                } else {
-                    v.canvas_static("sign", ui.Size { w: size, h: size }) { mut c =>
-                        let k = size / 24.0
-                        for line in player_mark(icon) {
-                            let pen = ui.canvas.StrokeStyle { width: line[0] * k, ink: white, caps: ui.CAP_ROUND }
-                            let n: u64 = 3
-                            while n + 1 < line.len() {
-                                c.line(ui.canvas.Pt.new(line[n - 2] * k, line[n - 1] * k), ui.canvas.Pt.new(line[n] * k, line[n + 1] * k), pen)
-                                n += 2
-                            }
-                        }
-                    }
-                }
-                v.decorative()
+                draw_mark(mut v, icon, size, if primary { paint(0x000000) } else { white }, a.host.overlays && !a.host.under, sign.disabled)
                 if icon == REWIND || icon == FORWARD {
                     v.col("by", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                        say(mut v, "ten", "10", ui.Style { font: ui.Font.sized(10.0, ui.FACE_BOLD), color: .Some(white) })
+                        say(mut v, "seconds", "${a.likes.skip}", ui.Style { font: ui.Font.sized(10.0, ui.FACE_BOLD), color: .Some(white) })
                         v.decorative()
                     }
                 }
@@ -139,22 +154,23 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
                 v.rect("light", ui.Box { w: .Fixed(15.0), h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(paint(PEANUT)), radius: 1.5 }) })
             }
         }
-        if hot { player_hint(a, sign, mut v) }
+        if hot && a.player.choosing == .Nothing { player_hint(a, sign, mut v) }
     }
 }
 
 /// A hint above the time line, or below the title. Let longer names grow towards the middle.
 fn player_hint(a: App, sign: Sign, mut v: ui.View<Msg>) {
     let icon = sign.mark
-    let top = icon == RETURN || icon == REPORT || icon == EXPAND || icon == SHRINK
-    let sound = icon == SPEAKER || icon == MUTED || icon == QUALITY || icon == TRACKS
+    let top = icon == RETURN || icon == REPORT || icon == NEXT && !a.player.song
+    let full = icon == EXPAND || icon == SHRINK
+    let sound = icon == SPEAKER || icon == MUTED || icon == CAPTIONS || icon == TRACKS || full
     let below = sound && a.split_controls(v.width(), a.player.tongues.len() > 1, a.rates().len() > 1)
-    let left = icon == REWIND || icon == RETURN || (below && (icon == SPEAKER || icon == MUTED))
-    let right = (top && icon != RETURN) || icon == CAPTIONS || icon == QUALITY || icon == TRACKS
+    let left = icon == REWIND || icon == PREVIOUS || icon == RETURN || (below && (icon == SPEAKER || icon == MUTED))
+    let right = (top && icon != RETURN) || icon == CAPTIONS || icon == QUALITY || icon == TRACKS || full
     let align: ui.Align = if left { .Start } else if right { .End } else { .Center }
     let font = ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
-    let hint = if sign.disabled { "No subtitles" } else { sign.name.clone() }
-    let wide = width(mut v, hint, font).ceil() + 22.0
+    let hint = if sign.disabled { "No subtitles" } else if icon == CAPTIONS && !sign.value.is_empty() { "Subtitles · ${sign.value}" } else { sign.name.clone() }
+    let wide = std.num.min(width(mut v, hint, font).ceil() + 22.0, player_room(v.width()) - HIT - CONTROL_GAP)
     let style = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(paint(0x05090b).with_alpha(0.94)), radius: 7.0, pad: ui.Insets.xy(8.0, 5.0) })
     v.col("hint", ui.Box { align, h: .Fixed(0.0), justify: if top { .Start } else { .End } }) { mut v =>
         if top { v.spacer("above", .Fill, .Fixed(HIT + 6.0)) }
@@ -171,14 +187,15 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
     let p = a.player
     let tells = a.reports() && !p.failed
     let gap: f32 = 6.0
-    let used = HIT + gap + (if tells { HIT + gap } else { 0.0 }) + (if a.host.windowed { HIT + gap } else { 0.0 })
+    let next = !p.song && !p.next.is_empty() && !p.failed
+    let used = HIT + gap + (if tells { HIT + gap } else { 0.0 }) + (if next { HIT + gap } else { 0.0 })
     let room = std.num.max(player_room(v.width()) - used, 60.0)
     let font = ui.Font.sized(if v.width() < NARROW { 16.0 } else { 20.0 }, ui.FACE_SEMIBOLD)
     let offer = p.offering() && offer_in_bar(v.width(), v.height())
     let captions = p.captions_in_bar(v.width(), v.height())
     let lines: Vec<str> = if offer || captions { [] } else { wrap(mut v, p.title, font, room, 2) }
     v.row("top", ui.Box { align: .Center, gap }) { mut v =>
-        v.key(.Escape, ui.Mods {}, if a.full { Msg.FullScreen } else { Msg.Back })
+        v.key(.Escape, ui.Mods {}, if a.full && p.choosing == .Nothing { Msg.FullScreen } else { Msg.Back })
         player_button(a, mut v, "back", Sign { name: "Back", mark: RETURN }, .Back)
         v.col("title", ui.Box { w: .Fill, align: if offer || captions { .Center } else { .Start } }) { mut v =>
             if offer || captions || lines.len() > 1 {
@@ -188,7 +205,7 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
             if offer { offer_quality(p, mut v) }
             if captions {
                 let words = p.line.split("\n")
-                let size = caption_size(mut v, words, room - 12.0, 16.0)
+                let size = caption_size(mut v, words, room - 12.0, p.caption_points(16.0))
                 v.col("captions", ui.Box { w: .Hug, align: .Center, style: v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM)), radius: 4.0, pad: ui.Insets.xy(6.0, 2.0) }) }) { mut v =>
                     for i in 0..words.len() { caption_words(mut v, "line$i", words[i], room - 12.0, size) }
                 }
@@ -199,9 +216,6 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
             }
         }
         if tells { player_button(a, mut v, "tell", Sign { name: BUTTON, mark: REPORT }, .WriteReport) }
-        if a.host.windowed {
-            let screen = if a.full { Sign { name: "Leave full screen", mark: SHRINK } } else { Sign { name: "Full screen", mark: EXPAND } }
-            player_button(a, mut v, "full", screen, .FullScreen)
-        }
+        if next { player_button(a, mut v, "next", Sign { name: "Next episode", mark: NEXT }, .NextEpisode) }
     }
 }

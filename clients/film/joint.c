@@ -20,9 +20,12 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
-#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#else
+#include <sys/syscall.h>
 #ifndef F_SEAL_FUTURE_WRITE
 #define F_SEAL_FUTURE_WRITE 0x10
 #endif
@@ -45,10 +48,20 @@
 extern char **environ;
 __attribute__((weak)) extern const unsigned char peebee_decoder_start[];
 __attribute__((weak)) extern const unsigned char peebee_decoder_end[];
+#endif
 
 typedef struct { int fd; unsigned char *at; size_t size; } Memory;
-typedef struct { Memory film, pictures, sound; int sock; pid_t pid; } Joint;
+typedef struct {
+  Memory film, pictures, sound;
+  int sock;
+  pid_t pid;
+#ifdef __APPLE__
+  uint8_t record[FILM_BYTES];
+  size_t taken;
+#endif
+} Joint;
 
+#ifdef __linux__
 static pthread_mutex_t embed_lock = PTHREAD_MUTEX_INITIALIZER;
 static int embed_memfd = -1;
 static int embed_memfd_blocked = 0;
@@ -211,6 +224,7 @@ static int cache_candidate_dirs(char dirs[4][4096]) {
   if (snprintf(dirs[n], 4096, "/tmp/peebee-%u", (unsigned)getuid()) < 4096) n++;
   return n;
 }
+#endif
 
 static void drop(Memory *m) {
   if (m->at) munmap(m->at, m->size);
@@ -219,12 +233,31 @@ static void drop(Memory *m) {
 }
 // `mine`: only the app may write, also after the helper opened it anew. Otherwise only the helper needs to.
 static int make(Memory *m, const char *name, size_t size, int mine) {
+#ifdef __APPLE__
+  char key[32];
+  snprintf(key, sizeof key, "/%s-%08x", name, arc4random());
+  int fd = shm_open(key, O_RDWR | O_CREAT | O_EXCL, 0600);
+  if (fd < 0) return -1;
+  // Darwin has no seals. Give the helper only a read descriptor for the film.
+  int child = mine ? shm_open(key, O_RDONLY, 0) : fd;
+  if (shm_unlink(key) || child < 0 || ftruncate(fd, (off_t)size)) {
+    if (mine && child >= 0) close(child);
+    close(fd);
+    return -1;
+  }
+  *m = (Memory){child, 0, size};
+  void *at = mmap(0, size, mine ? PROT_READ | PROT_WRITE : PROT_READ, MAP_SHARED, fd, 0);
+  if (mine) close(fd);
+#else
   *m = (Memory){memfd_create(name, MFD_CLOEXEC | MFD_ALLOW_SEALING), 0, size};
   if (m->fd < 0 || ftruncate(m->fd, (off_t)size) < 0) return drop(m), -1;
   void *at = mmap(0, size, mine ? PROT_READ | PROT_WRITE : PROT_READ, MAP_SHARED, m->fd, 0);
+#endif
   if (at == MAP_FAILED) return drop(m), -1;
   m->at = at;
+#ifndef __APPLE__
   if (fcntl(m->fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | (mine ? F_SEAL_FUTURE_WRITE : 0) | F_SEAL_SEAL) < 0) return drop(m), -1;
+#endif
   return 0;
 }
 
@@ -268,13 +301,19 @@ static int spawn_path_with_fds(Joint *j, const char *path, char *const args[], i
     give[i] = fcntl(from[i], F_DUPFD_CLOEXEC, 16);
     bad |= give[i] < 0 || posix_spawn_file_actions_adddup2(&what, give[i], 3 + i);
   }
+  short flags = POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF;
+#ifdef __APPLE__
+  flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+#else
   bad |= posix_spawn_file_actions_addclosefrom_np(&what, 7);
+#endif
+  // It starts without what the window blocked or ignored.
   sigset_t set;
   sigemptyset(&set);
   posix_spawnattr_setsigmask(&how, &set);
   sigaddset(&set, SIGPIPE);
   posix_spawnattr_setsigdefault(&how, &set);
-  posix_spawnattr_setflags(&how, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+  bad |= posix_spawnattr_setflags(&how, flags);
   char *none[] = {0};
   pid_t pid = 0;
   int rc = bad ? EIO : posix_spawn(&pid, path, &what, &how, args, none);
@@ -289,6 +328,7 @@ static int spawn_path_with_fds(Joint *j, const char *path, char *const args[], i
   return 0;
 }
 
+#ifdef __linux__
 /* Fallback memfd spawn via fork+execveat when /proc/<pid>/fd is unavailable (e.g. hidepid or no /proc). */
 static int spawn_memfd_execveat(Joint *j, int exec_fd, char *const args[], int both1, int *exec_err) {
   int give[4] = {-1, -1, -1, -1}, errpipe[2] = {-1, -1};
@@ -412,6 +452,7 @@ static int spawn_from_cache(Joint *j, char *const args[], int both1) {
   }
   return -1;
 }
+#endif
 
 // Starts an external helper path with new memory for pictures and sound. The film's stays. 0, or -1.
 int64_t peebee_joint_start(uint64_t h, const uint8_t *path, size_t n, uint64_t room, uint64_t frames) {
@@ -420,9 +461,29 @@ int64_t peebee_joint_start(uint64_t h, const uint8_t *path, size_t n, uint64_t r
   if (n < 1 || n >= sizeof name || room < 1 || room > 1u << 30 || frames < 1 || frames > 48000 * 60) return -1;
   memcpy(name, path, n);
   name[n] = 0;
+#ifdef __APPLE__
+  if (!strcmp(name, "peebee-film")) {
+    char executable[4096];
+    uint32_t length = sizeof executable;
+    if (_NSGetExecutablePath(executable, &length) || !realpath(executable, name)) return -1;
+    strrchr(name, '/')[1] = 0;
+    if (strlcat(name, "peebee-film", sizeof name) >= sizeof name) return -1;
+  }
+#endif
   peebee_joint_stop(h);
   if (make(&J->pictures, "peebee-pictures", room, 0) < 0 || make(&J->sound, "peebee-sound", frames * 8, 0) < 0) return peebee_joint_stop(h), -1;
+#ifdef __APPLE__
+  J->taken = 0;
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, both) < 0) return peebee_joint_stop(h), -1;
+  // Darwin may block a send on a full local stream even with MSG_DONTWAIT.
+  if (fcntl(both[0], F_SETFL, O_NONBLOCK) || fcntl(both[0], F_SETFD, FD_CLOEXEC) || fcntl(both[1], F_SETFD, FD_CLOEXEC)) {
+    close(both[0]);
+    close(both[1]);
+    return peebee_joint_stop(h), -1;
+  }
+#else
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, both) < 0) return peebee_joint_stop(h), -1;
+#endif
   J->sock = both[0];
   int rc = spawn_path_with_fds(J, name, args, both[1], NULL);
   close(both[1]);
@@ -430,6 +491,7 @@ int64_t peebee_joint_start(uint64_t h, const uint8_t *path, size_t n, uint64_t r
   return 0;
 }
 
+#ifdef __linux__
 // Starts the embedded sandboxed decoder (chip == 0: CPU-only strict seccomp; chip != 0: VA-API + CPU fallback).
 int64_t peebee_joint_start_embedded(uint64_t h, int64_t chip, uint64_t room, uint64_t frames) {
   int both[2];
@@ -528,6 +590,7 @@ int64_t peebee_joint_is_decoder_fds(void) {
   if (fstat(FILM_SOUND_FD, &st) < 0 || !S_ISREG(st.st_mode)) return 0;
   return 1;
 }
+#endif
 
 int64_t peebee_joint_socket(uint64_t h) { return J->sock; }
 int64_t peebee_joint_pid(uint64_t h) { return J->pid; }
@@ -536,6 +599,7 @@ int64_t peebee_joint_send(uint64_t h, const uint8_t *what, size_t n) {
   for (;;) {
     ssize_t k = send(J->sock, what, n, MSG_DONTWAIT | MSG_NOSIGNAL);
     if (k == (ssize_t)n) return 1;
+    if (k > 0) shutdown(J->sock, SHUT_WR);
     if (k < 0 && errno == EINTR) continue;
     return k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : -1;
   }
@@ -545,8 +609,20 @@ int64_t peebee_joint_send(uint64_t h, const uint8_t *what, size_t n) {
 int64_t peebee_joint_receive(uint64_t h, uint8_t *into, size_t n) {
   int reset = 0;
   for (;;) {
+#ifdef __APPLE__
+    if (n != FILM_BYTES) return -1;
+    ssize_t k = recv(J->sock, J->record + J->taken, n - J->taken, MSG_DONTWAIT);
+    if (k > 0) {
+      J->taken += k;
+      if (J->taken < n) continue;
+      memcpy(into, J->record, n);
+      J->taken = 0;
+      return n;
+    }
+#else
     ssize_t k = recv(J->sock, into, n, MSG_DONTWAIT | MSG_TRUNC);
     if (k > 0) return k;
+#endif
     if (k < 0 && errno == EINTR) continue;
     // Said once if it ended with something of ours unread. What it said before that still lies here.
     if (k < 0 && errno == ECONNRESET && !reset++) continue;

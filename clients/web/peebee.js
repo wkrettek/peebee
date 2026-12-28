@@ -88,11 +88,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) unseen = setTimeout(tune, 60000)
   else if (tuned && !socket) tune()
 })
-// What the app wants to be woken for. What is due while nobody can see the page waits until somebody can.
+// The next episode also starts in a background tab. Other timers can wait.
+const WAKE_NEXT = 2
 const wakes = []
 function wakeUp() {
-  if (document.hidden) return
-  wakes.forEach((wake, id) => { if (wake?.due) { wakes[id] = null; hear({ Awake: { id } }) } })
+  wakes.forEach((wake, id) => { if (wake?.due && (!document.hidden || id === WAKE_NEXT)) { wakes[id] = null; hear({ Awake: { id } }) } })
 }
 document.addEventListener('visibilitychange', wakeUp)
 const jobs = {
@@ -162,7 +162,8 @@ pictures.set(2_000_000_001, Object.assign(new Image(), { src: 'favicon.svg' }))
 // What home draws over its wide pictures, which would hide it on the canvas: `SIGN_PLAY` and what follows it in app/home.blood.
 const drawn = (size, inside) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" preserveAspectRatio="none">${inside}</svg>`)}`
 const playSign = (face, ink) => drawn(40, `<circle cx="20" cy="20" r="20" fill="${face}"/><path d="M16 12L29 20L16 28Z" fill="${ink}"/>`)
-const signs = [playSign('#dd2144', '#fff'), ...['#0f1d1dd1', '#e0506b'].map(c => drawn(1, `<path d="M0 0H1V1H0Z" fill="${c}"/>`)), playSign('#ecb263', '#2b1a16')]
+const watchedSign = drawn(24, `<circle cx="12" cy="12" r="12" fill="#2f7a78"/><path d="M6.5 12.5L10.2 16.2L17.5 8.5" fill="none" stroke="#fbebcb" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`)
+const signs = [playSign('#dd2144', '#fff'), ...['#0f1d1dd1', '#e0506b'].map(c => drawn(1, `<path d="M0 0H1V1H0Z" fill="${c}"/>`)), playSign('#ecb263', '#2b1a16'), watchedSign]
 signs.forEach((src, n) => pictures.set(2_000_000_002 + n, Object.assign(new Image(), { src, className: 'sign' })))
 // The canvas renderer in the browser doesn't draw strokes. Use the same points as the window.
 const mark = 2_000_000_100, dimMark = 2_000_000_150
@@ -172,8 +173,10 @@ function playerMark(slot) {
   icon.setAttribute('viewBox', '0 0 24 24')
   icon.setAttribute('class', 'player-mark')
   if (slot > dimMark) icon.setAttribute('opacity', '0.45')
-  for (const [width, ...points] of take('app_mark', slot - (slot > dimMark ? dimMark : mark))) {
+  const number = slot - (slot > dimMark ? dimMark : mark)
+  for (const [width, ...points] of take('app_mark', number)) {
     const line = svg('polyline')
+    if (number === 1 || number === 2) line.setAttribute('stroke', 'black') // Play and pause
     line.setAttribute('points', points.join(' ')); line.setAttribute('stroke-width', width)
     icon.append(line)
   }
@@ -333,11 +336,21 @@ function forget() {
   typing = document.activeElement?.tagName === 'INPUT' ? document.activeElement : null
 }
 
+let wheelVolume = false, wheel = 0
+function syncCursor() {
+  const state = ui.exports.app_cursor(ui.handle)
+  wheelVolume = !!(state & 8)
+  const shape = state & 7
+  document.documentElement.classList.toggle('still', shape === 5)
+  surface.style.cursor = shape === 1 ? 'pointer' : shape === 2 ? 'text' : 'default'
+}
+
 function onFrame(frame) {
   if (!ui) return
   forget()
   if (frame) bare(frame)
   if (frame?.surfaces) { hang(frame.surfaces); film.place(frame.surfaces) }
+  syncCursor()
   hold(frame?.focus)
   work()
   const now = take('app_trail')
@@ -380,6 +393,11 @@ try {
       e.preventDefault(); send(EV.key, e.shiftKey ? 2 : 0, e.key === 'Tab' ? 9 : 13)
       return
     }
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && !film.shown() && e.target.tagName !== 'INPUT') {
+      e.preventDefault()
+      send(EV.key, 0, 47)
+      return
+    }
     const key = moves[e.key], playing = film.shown()
     if (!key || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
     if (e.key !== 'F8' && (playing ? /Home|End/.test(e.key) : e.target.tagName === 'INPUT')) return
@@ -401,7 +419,19 @@ try {
     box.value = text; box.dispatchEvent(new Event('input'))
     if (access.contains(had)) had.focus({ preventScroll: true })
   }, true)
-  finger(surface, () => !film.shown() && !ui.dead, () => ui.exports.app_scrolled(ui.handle))
+  finger(surface, () => !film.shown() && !ui.dead, () => ui.exports.app_scrolled(ui.handle),
+    (x, y) => ui.exports.app_on_scrollbar(ui.handle, x, y))
+  // Mouse wheel adjusts volume while watching a film.
+  surface.addEventListener('wheel', e => {
+    if (!wheelVolume || ui.dead || !e.deltaY || e.ctrlKey || e.metaKey) return
+    e.preventDefault()
+    e.stopPropagation()
+    wheel += e.deltaY * (e.deltaMode ? 40 : 1)
+    if (Math.abs(wheel) >= 40) {
+      send(EV.key, 0, wheel < 0 ? moves.ArrowUp : moves.ArrowDown)
+      wheel = 0
+    }
+  }, { capture: true, passive: false })
   // Boxes keep their keys to themselves. These two belong to the app.
   for (const box of [access, document.getElementById('access-overlay')]) {
     box?.addEventListener('keydown', e => {

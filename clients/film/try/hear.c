@@ -1,37 +1,32 @@
 // The app's side for the sound of a film: hear HELPER FILM OUT SECONDS [AT_US | t:STREAM | w:MS]...
 // Jumps, plays, and writes the sound that comes to OUT.0, OUT.1 and so on. t: takes another sound track where the film is,
 // and w: waits before the next, so that a jump comes in the middle of something. One line for each says what came.
-#define _GNU_SOURCE
-#include "../film.h"
+#include "../joint.c"
 #include <assert.h>
-#include <fcntl.h>
 #include <poll.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/mman.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <time.h>
-#include <unistd.h>
 
 enum { BLOCKS = 32, FRAMES = 96000 };
-static int conn, film;
-static unsigned char *input;
-static const float *ring;
+static int film;
+static Joint *joint;
 static uint64_t loan, heard, lent[BLOCKS], loans[BLOCKS];
 static struct stat file;
 static unsigned wanted; // Blocks that the sound asked for.
 
 static double ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
-static void say(FilmMessage m) { m.version = FILM_VERSION; assert(send(conn, &m, sizeof m, MSG_NOSIGNAL) == sizeof m); }
+static void say(FilmMessage m) {
+  m.version = FILM_VERSION;
+  assert(peebee_joint_send((uintptr_t)joint, (const uint8_t *)&m, sizeof m) == 1);
+}
 // The next message, or none after `wait` ms. The film's blocks are given on the way.
 static int next(FilmMessage *m, int wait) {
   for (;;) {
-    struct pollfd p = {conn, POLLIN, 0};
+    struct pollfd p = {joint->sock, POLLIN, 0};
     if (poll(&p, 1, wait) <= 0) return 0;
-    if (recv(conn, m, sizeof *m, 0) != sizeof *m) { fprintf(stderr, "the helper is gone\n"); exit(1); }
+    int64_t got = peebee_joint_receive((uintptr_t)joint, (uint8_t *)m, sizeof *m);
+    if (!got) continue;
+    if (got != sizeof *m) { fprintf(stderr, "the helper is gone\n"); exit(1); }
     assert(m->version == FILM_VERSION);
     if (m->kind == FILM_BACK) {
       int i = 0;
@@ -48,7 +43,7 @@ static int next(FilmMessage *m, int wait) {
       int i = 0;
       while (i < BLOCKS && lent[i]) i++;
       assert(i < BLOCKS);
-      ssize_t n = pread(film, input + (size_t)i * FILM_BLOCK_BYTES, FILM_BLOCK_BYTES, block * FILM_BLOCK_BYTES);
+      ssize_t n = pread(film, joint->film.at + (size_t)i * FILM_BLOCK_BYTES, FILM_BLOCK_BYTES, block * FILM_BLOCK_BYTES);
       assert(n > 0);
       lent[i] = 1;
       loans[i] = ++loan;
@@ -56,27 +51,14 @@ static int next(FilmMessage *m, int wait) {
     } else return 1;
   }
 }
-static int memory(const char *name, size_t bytes) { int fd = memfd_create(name, MFD_CLOEXEC); assert(fd >= 0 && !ftruncate(fd, bytes)); return fd; }
-
 int main(int argc, char **argv) {
   assert(argc > 5);
   film = open(argv[2], O_RDONLY | O_CLOEXEC);
   assert(film >= 0 && !fstat(film, &file));
   const double seconds = atof(argv[4]);
-  int blocks = memory("blocks", (size_t)BLOCKS * FILM_BLOCK_BYTES), pictures = memory("pictures", FILM_POOL_BYTES), sound = memory("sound", FRAMES * 8), both[2];
-  input = mmap(0, (size_t)BLOCKS * FILM_BLOCK_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, blocks, 0);
-  ring = mmap(0, FRAMES * 8, PROT_READ, MAP_SHARED, sound, 0);
-  assert(input != MAP_FAILED && ring != MAP_FAILED && !socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, both));
-  pid_t pid = fork();
-  if (!pid) {
-    int from[] = {both[1], blocks, pictures, sound}, to[4];
-    for (int i = 0; i < 4; i++) to[i] = fcntl(from[i], F_DUPFD_CLOEXEC, 16);
-    for (int i = 0; i < 4; i++) dup2(to[i], FILM_SOCKET_FD + i);
-    execl(argv[1], argv[1], (char *)0);
-    _exit(1);
-  }
-  close(both[1]);
-  conn = both[0];
+  joint = (Joint *)peebee_joint_new(BLOCKS);
+  assert(joint && peebee_joint_start((uintptr_t)joint, (const uint8_t *)argv[1], strlen(argv[1]), FILM_POOL_BYTES, FRAMES) == 0);
+  const float *ring = (const float *)joint->sound.at;
   say((FilmMessage){.kind = FILM_OPEN, .open = {.size = file.st_size, .blocks = BLOCKS, .sound_frames = FRAMES, .max_width = 8192, .max_height = 4320}});
   FilmMessage m;
   unsigned tracks = 0;
@@ -133,9 +115,9 @@ int main(int argc, char **argv) {
     // picture, first sound, how long, holes, whether it ended, and after how many blocks and ms the first came.
     printf("sound %lld %lld %lld %u %u %u %.1f\n", (long long)place, (long long)from, (long long)frames, holes, ended, blocks_first, first);
   }
-  close(conn);
+  close(joint->sock);
   int status;
-  waitpid(pid, &status, 0);
+  waitpid(joint->pid, &status, 0);
   printf("exit %d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status));
   return 0;
 }

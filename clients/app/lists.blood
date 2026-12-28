@@ -15,7 +15,11 @@ fn App.open_list(mut a: App, id: str, kind: ListKind, name: str) {
 
 /// Opens what is on a card.
 fn App.open_item(mut a: App, id: str) {
-    if a.item(id) is .Some(i) && i.list() is .Some(kind) { a.open_list(id, kind, i.title) } else { a.go(.Page { id: id.clone() }) }
+    if a.item(id) is .Some(i) {
+        if i.list() is .Some(kind) { return a.open_list(id, kind, i.title) }
+        if a.music && i.kind == "Audio" { return a.play(id, 0.0) }
+    }
+    a.go(.Page { id: id.clone() })
 }
 
 fn App.ask_list(mut a: App, id: str, kind: ListKind) {
@@ -38,8 +42,8 @@ fn list_actions(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     if mine && a.doomed == id {
         lines(mut v, "sure", "Delete this $name? The films in it stay.", ui.Font.sized(15.0, ui.FACE_REGULAR), v.width() - 2.0 * EDGE)
         v.row("list-actions", ui.Box { gap: BESIDE }) { mut v =>
-            button(mut v, "delete", "Delete", .DeleteList(id.clone()))
             button(mut v, "keep", "Keep it", .AskDelete(""))
+            danger_button(mut v, "delete", "Delete", .DeleteList(id.clone()))
         }
         return
     }
@@ -74,7 +78,7 @@ fn App.list_gone(mut a: App, id: str) {
 
 /// A show stands for its episodes, which have to be here first.
 fn App.play_all(mut a: App, id: str) {
-    if a.player.open { return }
+    if a.screen() is .Player { return }
     let .Some(s) = a.shelf("library/$id") else { return }
     let shows: Vec<str> = []
     for i in s.items { if i.kind == "Series" { shows.push(i.id.clone()) } }
@@ -225,7 +229,7 @@ fn App.make_list(mut a: App) {
     a.ask(.MadeList, "POST", "/Playlists", std.json.encode<NewList>(NewList { name, ids: [a.sorting.clone()], user: a.me.user.clone(), open: !a.only_mine }))
 }
 
-fn new_list_box() -> ui.Id { ui.key("in-lists").child("form").child("name") }
+fn new_list_box() -> ui.Id { screen_key("in-lists").child("form").child("name") }
 
 fn in_lists(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("in-lists", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: page }) { mut v =>

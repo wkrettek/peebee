@@ -5,6 +5,7 @@
 #   tools/setup.sh reference       also real Jellyfin, to compare with
 #   tools/setup.sh clients         also Chrome's driver, a virtual display and the graphics libraries
 #   tools/setup.sh firefox         also the Firefox that Playwright drives, after "clients"
+#   tools/setup.sh mac             Apple Silicon desktop client
 #   tools/setup.sh ios             on a Mac with Xcode instead: Blood and what the iPhone app needs
 # Then load the settings it prints:  . "${PEEBEE_TOOLS:-$HOME/.peebee}/env"
 set -eu
@@ -14,6 +15,7 @@ mkdir -p "$tools/dl"
 # Refuses a push straight to main.
 git -C "$(dirname "$0")/.." config core.hooksPath .githooks
 
+if ! command -v sha256sum >/dev/null; then sha256sum() { shasum -a 256 "$@"; }; fi
 pinned() { [ -f "$2" ] && [ "$(sha256sum < "$2" | cut -d" " -f1)" = "$1" ]; }
 fetch() { # URL SHA256 FILE: downloads once, and refuses anything but the pinned file
   if ! pinned "$2" "$tools/dl/$3"; then
@@ -105,17 +107,23 @@ firefox() {
 }
 
 if [ "$(uname)" = Darwin ]; then
-  [ "$*" = ios ] || { echo 'setup: on a Mac there is only: tools/setup.sh ios' >&2; exit 2; }
+  case "$*" in
+    ios) target=ios; command -v xcodegen >/dev/null || brew install xcodegen ;;
+    mac|clients)
+      target=mac
+      [ "$(uname -m)" = arm64 ] || { echo 'setup: the desktop app needs Apple Silicon' >&2; exit 2; }
+      for tool in meson ninja pkg-config xz; do command -v "$tool" >/dev/null || brew install "$tool"; done ;;
+    *) echo 'usage: tools/setup.sh mac | ios' >&2; exit 2 ;;
+  esac
   dir="$HOME/.blood/toolchains/v0.0.22"
   if [ ! -x "$dir/blood" ]; then
     fetch https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-macos-arm64.tar.gz c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4 blood-0.0.22-mac.tar.gz
     rm -rf "$dir"; mkdir -p "$dir" "$HOME/.blood/bin"; tar -xzf "$tools/dl/blood-0.0.22-mac.tar.gz" -C "$dir"
     ln -sfn toolchains/v0.0.22 "$HOME/.blood/default"; ln -sfn ../default/blood "$HOME/.blood/bin/blood"
   fi
-  command -v xcodegen >/dev/null || brew install xcodegen
   ui_library
   echo "export PATH=\"$HOME/.blood/bin:\$PATH\"" > "$tools/env"
-  echo "ready. Now run:  . $tools/env && clients/build.sh ios"
+  echo "ready. Now run:  . $tools/env && clients/build.sh $target"
   exit 0
 fi
 linux_packages "$@"

@@ -17,7 +17,7 @@ priv const FAR: i64 = 80000
 /// Nobody needs more ahead than this.
 priv const AHEAD: i64 = 48000
 
-/// `pulse.c` or `alsa.c` keeps everything in `ear`, which one thread has to itself.
+/// One sound thread calls the platform backend for each ear.
 pub shareable extern service Pulse {
     fn open(bell: i32) -> u64 = "peebee_ear_open"
     fn card(bell: i32) -> u64 = "peebee_ear_card"

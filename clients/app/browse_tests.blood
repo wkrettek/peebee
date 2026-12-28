@@ -127,6 +127,17 @@ test "typing quickly sends one search at a time, and ends with the last" {
     assert screen_of(a).contains("status Nothing found") && asked(mut a).is_empty()
 }
 
+test "search shows a series immediately and keeps matches from other shows" {
+    let a = at_home()
+    type_search(mut a, "river")
+    let titles = asked(mut a)[0].0
+    a.hear(.Reply { id: titles, status: 200, body: r#"{"Items":[{"Id":"s1","Name":"River","Type":"Series"},{"Id":"m1","Name":"River Road","Type":"Movie"}]}"# })
+    assert a.found_for == "river" && a.shelf("found") is .Some(s) && s.items.len() == 2
+    let episodes = asked(mut a)[0].0
+    a.hear(.Reply { id: episodes, status: 200, body: r#"{"Items":[{"Id":"e1","Name":"River One","Type":"Episode","SeriesId":"s1"},{"Id":"e2","Name":"River Two","Type":"Episode","SeriesId":"s1"},{"Id":"e3","Name":"River Three","Type":"Episode","SeriesId":"s2"}]}"# })
+    assert a.shelf("found") is .Some(s) && s.items.len() == 3 && s.items[0].id == "s1" && s.items[1].id == "m1" && s.items[2].id == "e3"
+}
+
 test "a show lists its episodes under their seasons" {
     let a = at_home()
     press(mut a, .Show("s1"))
@@ -317,6 +328,22 @@ fn frame(mut a: App, mut w: ui.Scene<Msg>, n: u64, press: [ui.KeyIn]) {
     let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
 }
 
+test "Tab wraps between the last film and the first control" {
+    let a = with_posters(45)
+    let w = ui.Scene.open<Msg>(256, 800.0, 600.0)
+    for n in 0..4 { frame(mut a, mut w, n, []) }
+    frame(mut a, mut w, 4, [.End])
+    frame(mut a, mut w, 5, [.Tab])
+    let first = w.focused()
+    w.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift: true } }, draw, on)
+    for n in 6..9 { frame(mut a, mut w, n, []) }
+    let lines = a.lines()
+    let last = lines[lines.len() - 1]
+    assert w.focused() == last[last.len() - 1]
+    frame(mut a, mut w, 9, [.Tab])
+    assert w.focused() == first
+}
+
 test "End and Home scroll and leave the focus, and the arrows go on from it" {
     let a = with_posters(400)
     let w = ui.Scene.open<Msg>(256, 800.0, 600.0)
@@ -489,4 +516,42 @@ test "a place is given back only after the server has answered what lost it" {
     b.go(.Page { id: "s1" })
     press(mut b, .Flip { id: "s1", what: .Played })
     assert b.lost is .None
+}
+
+test "the episode picture plays and its title opens the details" {
+    for width in [320.0f32, 800.0f32] {
+        for action in ["details", "play", "resume", "keyboard"] {
+            let a = at_home()
+            a.host.overlays = width < WIDE
+            press(mut a, .Show("s1"))
+            let saved: i64 = if action == "play" { 0 } else { 600000000 }
+            a.stock("show/s1", [Item { id: "e1", title: "One", kind: "Episode", position: saved, ticks: 1200000000, still: "image&wide" }], 42)
+            a.pictures.insert("image&wide${a.wide_size()}", .Here(3))
+            let w = ui.Scene.open<Msg>(256, width, 960.0)
+            frame(mut a, mut w, 0, [])
+            let row = a.lines()[0]
+            let picture = page_list().child("parts").child("e1").child("still").child("picture")
+            let sign = picture.child("over").child("sign")
+            assert w.rect_of(sign) is .None
+            let area = w.rect_of(row[0]) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+            let (x, y) = (area.x + area.w / 2.0, area.y + area.h / 2.0)
+            assert area.w >= 120.0 && w.rect_of(picture.child("poster")) is .Some(_)
+            w.input_with(mut a, .Move { x, y }, draw, on)
+            frame(mut a, mut w, 1, [])
+            assert w.rect_of(sign) is .Some(s) && s.x + s.w / 2.0 == x && s.y + s.h / 2.0 == y
+            if action == "keyboard" {
+                w.input_with(mut a, .Move { x: 0.0, y: 0.0 }, draw, on)
+                w.input_with(mut a, .Focus { id: row[0] }, draw, on)
+                frame(mut a, mut w, 2, [])
+                assert w.rect_of(sign) is .Some(_)
+                frame(mut a, mut w, 3, [.Enter])
+            } else {
+                let hit = if action == "details" { x + area.w / 2.0 + 20.0 } else { x }
+                w.input_with(mut a, .Down { x: hit, y }, draw, on)
+                w.input_with(mut a, .Up { x: hit, y }, draw, on)
+            }
+            if action == "details" { assert a.screen() is .Page { id } && id == "e1" && !a.player.open }
+            else { assert a.player.open && a.player.item == "e1" && a.player.at == saved.to_f64() / 10000000.0 }
+        }
+    }
 }

@@ -1,4 +1,21 @@
-# The desktop app on Linux
+# The desktop app
+
+## Apple Silicon Macs
+
+Use macOS 15 or later, the Xcode Command Line Tools and Homebrew. From the repository root, run
+
+```sh
+tools/setup.sh mac
+. ~/.peebee/env
+clients/build.sh mac
+open build/Peebee.app
+```
+
+The first build compiles FFmpeg and dav1d. You can move the whole app to Applications.
+It uses Metal for display, Core Audio for sound and the processor for decoding.
+The build signs the app locally. It has no Apple notarization.
+
+## Linux
 
 For computers with an Intel or AMD processor that supports x86-64-v3. Tried on Debian 13, Ubuntu 24.04,
 Fedora 43 and Arch. Debian 12 is too old. You also need a Peebee or Jellyfin server at home.

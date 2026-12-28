@@ -1,5 +1,6 @@
 /* Peebee film helper, #349 round 3. One 128-byte little-endian record per
- * SOCK_SEQPACKET message. Zero unused bytes. No pointers, strings or fds.
+ * SOCK_SEQPACKET message (fixed-size stream records on Mac).
+ * Zero unused bytes. No pointers, strings or fds.
  * Check the received length (including MSG_TRUNC), version, direction and
  * each field's limits before arithmetic. Bad records end the connection.
  * The app never blocks sending. The helper always keeps a reader running.
@@ -8,7 +9,7 @@
  * discovery use run 0. GOAL increases run even across helper restarts.
  * Echo the originating run even when returning work after cancellation.
  *
- * The helper starts without arguments or environment. Descriptor 3 is the
+ * The helper starts with an empty environment. Descriptor 3 is the
  * socket, 4 the film's blocks (read-only), 5 the pictures, 6 the sound ring.
  * 0 to 2 are /dev/null and nothing else is open.
  *
@@ -39,8 +40,8 @@
 #error "film messages require little endian"
 #endif
 
-/* Inherited by the embedded decoder. Descriptors 0 to 2 are /dev/null. The app
- * starts the helper with an empty environment and no extra arguments. */
+/* Inherited by the decoder. Descriptors 0 to 2 are /dev/null. The app
+ * passes --chip only for hardware decoding on Linux. */
 enum { FILM_SOCKET_FD = 3, FILM_BLOCKS_FD = 4, FILM_PICTURES_FD = 5, FILM_SOUND_FD = 6 };
 enum { FILM_VERSION = 3, FILM_BYTES = 128, FILM_BLOCK_BYTES = 64 * 1024,
        FILM_MAX_TRACKS = 64, FILM_MAX_WIDTH = 8192, FILM_MAX_HEIGHT = 4320,

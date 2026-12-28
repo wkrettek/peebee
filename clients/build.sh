@@ -1,9 +1,13 @@
 #!/bin/sh
-# Builds the clients into ../build: clients/build.sh [web] [native] [ios]    (the first two by default)
+# Builds the clients into ../build: clients/build.sh [web] [native] [mac] [ios]
 set -eu
 cd "$(dirname "$0")"
 [ -f pkg/.commit ] || { echo 'clients: run tools/setup.sh clients first' >&2; exit 1; }
-[ $# -gt 0 ] || set -- web native
+if [ "$(uname)" = Darwin ]; then
+  [ $# -gt 0 ] || set -- mac
+else
+  [ $# -gt 0 ] || set -- web native
+fi
 film/patch.sh
 blood pkg fetch
 blood check ios # Only a Mac can build it, but any machine can tell that it still fits.
@@ -28,10 +32,18 @@ for what in "$@"; do
       node -e 'const fs = require("node:fs"), app = process.argv[1]
         fs.writeFileSync(app + ".br", require("node:zlib").brotliCompressSync(fs.readFileSync(app)))' "$out/web.new/surface.wasm"
       rm -rf "$out/web"; mv "$out/web.new" "$out/web" ;;
-    native)
+    native|mac)
+      if [ "$what" = mac ] && [ "$(uname -sm)" != "Darwin arm64" ]; then
+        echo 'clients: mac needs an Apple Silicon Mac' >&2; exit 2
+      fi
       [ -d native ] || continue
       # Build the sandboxed decoder first so peebee-client embeds it in a single binary.
       (cd .. && clients/film/build.sh)
+      if [ "$(uname)" = Darwin ]; then
+        MACOSX_DEPLOYMENT_TARGET=15.0 blood build peebee.native.main -o "$out/peebee-native"
+        mac/bundle.sh "$out"
+        continue
+      fi
       blood build peebee.native.main -o "$out/peebee-client"
       # Verify Blood did not serve a stale cached object for the embedded decoder.
       node -e '

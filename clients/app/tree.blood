@@ -48,6 +48,19 @@ pub fn seen<Msg>(scene: ui.Scene<Msg>) -> Vec<Seen> {
     out
 }
 
+/// Cursor 5 is transparent over the movie only. The other shapes use the host ABI.
+pub fn App.cursor(a: App, scene: ui.Scene<Msg>) -> u32 {
+    if !a.report.open && a.screen() is .Player && !a.controls_shown() { return 5 }
+    let .Some(sem) = scene.a11y.node(scene.hovered()) else { return 0 }
+    let n = sem.to_abi(0, 0)
+    if n.flags & ui.DISABLED != 0 { return 0 }
+    if n.role == ui.engine.Role.TextField.raw() { return 2 }
+    if n.role == ui.engine.Role.Button.raw() || n.role == ui.engine.Role.Switch.raw() { return 1 }
+    0
+}
+
+pub fn App.wheel_volume(a: App) -> bool { !a.report.open && a.screen() is .Player && a.player.choosing == .Nothing && a.host.loud }
+
 /// What a piece of text is, from what the drawing code said about it.
 fn part_said(value: str) -> str {
     if value == HEADING { return "heading" }

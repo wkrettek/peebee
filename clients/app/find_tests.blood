@@ -244,3 +244,39 @@ test "a change that got no answer isn't sent again by itself" {
     }
     assert sent == 1 && read == 1 && a.note == "Can't reach the server"
 }
+
+test "saved servers appear before discovery and exclude their nearby addresses" {
+    let a = typed("nas")
+    answer(mut a, [("http://nas:8098", "aa", "den")])
+    let login = sent_by(mut a)[0].0
+    a.hear(.Reply { id: login, status: 200, body: r#"{"User":{"Id":"u1","Name":"fin"},"AccessToken":"tok","ServerId":"aa"}"# })
+    let saved = ""
+    for d in a.take() { if d is .Save { text, .. } { saved = text.clone() } }
+    let b = lone(saved)
+    press(mut b, .SwitchServer)
+    assert b.servers.saved.len() == 1 && b.servers.saved[0].entry().name == "den"
+    let _ = b.take()
+    b.hear(.Nearby { addresses: ["http://nas:8098", "http://lan:8098", "http://attic:8096"] })
+    answer(mut b, [("http://lan:8098", "aa", "den"), ("http://attic:8096", "bb", "attic")])
+    assert b.other_servers().len() == 1 && b.other_servers()[0].name == "attic"
+    b.servers.saved[0].title = ""
+    assert b.other_servers().len() == 1
+    b.inspected("http://nas:8098", 0, "")
+    assert b.other_servers().len() == 2
+}
+
+test "when restoring, connection failures get a grace period" {
+    let a = lone(SAVED)
+    answer(mut a, [])
+    answer(mut a, [])
+    assert a.misses() && a.screen() is .Home && a.signed_in()
+    let before = screen_of(a)
+    assert before.contains("status Connecting…") && !before.contains("button Try again")
+    let early = a.clone()
+    early.hear(.Awake { id: WAKE_BACK })
+    for _ in 0..2 { answer(mut early, [("http://nas:8096", "aa", "den")]) }
+    early.hear(.Awake { id: WAKE_START })
+    assert early.note.is_empty() && early.signed_in() && early.trusts()
+    a.hear(.Awake { id: WAKE_START })
+    assert screen_of(a).contains("button Try again")
+}

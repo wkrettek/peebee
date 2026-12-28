@@ -181,7 +181,7 @@ fn person(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             lines(mut v, "effect", "This signs them out everywhere and permanently deletes their history and lists. Media files are kept.", font, room)
             v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
                 button(mut v, "cancel", "Cancel", .CancelRemoval)
-                button(mut v, "remove", "Remove account", .ConfirmRemoval(id.clone()))
+                danger_button(mut v, "remove", "Remove account", .ConfirmRemoval(id.clone()))
             }
             return
         }

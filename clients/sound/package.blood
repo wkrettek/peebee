@@ -1,4 +1,4 @@
-/// The film's sound on Linux: what is heard at which moment, and the way to the sound server or the sound card.
+/// The film's sound on Linux and macOS.
 Package {
     name: "peebee.sound"
     version: "0.1.0"
@@ -6,5 +6,10 @@ Package {
     ffi: .Some { value: Ffi {
         symbols: ["peebee_ear_*"]
         linux: Link { c_sources: ["pulse.c", "alsa.c"], c_flags: ["-std=c17"] }
+        macos: Link {
+            c_sources: ["coreaudio.c"]
+            c_flags: ["-std=c17"]
+            frameworks: ["AudioToolbox", "CoreAudio"]
+        }
     } }
 }

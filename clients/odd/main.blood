@@ -153,7 +153,7 @@ fn Round.press(mut r: Round) -> peebee.app.Msg {
         2 => .Retry
         3 | 4 => .Open(r.rng.below(4))
         5 | 6 => .Back
-        7 => .Far { end: r.one_in(2) }
+        7 => .ScrollTo(if r.one_in(2) { 1.0 } else { 0.0 })
         8 => .Step([peebee.app.Way.Up, peebee.app.Way.Down, peebee.app.Way.Left, peebee.app.Way.Right][r.rng.below(4)])
         9 | 10 => .Show(r.id())
         11 => .Flip { id: r.id(), what: if r.one_in(2) { .Played } else { .Favourite } }
@@ -223,7 +223,7 @@ fn Round.play(mut r: Round) -> str needs { std.sys.Stdio } {
                 } else if r.one_in(8) && a.screen() is .Home {
                     let words = r.pick(["red", " ", "%", "é", "a&b=c"])
                     r.tell("search $words")
-                    w.input_with(mut a, .Focus { id: ui.key("home").child("search-box").child("search") }, peebee.app.draw, peebee.app.on)
+                    w.input_with(mut a, .Focus { id: ui.key("window").child("home").child("search-box").child("search") }, peebee.app.draw, peebee.app.on)
                     w.input_with(mut a, .Commit { text: words }, peebee.app.draw, peebee.app.on)
                 } else {
                     let m = r.press()

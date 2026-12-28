@@ -53,6 +53,27 @@ pub fn Supply.aim(mut s: Supply, mut core: peebee.film.Core, at_us: i64, back: u
     core.none_from = .Some(s.stretches.len() * APART)
     .Some(begins(s.stretches.len() - 1) * peebee.film.BLOCK)
 }
+/// Last complete piece in the loaded interval, or an estimate from the file's average bit rate.
+pub fn Supply.buffered(s: Supply, core: peebee.film.Core, picture: i64, line: std.sync.Shared<std.sync.Mutex<Line>>) -> f64 {
+    let (start, end) = core.buffered() ?? return 0.0
+    if s.parted {
+        if core.none_between is .Some((stop, _)) && end == stop * peebee.film.BLOCK { return s.lasts().to_f64() / 1000000.0 }
+        let until = std.sync.Shared.with_mutex(line) { mut l =>
+            let last = picture
+            for m in l.marks {
+                if m.byte >= start && m.byte <= end && m.piece < s.pieces.len() { last = std.num.max(last, s.pieces[m.piece].at_us) }
+            }
+            last
+        }
+        return until.to_f64() / 1000000.0
+    }
+    let length: i64 = 0
+    for track in core.tracks { length = std.num.max(length, track.lasts_us) }
+    let seconds = length.to_f64() / 1000000.0
+    if end == core.shape.size { return seconds }
+    std.num.min(seconds, picture.to_f64() / 1000000.0 + seconds * (end - start).to_f64() / core.shape.size.to_f64())
+}
+
 /// How long a film in pieces is, by its list.
 pub fn Supply.lasts(s: Supply) -> i64 {
     if s.pieces.is_empty() { return 0 }

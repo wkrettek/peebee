@@ -7,8 +7,6 @@ namespace peebee.app
 
 /// The `v.surface` slot that the picture goes in. Hosts number posters from 1 up, so this is out of their way.
 pub const FILM: u32 = 2_000_000_000
-/// How far the skip buttons and arrow keys go.
-const SKIP: f64 = 10.0
 /// How long the controls stay after the pointer or a key was last used.
 const STAY: f64 = 3.0
 /// How soon a second press on the film makes it a double click.
@@ -44,7 +42,14 @@ struct Track { index: i64, name: str, url: str, language: str }
 
 /// A sound track. `stream` is its number in the file. The server's, `index`, counts the files beside the film too.
 @derive(Eq, Show)
-struct Tongue { index: i64, stream: i64, name: str }
+struct Tongue { index: i64, stream: i64, name: str, language: str = "" }
+
+/// The tracks that somebody chose for a show, by language, as in [[Likes]], and by name, because one language can have a good
+/// and a bad one. What is empty was never chosen.
+@derive(std.Json)
+pub struct ShowTracks { pub show: str, pub audio: str = "", pub audio_name: str = "", pub subtitles: str = "", pub subtitles_name: str = "" }
+/// So many shows are remembered.
+const SHOWS: u64 = 500
 
 /// What stays the same from one film to the next, and after closing the client.
 @derive(std.Json)
@@ -52,8 +57,14 @@ pub struct Likes {
     pub volume: f64 = 1.0
     /// How fast films go, where 1 is the usual speed.
     pub speed: f64 = 1.0
-    /// The language of the subtitles that were on last, or empty if they were turned off.
+    /// Preferred track languages. Empty follows the server and "off" disables subtitles.
+    pub audio: str = ""
     pub subtitles: str = ""
+    pub caption_size: i64 = 100
+    /// What was chosen while a show played. It goes before the two above, for that show alone. The newest is last.
+    pub shows: Vec<ShowTracks> = []
+    pub skip: i64 = 10
+    pub autoplay: bool = true
     /// How many bits a second a film may take, or 0 for any number.
     pub quality: i64 = 0
     /// The same for films that are taken along.
@@ -91,7 +102,7 @@ fn App.next_decoding(mut a: App) {
 
 /// Which list is up in the player.
 @derive(Copy, Eq)
-pub enum Choosing { Nothing, Sound, Quality }
+pub enum Choosing { Nothing, Sound, Quality, Subtitles, Sizes, Speed, Shortcuts }
 
 /// What there is to choose from, in bits a second.
 const QUALITIES: [i64; 7] = [20_000_000, 10_000_000, 6_000_000, 4_000_000, 2_000_000, 1_000_000, 420_000]
@@ -106,19 +117,22 @@ struct Stalls {
     offer_until: f64 = -1.0
 }
 
-/// Only means something while `open`, which is while the screen is [[Screen.Player]].
+/// Songs can stay open while browsing.
 pub struct Player {
     pub open: bool = false
     pub item: str = ""
     title: str = ""
     /// The song or episode that starts after this one, or empty. `sought` is for episodes.
     next: str = "", sought: bool = false
+    auto: bool = true, countdown: u64 = 0
+    previous: str = "", album: str = "", artist: str = "", cover: str = ""
     /// Nobody was there to say which one that is.
     unsaid: bool = false
     /// Where it began, if that came from a list that may be old. Otherwise -1.
     guess: f64 = -1.0
     /// Where the film is, or will be once it has started or jumped.
     pub at: f64 = 0.0
+    buffered: f64 = 0.0
     length: f64 = 0.0
     /// Whether it should be moving. What the button offers is the opposite.
     pub going: bool = true
@@ -138,6 +152,7 @@ pub struct Player {
     /// It plays by the answer from its page, which may be too old.
     prepared: bool = false
     song: bool = false
+    fps: f64 = 24.0, configured: bool = false
     /// Set when the server was asked not to send the file as it is.
     converted: bool = false
     /// Set when it was asked not to send the film's own picture in a stream either.
@@ -159,12 +174,15 @@ pub struct Player {
     tongues: Vec<Tongue> = [], tongue: i64 = -1, wish: i64 = -1
     /// The picture subtitle that the server was asked to draw, -1 for none, or nothing if it chooses.
     drawn: Option<i64> = .None
+    change: Option<SubtitleChange> = .None
     pub choosing: Choosing = .Nothing
+    reveal: bool = false
     /// How many bits a second the film's file takes.
     bitrate: i64 = 0
     cues: Vec<Cue> = []
     /// The subtitle on screen now.
     pub line: str = ""
+    pub caption_size: i64 = 100
     /// Where the line next changes, as the host was asked to report.
     alert: f64 = -1.0
     /// The host's picture of the film, and its size, if it draws one.
@@ -172,7 +190,8 @@ pub struct Player {
     /// The controls are shown until the film gets here.
     awake: f64 = 0.0
     /// Whether a finger came down while they were hidden, so that it only brings them back.
-    waking: bool = false
+    waking: bool = false, touch: bool = false
+    volume_drag: bool = false
     /// How often the film was pressed, and whether the last time was only just now.
     taps: u64 = 0, tapped: bool = false
     /// Where the slider is being dragged.
@@ -207,6 +226,7 @@ fn ticks(seconds: f64) -> i64 { (seconds * 10000000.0).to_i64() }
 
 fn App.play(mut a: App, item: str, from: f64) {
     let i = a.item(item) ?? Item { id: item.clone(), title: "", kind: "" }
+    if a.player.open { a.stop_playing() }
     a.note = ""
     a.missed = !a.failed.is_empty()
     a.failed = []
@@ -215,24 +235,16 @@ fn App.play(mut a: App, item: str, from: f64) {
     a.open_film(i, from)
     a.guess_place(item, from)
 }
-/// Finds the next track on the album immediately behind the player.
-fn App.song_after(a: App, song: str) -> str {
-    if a.screens.len() < 2 { return "" }
-    let .Page { id } = a.screens[a.screens.len() - 2] else { return "" }
-    let .Some(s) = a.shelf("tracks/$id") else { return "" }
-    let .Some(n) = s.items.find_index({ i => i.id == song }) else { return "" }
-    if s.items.get_view(n + 1) is .Some(i) { i.id.clone() } else { "" }
-}
 
 /// Puts a film or song into the player.
 fn App.open_film(mut a: App, i: Item, from: f64) {
     let song = a.music && i.kind == "Audio"
-    let next = if song { a.song_after(i.id) } else { "" }
     a.player = Player {
-        open: true, item: i.id.clone(), title: i.title.clone(), song, next
+        open: true, caption_size: a.likes.caption_size, item: i.id.clone(), title: i.title.clone(), song
         length: i.ticks.to_f64() / 10000000.0, at: from, told_at: from, awake: from + STAY
         before: if from == 0.0 { i.to_lose("Started from the beginning.") } else { .None }
     }
+    if song { a.album_tracks(i) }
     a.lost = .None
     // It was asked while the film's page was open.
     if a.usual.item == i.id {
@@ -242,7 +254,7 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
     // The server's own answer comes behind it. Until then it hears of this without its number, so that the place is never lost.
     if a.start_prepared() { return }
     let early = a.host.readies && a.start_known()
-    a.ask_stream()
+    if !a.expects(.Stream) { a.ask_stream() }
     a.player.early = early
 }
 
@@ -257,7 +269,8 @@ fn App.most(a: App) -> str {
     ",\"MaxStreamingBitrate\":${if chosen > 0 { chosen } else { NO_LIMIT }}"
 }
 /// Asks the server how to play the film on this device.
-fn App.ask_stream(mut a: App) {
+fn App.ask_stream(mut a: App, changing: bool = false) {
+    if !changing { a.cancel_change() }
     if !a.player.open { return }
     // An answer that is still on its way is for something else.
     a.player.early = false
@@ -266,9 +279,10 @@ fn App.ask_stream(mut a: App) {
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let as_it_is = !a.player.converted
     let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded}${a.most()},\"DeviceProfile\":$can}"
-    if a.player.drawn is .Some(n) { body = "{\"SubtitleStreamIndex\":$n,${body[1..body.len()]}" }
+    let drawn: Option<i64> = if a.player.change is .Some(c) { .Some(c.picture) } else { a.player.drawn }
+    if drawn is .Some(n) { body = "{\"SubtitleStreamIndex\":$n,${body[1..body.len()]}" }
     if a.player.wish >= 0 { body = "{\"AudioStreamIndex\":${a.player.wish},${body[1..body.len()]}" }
-    if a.player.wish >= 0 || a.player.drawn is .Some(_) { body = "{\"MediaSourceId\":\"${a.player.source}\",${body[1..body.len()]}" }
+    if a.player.wish >= 0 || drawn is .Some(_) { body = "{\"MediaSourceId\":\"${a.player.source}\",${body[1..body.len()]}" }
     let path = "/Items/${a.player.item}/PlaybackInfo?userId=${a.me.user}"
     a.ask(.Stream, "POST", path, body)
 }
@@ -285,7 +299,7 @@ fn tongues_in(source: view std.json.Value) -> Vec<Tongue> {
             // Files beside the film come before what is in it.
             if truth(t, "IsExternal") { beside += 1 }
             let index = number(t, "Index")
-            if text(t, "Type") == "Audio" { all.push(Tongue { index, stream: index - beside, name: text(t, "DisplayTitle") }) }
+            if text(t, "Type") == "Audio" { all.push(Tongue { index, stream: index - beside, name: track_name(t), language: text(t, "Language") }) }
         }
     }
     all
@@ -347,8 +361,9 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     let .Some(all) = v.get_view("MediaSources") else { return }
     let .Some(s) = all.at_view(0) else { return }
     if !truth(s, "SupportsDirectPlay") { return if lays { a.laid_one() } else { a.prepare(item, s, v) } }
-    if !a.ours && a.usual.item != item && unsure_of_sound(s) {
-        a.usual = Usual { item: item.clone(), source: text(s, "Id"), sound: number(s, "DefaultAudioStreamIndex") }
+    let (usual, liked) = (number(s, "DefaultAudioStreamIndex"), a.liked_sound(item, s))
+    if a.usual.item != item && (!a.ours && unsure_of_sound(s) || liked >= 0 && liked != usual) {
+        a.usual = Usual { item: item.clone(), source: text(s, "Id"), sound: if liked >= 0 { liked } else { usual } }
         return a.ask_how(item)
     }
     a.remember_how(item, s)
@@ -395,6 +410,10 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
         a.player.session = text(v, "PlaySessionId")
         return
     }
+    if !small && !a.player.song && !a.player.configured {
+        a.player.configured = true
+        if a.preferences(s) { return a.ask_stream() }
+    }
     if !small && !a.ours && a.player.wish < 0 && truth(s, "SupportsDirectPlay") && unsure_of_sound(s) {
         a.player.wish = number(s, "DefaultAudioStreamIndex")
         return a.ask_stream()
@@ -406,28 +425,22 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     let stream = text(s, "TranscodingUrl")
     a.player.repacked = !a.player.direct && text(s, "TranscodingContainer") == "mp4"
     if !a.player.direct && stream.is_empty() { a.cannot_play(); return }
+    let tongue = if small || s.get_view("DefaultAudioStreamIndex") is .None { -1 } else if a.player.wish >= 0 && a.has_every_sound(s) { a.player.wish } else { number(s, "DefaultAudioStreamIndex") }
     // It plays already, just like this.
-    if early && a.player.direct && a.player.source == was && a.player.tongue == heard && (s.get_view("DefaultAudioStreamIndex") is .None || number(s, "DefaultAudioStreamIndex") == heard) { return }
+    if early && a.player.direct && a.player.source == was && a.player.tongue == heard && (tongue < 0 || tongue == heard) { return }
     let url = if a.player.direct && a.player.song {
         "$server/Audio/${a.player.item}/stream?static=true&mediaSourceId=${a.player.source}&ApiKey=${a.me.token}"
     } else if a.player.direct { a.file_of(a.player.item, a.player.source) } else { "$server$stream" }
     if a.player.tracks.is_empty() {
         let usual = if s.get_view("DefaultSubtitleStreamIndex") is .Some(_) { number(s, "DefaultSubtitleStreamIndex") } else { -1 }
-        let first: Vec<Track> = []
-        let others: Vec<Track> = []
-        // The button turns on the one the film is marked with first, then the others. Only a server can draw one into the picture.
-        let alone = !a.known && a.own_file(a.player.item) is .Some(_)
-        for t in tracks_in(s) { if t.url.is_empty() && alone { continue } else if t.index == usual { first.push(t.clone()) } else { others.push(t.clone()) } }
-        // The server's choice comes first: it knows this film's last time, and the person's own rules.
-        let on: Option<u64> = if !first.is_empty() { .Some(0u64) } else { others.find_index({ t => !t.url.is_empty() && !a.likes.subtitles.is_empty() && likes_of(t) == a.likes.subtitles }) }
-        for t in others { first.push(t.clone()) }
-        a.player.tracks = first
-        a.player.track = on
+        let tracks = a.tracks_here(s)
+        a.player.track = a.wanted_track(tracks, usual)
+        a.player.tracks = tracks
     }
     if a.host.loud { a.todo.push(.Volume { level: a.volume() }) }
-    if a.host.quick { a.todo.push(.Speed { rate: a.likes.speed }) }
+    if a.host.quick { a.todo.push(.Speed { rate: if a.player.song { 1.0 } else { a.likes.speed } }) }
     a.player.started = true
-    a.player.tongue = if small { -1 } else if s.get_view("DefaultAudioStreamIndex") is .Some(_) { number(s, "DefaultAudioStreamIndex") } else { -1 }
+    a.player.tongue = tongue
     a.player.tongues = if small { [] } else { tongues_in(s) }
     a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, sound: if a.player.direct { stream_of(a.player.tongues, a.player.tongue) } else { -1 } })
     a.ready = ""
@@ -443,14 +456,46 @@ fn tracks_in(source: view std.json.Value) -> Vec<Track> {
             let .Some(t) = streams.at_view(i) else { continue }
             let from = words_of(t)
             if from.is_empty() && !(text(t, "Type") == "Subtitle" && text(t, "DeliveryMethod") == "Encode") { continue }
-            out.push(Track { index: number(t, "Index"), name: text(t, "DisplayTitle"), url: from, language: text(t, "Language") })
+            let index = number(t, "Index")
+            out.push(Track { index, name: track_name(t), url: from, language: text(t, "Language") })
         }
     }
     out
 }
 
 /// How [[Likes.subtitles]] calls the language of `t`.
-fn likes_of(t: Track) -> str { if t.language.is_empty() { "und" } else { t.language.clone() } }
+fn likes_of(t: Track) -> str { spoken(t.language) }
+fn spoken(language: str) -> str { if language.is_empty() { "und" } else { language_code(language) } }
+/// The subtitles that can be had now, the server's own choice first.
+fn App.tracks_here(a: App, source: view std.json.Value) -> Vec<Track> {
+    let usual = if source.get_view("DefaultSubtitleStreamIndex") is .Some(_) { number(source, "DefaultSubtitleStreamIndex") } else { -1 }
+    // Only a server can draw a picture subtitle into the film, and it doesn't for a smaller copy that is here.
+    let alone = a.own_smaller() || !a.known && a.own_file(a.player.item) is .Some(_)
+    let first: Vec<Track> = []
+    let others: Vec<Track> = []
+    for t in tracks_in(source) { if t.url.is_empty() && alone { continue } else if t.index == usual { first.push(t.clone()) } else { others.push(t.clone()) } }
+    for t in others { first.push(t.clone()) }
+    first
+}
+/// The subtitle to start with: what was chosen for the show, by name and then by language, or else what the settings say,
+/// or else the server's own choice, `usual`.
+fn App.wanted_track(a: App, tracks: Vec<Track>, usual: i64) -> Option<u64> {
+    let chosen = a.show_tracks(a.player.item)
+    if chosen.subtitles == "off" { return .None }
+    if !chosen.subtitles.is_empty() {
+        let same = tracks.find_index({ t => likes_of(t) == chosen.subtitles && t.name == chosen.subtitles_name })
+        if same.is_some() { return same }
+        let words = text_in(tracks, chosen.subtitles)
+        if words.is_some() { return words }
+        let drawn = tracks.find_index({ t => likes_of(t) == chosen.subtitles })
+        if drawn.is_some() { return drawn }
+    }
+    if a.likes.subtitles == "off" { return .None }
+    let words = text_in(tracks, a.likes.subtitles)
+    if words.is_some() { words } else { tracks.find_index({ t => t.index == usual }) }
+}
+/// The first subtitle in `language` that comes as text.
+fn text_in(tracks: Vec<Track>, language: str) -> Option<u64> { tracks.find_index({ t => !t.url.is_empty() && !language.is_empty() && likes_of(t) == language }) }
 
 /// How loud a film is now.
 fn App.volume(a: App) -> f64 { if a.muted { 0.0 } else { a.likes.volume } }
@@ -459,6 +504,8 @@ fn App.keep_likes(mut a: App) { a.todo.push(.Keep { text: std.json.encode<Likes>
 
 fn App.set_volume(mut a: App, to: f64, done: bool) {
     if !a.host.loud { return }
+    a.player.volume_drag = !done
+    a.player.awake = a.player.at + STAY
     a.likes.volume = std.num.min(std.num.max(to, 0.0), 1.0)
     a.muted = false
     a.todo.push(.Volume { level: a.likes.volume })
@@ -548,7 +595,9 @@ fn App.stalled(mut a: App) {
 fn App.media(mut a: App, now: Playback, at: f64) {
     if !a.player.open { return }
     if !a.player.started || a.player.failed { return }
+    if now is .Failed | .Ended { a.cancel_change() }
     if now is .Failed {
+        a.player.buffered = 0.0
         if std.mem.take(mut a.player.prepared) {
             a.player.started = false
             a.ask_stream()
@@ -565,6 +614,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
         return
     }
     if at >= 0.0 { a.player.at = at }
+    if a.note == "Couldn't switch subtitles" && at >= a.player.awake { a.note = "" }
     a.player.waiting = now is .Waiting
     match now {
         .Playing => {
@@ -586,7 +636,14 @@ fn App.media(mut a: App, now: Playback, at: f64) {
             // breaks off, and the rest wasn't seen.
             if a.player.length > 0.0 && a.player.at > a.player.length - NEARLY { a.player.at = a.player.length }
             if a.player.at < a.player.length { a.stop_playing() } else if a.part_after(a.player.item) is .Some(i) { a.play_on(i) }
-            else if !a.queue.is_empty() { a.play_queued() } else if a.item(a.player.next) is .Some(i) { a.play_on(i) } else { a.stop_playing() }
+            else if !a.queue.is_empty() { a.play_queued() }
+            else if a.likes.autoplay && a.player.auto && !a.player.next.is_empty() && a.item(a.player.next).is_some() {
+                a.player.going = false
+                a.player.started = false
+                a.player.choosing = .Nothing
+                a.player.countdown = 5
+                a.todo.push(.Wake { id: WAKE_NEXT, after: 1000 })
+            } else { a.stop_playing() }
             return
         }
         .Failed => {}
@@ -716,7 +773,7 @@ fn App.fill_screen(mut a: App, on: bool) {
 
 fn App.controls_shown(a: App) -> bool {
     let p = a.player
-    p.song || p.failed || !p.going || p.choosing != .Nothing || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
+    p.song || p.failed || p.countdown > 0 || !p.going && p.awake >= 0.0 || p.choosing != .Nothing || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
 }
 
 /// What the desktop or the browser may tell about the film that is open.
@@ -735,10 +792,10 @@ pub struct Playing {
 pub fn App.playing(a: App) -> Option<Playing> {
     let p = a.player
     if !p.open || !p.started || p.failed { return .None }
-    let (by, poster) = if a.item(p.item) is .Some(i) { (if p.song { i.artist.clone() } else { i.series.clone() }, i.poster.clone()) } else { ("", "") }
+    let (by, poster) = if p.song { (p.artist.clone(), p.cover.clone()) } else if a.item(p.item) is .Some(i) { (i.series.clone(), i.poster.clone()) } else { ("", "") }
     .Some(Playing {
         title: p.title.clone(), by, poster: if poster.is_empty() { "" } else { "${a.me.server}$poster&fillWidth=512&fillHeight=768&quality=90" }
-        length: p.length, at: p.at, going: p.going, level: a.volume(), speed: if a.host.quick { a.likes.speed } else { 1.0 }
+        length: p.length, at: p.at, going: p.going, level: a.volume(), speed: if a.host.quick && !p.song { a.likes.speed } else { 1.0 }
     })
 }
 
@@ -750,17 +807,16 @@ const FASTEST: f64 = 2.0
 fn sound_speed(s: f64) -> f64 { if s >= SLOWEST && s <= FASTEST { s } else if s > FASTEST { FASTEST } else if s > 0.0 { SLOWEST } else { 1.0 } }
 
 fn App.set_speed(mut a: App, to: f64) {
-    if !a.host.quick { return }
+    if !a.host.quick || a.player.song { return }
     a.likes.speed = sound_speed(to)
     a.todo.push(.Speed { rate: a.likes.speed })
     a.keep_likes()
 }
 
 /// To the next quarter, up or down.
-fn App.faster(mut a: App, up: bool, around: bool) {
+fn App.faster(mut a: App, up: bool) {
     let quarters = a.likes.speed * 4.0
     let to = (if up { (quarters + 0.01).floor() + 1.0 } else { (quarters - 0.01).ceil() - 1.0 }) / 4.0
-    if around && to > FASTEST { return a.set_speed(SLOWEST) }
     a.set_speed(to)
 }
 
@@ -808,6 +864,7 @@ fn App.jump_near(mut a: App, to: f64, loose: f64) {
     if a.player.failed { return }
     a.player.stalls = Stalls {}
     a.player.at = a.player.within(to)
+    a.player.buffered = 0.0
     a.player.awake = a.player.at + STAY
     a.player.drag = .None
     a.player.over = .None
@@ -818,7 +875,6 @@ fn App.jump_near(mut a: App, to: f64, loose: f64) {
     a.tell_now(.Jumped)
 }
 
-/// Turns on the next subtitle, or none after the last.
 /// Jumps, and shows where to.
 fn App.skip(mut a: App, by: f64) {
     if !a.player.open || a.player.failed { return }
@@ -959,6 +1015,7 @@ fn stream_of(tongues: Vec<Tongue>, index: i64) -> i64 {
 fn Player.choose(mut p: Player, what: Choosing) {
     p.stalls = Stalls {}
     p.choosing = if p.choosing == what { .Nothing } else { what }
+    p.reveal = p.choosing is .Subtitles | .Sizes | .Speed | .Sound
 }
 
 /// Goes on in another quality, from where the film is. The next films have it too.
@@ -977,8 +1034,14 @@ fn App.choose_quality(mut a: App, rate: i64) {
 fn App.choose_sound(mut a: App, index: i64) {
     a.player.choosing = .Nothing
     if !a.player.open || !a.player.started || a.player.failed || index == a.player.tongue { return }
+    a.cancel_change()
     a.player.tongue = index
     a.player.wish = index
+    let chosen = a.show_tracks(a.player.item)
+    if !chosen.show.is_empty() && a.player.tongues.find({ t => t.index == index }) is .Some(t) {
+        a.keep_show(ShowTracks { audio: spoken(t.language), audio_name: t.name.clone(), ..chosen })
+        a.keep_likes()
+    }
     a.player.awake = a.player.at + STAY
     a.tell_now(.Ignored)
     if a.host.voices && a.player.direct { return a.todo.push(.Sound { stream: stream_of(a.player.tongues, index) }) }
@@ -987,29 +1050,83 @@ fn App.choose_sound(mut a: App, index: i64) {
     a.ask_stream()
 }
 
-fn App.next_subtitle(mut a: App) {
-    if !a.player.open || a.player.tracks.is_empty() { return }
+struct SubtitleChange {
+    which: Option<u64>, picture: i64, direct: bool = false, session: str = "", repacked: bool = false
+}
+
+fn App.cancel_change(mut a: App) {
+    if std.mem.take(mut a.player.change).is_none() { return }
+    let retry = a.failed.any({ w => w.want is .Stream })
+    a.failed.retain({ w => !(w.want is .Stream) })
+    if retry && a.failed.is_empty() { a.note = "" }
+    a.waiting.retain({ w => !(w.want is .Stream) })
+    a.held.retain({ w => !(w.want is .Stream) })
+    a.todo.push(.Unstage)
+}
+
+/// Keep the old stream and its captions until the replacement is ready.
+fn App.stage(mut a: App, body: str) {
+    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return a.staged(false) }
+    let .Some(all) = v.get_view("MediaSources") else { return a.staged(false) }
+    let .Some(s) = all.at_view(0) else { return a.staged(false) }
+    let c = a.player.change ?? return
+    let direct = !a.player.converted && truth(s, "SupportsDirectPlay")
+    let stream = text(s, "TranscodingUrl")
+    if direct && c.picture >= 0 || !direct && stream.is_empty() { return a.staged(false) }
+    let url = if direct { a.file_of(a.player.item, text(s, "Id")) } else { "${a.me.server}$stream" }
+    let sound = if direct { stream_of(a.player.tongues, a.player.tongue) } else { -1 }
+    a.player.change = .Some(SubtitleChange { direct, repacked: !direct && text(s, "TranscodingContainer") == "mp4", session: text(v, "PlaySessionId"), ..c })
+    a.todo.push(.Stage { url, hls: !direct, sound })
+}
+
+fn App.staged(mut a: App, ok: bool) {
+    let c = std.mem.take(mut a.player.change) ?? return
+    if !ok {
+        a.player.awake = a.player.at + STAY
+        a.note = "Couldn't switch subtitles"
+        return
+    }
+    a.player.direct = c.direct
+    a.player.repacked = c.repacked
+    a.player.session = c.session.clone()
+    a.player.drawn = .Some(c.picture)
+    a.player.buffered = 0.0
+    a.apply_subtitle(c.which)
+}
+
+fn App.subtitle(mut a: App, which: Option<u64>) {
+    a.player.choosing = .Nothing
+    a.cancel_change()
+    if a.note == "Couldn't switch subtitles" { a.note = "" }
+    if !a.player.open || a.player.track == which || which is .Some(i) && i >= a.player.tracks.len() { return }
     let was = a.picture()
-    let next: u64 = if a.player.track is .Some(i) { i + 1 } else { 0 }
-    a.player.track = if next < a.player.tracks.len() { .Some(next) } else { .None }
+    let picture = if which is .Some(i) && a.player.tracks[i].url.is_empty() { a.player.tracks[i].index } else { -1 }
+    if picture != was && a.host.stages && a.player.started && !a.player.failed {
+        a.player.change = .Some(SubtitleChange { which, picture })
+        return a.ask_stream(true)
+    }
+    a.apply_subtitle(which)
+    if picture == was || a.player.failed { return }
+    a.player.drawn = .Some(picture)
+    a.player.started = false
+    a.player.waiting = true
+    a.held.retain({ w => !(w.want is .Stream) })
+    a.failed.retain({ w => !(w.want is .Stream) })
+    a.ask_stream()
+}
+
+fn App.apply_subtitle(mut a: App, which: Option<u64>) {
+    a.player.track = which
     a.player.cues = []
     a.player.line = ""
     a.player.alert = -1.0
     a.player.awake = a.player.at + STAY
-    a.likes.subtitles = if a.player.track is .Some(i) { likes_of(a.player.tracks[i]) } else { "" }
+    let (language, name) = if a.player.track is .Some(i) { (likes_of(a.player.tracks[i]), a.player.tracks[i].name.clone()) } else { ("off", "") }
+    let chosen = a.show_tracks(a.player.item)
+    if chosen.show.is_empty() { a.likes.subtitles = language } else { a.keep_show(ShowTracks { subtitles: language, subtitles_name: name, ..chosen }) }
     a.keep_likes()
     a.fetch_cues()
     a.tell_now(.Ignored)
-    if a.picture() == was || a.player.failed { return }
-    // The film goes on from here, with the other one drawn in or with none. Somebody who presses on wants the last.
-    a.player.drawn = .Some(a.picture())
-    a.player.started = false
-    a.player.waiting = true
-    a.waiting.retain({ w => !(w.want is .Stream) })
-    a.held.retain({ w => !(w.want is .Stream) })
-    // "Try again" would ask for the one before as well.
-    a.failed.retain({ w => !(w.want is .Stream) })
-    a.ask_stream()
 }
 
 /// The picture subtitle that is on, or -1.
@@ -1039,15 +1156,18 @@ fn App.got_cues(mut a: App, body: str) {
 /// Puts up the line for this moment, and asks to hear when it next changes.
 fn App.show_line(mut a: App) {
     if !a.player.open { return }
-    let line = ""
+    let lines: Vec<str> = []
     let next: f64 = -1.0
     for c in a.player.cues {
         if c.from <= a.player.at && a.player.at < c.to {
-            line = if line.is_empty() { c.words.clone() } else { "$line\n${c.words}" }
+            // Styled subtitles can repeat the same words in several overlapping layers.
+            for words in c.words.split("\n") {
+                if !lines.contains(words) { lines.push(words.clone()) }
+            }
             if next < 0.0 || c.to < next { next = c.to }
         } else if c.from > a.player.at && (next < 0.0 || c.from < next) { next = c.from }
     }
-    a.player.line = line
+    a.player.line = std.text.join(lines, "\n")
     if !a.player.going || a.player.waiting { a.player.alert = -1.0; return }
     if next >= 0.0 && next != a.player.alert {
         a.player.alert = next
@@ -1131,8 +1251,7 @@ fn plain(l: str) -> str {
 
 const SIDE: f32 = 24.0
 
-/// The widest row on a narrow phone has back, play, forward, speed and captions,
-/// with a spacer before speed. Use the margins before taking space from a button.
+/// Keep enough space for the transport, speed and quality on a narrow phone.
 fn player_inset(wide: f32) -> f32 {
     let row = HIT * 3.0 + TRANSPORT + PACE + 5.0 * CONTROL_GAP
     std.num.min(SIDE, std.num.max(0.0, (wide - row) / 2.0))
@@ -1143,23 +1262,35 @@ fn player_room(wide: f32) -> f32 { wide - 2.0 * player_inset(wide) }
 
 fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
+    if p.countdown > 0 { return up_next(a, mut v) }
     let shown = a.controls_shown()
+    let opacity = v.spring("controls", if shown { 1.0 } else { 0.001 }, ui.motion.SWIFT)
+    let skip = a.likes.skip.to_f64()
     v.key(.Space, ui.Mods {}, .Toggle)
-    v.key(.Left, ui.Mods {}, .Skip(-SKIP))
-    v.key(.Right, ui.Mods {}, .Skip(SKIP))
-    if a.host.loud {
+    v.key(.Left, ui.Mods {}, .Skip(-skip))
+    v.key(.Right, ui.Mods {}, .Skip(skip))
+    for shift in [false, true] { v.key(.Char { ch: '?' }, ui.Mods { shift }, .Shortcuts) }
+    if p.length > 0.0 { for n in 0..10 {
+        v.key(.Char { ch: '0' + n.to_u32() }, ui.Mods {}, .Jump(p.length * n.to_f64() / 10.0))
+    } }
+    if !p.going && !p.song {
+        v.key(.Char { ch: ',' }, ui.Mods {}, .Jump(p.at - 1.0 / p.fps))
+        v.key(.Char { ch: '.' }, ui.Mods {}, .Jump(p.at + 1.0 / p.fps))
+    }
+    if a.host.loud && !(p.choosing is .Subtitles | .Sizes | .Speed | .Sound) {
         v.key(.Up, ui.Mods {}, .Louder(LOUDER))
         v.key(.Down, ui.Mods {}, .Louder(-LOUDER))
     }
     // Those on a "<" and ">" need Shift on some keyboards, and none on others.
-    if a.host.quick { for (ch, up) in FASTER_KEYS { for shift in [false, true] {
-        v.key(.Char { ch }, ui.Mods { shift }, .Faster { up, around: false })
+    if a.host.quick && !p.song { for (ch, up) in FASTER_KEYS { for shift in [false, true] {
+        v.key(.Char { ch }, ui.Mods { shift }, .Faster(up))
     } } }
     // With Caps Lock they are capitals, which come 32 before.
     for up in [0u32, 32u32] {
         v.key(.Char { ch: 'k' - up }, ui.Mods {}, .Toggle)
-        v.key(.Char { ch: 'j' - up }, ui.Mods {}, .Skip(-SKIP))
-        v.key(.Char { ch: 'l' - up }, ui.Mods {}, .Skip(SKIP))
+        v.key(.Char { ch: 'j' - up }, ui.Mods {}, .Skip(-skip))
+        v.key(.Char { ch: 'l' - up }, ui.Mods {}, .Skip(skip))
+        if !p.song { v.key(.Char { ch: 'c' - up }, ui.Mods {}, if p.tracks.len() == 1 { .Subtitle(if p.track.is_some() { .None } else { .Some(0) }) } else { .Subtitles }) }
         if a.host.loud { v.key(.Char { ch: 'm' - up }, ui.Mods {}, .Mute) }
         if a.host.windowed { v.key(.Char { ch: 'f' - up }, ui.Mods {}, .FullScreen) }
     }
@@ -1173,10 +1304,10 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             if !p.failed { v.spacer("footer", .Fill, .Fixed(a.controls_height(v.width()))) }
         }
         v.col("over", ui.Box { h: .Fill }) { mut v =>
-            v.col("above", ui.Box { style: bar(shown, true, mut v) }) { mut v => player_top(a, mut v) }
+            v.col("above", ui.Box { style: bar(opacity, true, mut v) }) { mut v => player_top(a, mut v) }
             v.stack("between", ui.Box { h: .Fill }) { mut v =>
-                if shown {
-                    v.col("shades", ui.Box { h: .Fill }) { mut v =>
+                if opacity > 0.001 {
+                    v.col("shades", ui.Box { h: .Fill, style: v.style(ui.Style { opacity }) }) { mut v =>
                         soft_edge(mut v, "sky", true)
                         v.space()
                         if !p.failed { soft_edge(mut v, "ground", false) }
@@ -1186,7 +1317,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 if p.offering() && !offer_in_bar(v.width(), v.height()) {
                     // Leave room for two lines even between cues. A subtitle ending mustn't move the button.
                     let small = v.height() < SHORT_PLAYER
-                    let line = if small { 33.0 } else { CAPTION }
+                    let line = p.caption_height(small)
                     let below = (if small { 12.0 } else { SIDE + 12.0 }) + (if p.track.is_some() { 2.0 * line } else { 0.0 })
                     v.col("offer", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
                         offer_quality(p, mut v)
@@ -1194,7 +1325,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            if !p.failed { v.col("below", ui.Box { gap: ROW_GAP, style: bar(shown, false, mut v) }) { mut v => controls(a, t, mut v) } }
+            if !p.failed { v.col("below", ui.Box { gap: ROW_GAP, style: bar(opacity, false, mut v) }) { mut v => controls(a, t, mut v) } }
         }
     }
 }
@@ -1203,15 +1334,16 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
 fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
     let shown = a.controls_shown()
-    let compact = v.height() < SHORT_PLAYER && (p.offering() || p.choosing == .Quality)
+    let compact = v.height() < SHORT_PLAYER && (p.offering() || p.choosing != .Nothing)
     let gap = if compact { 4.0 } else { 12.0 }
     let pad = ui.Insets.xy(player_inset(v.width()), if compact { 0.0 } else { SIDE })
     v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap, pad }) { mut v =>
-        if p.song && !p.failed && a.item(p.item) is .Some(i) {
+        if p.song && !p.failed && p.choosing == .Nothing {
             v.space()
-            heading(mut v, "album", i.album)
-            quiet(mut v, "artist", i.artist, t)
-            if !p.next.is_empty() { button(mut v, "next-song", "Next song", .NextSong) }
+            let side = std.num.min(std.num.min(player_room(v.width()), 360.0), v.height() - a.controls_height(v.width()) - 250.0)
+            if side > 48.0 { let _ = poster(a, p.cover, side, side, mut v) }
+            if !p.album.is_empty() { heading(mut v, "album", p.album) }
+            if !p.artist.is_empty() { quiet(mut v, "artist", p.artist, t) }
             v.space()
         }
         if p.failed {
@@ -1228,26 +1360,43 @@ fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             if a.reports() { button(mut v, "tell", BUTTON, .WriteReport) }
             v.space()
         } else if p.waiting && !p.offering() && p.choosing == .Nothing { {
-            say(mut v, "wait", "Loading", ui.Style { color: .Some(t.text) })
-            v.describe(0, STATUS)
+            v.row("buffering", ui.Box { w: .Hug, align: .Center, gap: 12.0, pad: ui.Insets.xy(18.0, 12.0), style: v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.9)), radius: ROUND }) }) { mut v =>
+                ui.kit.spinner(mut v, "spinner", 22.0, t.accent)
+                say(mut v, "wait", "Loading", ui.Style { color: .Some(t.text), font: ui.Font.sized(17.0, ui.FACE_MEDIUM) })
+                v.describe(0, STATUS)
+            }
         } }
+        if shown && p.change.is_some() && a.note.is_empty() && p.choosing == .Nothing {
+            on_black(mut v, "switching", "Preparing subtitles…", 14.0)
+        }
         // One way to try again is enough.
         if !p.failed { note(a, t, mut v) }
         // A preview grows upwards from just above the captions without displacing them.
         v.col("peek", ui.Box { h: .Fixed(0.0), justify: .End }) { mut v =>
-            if p.looked_at() is .Some(at) && shown && !p.failed && p.length > 0.0 { preview(a, at, mut v) }
+            if p.looked_at() is .Some(at) && shown && !p.failed && p.length > 0.0 && p.choosing == .Nothing { preview(a, at, mut v) }
         }
         if !p.line.is_empty() && !p.captions_in_bar(v.width(), v.height()) {
             let lines = p.line.split("\n")
-            let size = caption_size(mut v, lines, player_room(v.width()) - 20.0, if compact { 18.0 } else { 24.0 })
+            let size = caption_size(mut v, lines, player_room(v.width()) - 20.0, p.caption_points(if compact { 18.0 } else { 24.0 }))
             for i in 0..lines.len() { on_black(mut v, "line$i", lines[i], size) }
         }
-        if !p.failed { match p.choosing { .Sound => sounds(p, mut v), .Quality => qualities(a, mut v), .Nothing => {} } }
+        if !p.failed { match p.choosing {
+            .Sound | .Subtitles | .Sizes | .Speed => player_menu(a, mut v)
+            .Quality => qualities(a, mut v)
+            .Shortcuts => shortcuts(a, mut v)
+            .Nothing => {}
+        } }
     }
 }
 
-/// One line of subtitles including the gap above it.
-const CAPTION: f32 = 48.0
+fn Player.caption_points(p: Player, base: f32) -> f32 {
+    base * p.caption_size.to_f32() / 100.0
+}
+
+fn Player.caption_height(p: Player, compact: bool) -> f32 {
+    (p.caption_points(if compact { 18.0 } else { 24.0 }) * 1.25).ceil() + (if compact { 10.0 } else { 18.0 })
+}
+
 const SHORT_PLAYER: f32 = 500.0
 
 /// Keep the same type on both lines. A wide cue shouldn't grow another row into the buttons.
@@ -1273,7 +1422,7 @@ fn offer_in_bar(w: f32, h: f32) -> bool { h < SHORT_PLAYER && w >= 440.0 }
 
 /// Use the title only if two lines and two rows of choices would crowd the controls.
 fn Player.captions_in_bar(p: Player, w: f32, h: f32) -> bool {
-    p.choosing == .Quality && !p.line.is_empty() && h < 380.0 && offer_in_bar(w, h)
+    p.choosing != .Nothing && !p.line.is_empty() && h < SHORT_PLAYER && offer_in_bar(w, h)
 }
 
 /// Keep the hint legible on any frame, with the same width as the film resumes.
@@ -1304,11 +1453,11 @@ fn screen(p: Player, mut v: ui.View<Msg>) {
 
 /// Behind the controls, so they can be read over any picture. Out of the way they are too faint to
 /// see, but not gone: a screen reader and the Tab key still find them.
-fn bar(shown: bool, above: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+fn bar(opacity: f32, above: bool, mut v: ui.View<Msg>) -> ui.StyleId {
     let dark = paint(NIGHT_IN_FILM).with_alpha(0.94)
     let light = dark.with_alpha(SHADE)
     let fade = if above { ui.Gradient { from: dark, to: light, vertical: true } } else { ui.Gradient { from: light, to: dark, vertical: true } }
-    v.style(ui.Style { gradient: .Some(fade), opacity: if shown { 1.0 } else { 0.001 }, pad: ui.Insets.xy(player_inset(v.width()), BAR_PAD) })
+    v.style(ui.Style { gradient: .Some(fade), opacity, pad: ui.Insets.xy(player_inset(v.width()), BAR_PAD) })
 }
 
 const NIGHT_IN_FILM: u32 = 0x020809
@@ -1336,8 +1485,6 @@ fn on_black(mut v: ui.View<Msg>, key: str, words: str, size: f32) {
     }
 }
 
-/// The film's sounds, to pick one.
-fn sounds(p: Player, mut v: ui.View<Msg>) { chooser(p.tongues.map({ t => (t.name.clone(), t.index == p.tongue, Msg.Sound(t.index)) }), mut v) }
 /// Fit as many rates as the widest label allows. Share them between rows so the
 /// last rate never sits on its own when two even rows would do.
 fn qualities(a: App, mut v: ui.View<Msg>) {
@@ -1375,18 +1522,6 @@ fn qualities(a: App, mut v: ui.View<Msg>) {
         }
     }
 }
-/// A button for each choice, with its name, whether it is on, and what it does.
-fn chooser(all: Vec<(str, bool, Msg)>, mut v: ui.View<Msg>) {
-    let lines = on_lines(mut v, all.map({ c => c.0.clone() }), player_room(v.width()))
-    v.col("choices", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        for (from, upto) in lines { v.row("from$from", ui.Box { w: .Hug, gap: BESIDE }) { mut v =>
-            for i in from..upto {
-                let (name, on, does) = all[i].clone()
-                kind_button(mut v, "choice$i", name, ui.kit.ButtonStyle { kind: if on { .Primary } else { .Secondary } }, if on { "On" } else { "" }, does)
-            }
-        } }
-    }
-}
 
 /// Which ones make a difference for this film, and the one that is on.
 fn App.rates(a: App) -> Vec<i64> {
@@ -1395,28 +1530,33 @@ fn App.rates(a: App) -> Vec<i64> {
     for r in QUALITIES { if r < a.player.bitrate || r == a.likes.quality { out.push(r) } }
     out
 }
-/// Audio track and stream settings only take space when there is a choice.
-fn options(a: App, audio: bool, quality: bool, mut v: ui.View<Msg>) {
+/// Keep the track selectors together beside full screen.
+fn options(a: App, audio: bool, mut v: ui.View<Msg>) {
     let p = a.player
     if audio {
         let now = ""
         for t in p.tongues { if t.index == p.tongue { now = t.name.clone() } }
         player_button(a, mut v, "audio", Sign { mark: TRACKS, name: "Audio", value: now, on: p.choosing == .Sound }, .Sounds)
     }
-    if quality {
-        player_button(a, mut v, "quality", Sign { mark: QUALITY, name: "Quality", value: rate_name(a.likes.quality), on: p.choosing == .Quality }, .Qualities)
+    // Reserve the place while waiting for the track list. Until then, "no tracks" is unknown.
+    if !p.song && !p.started && p.tracks.is_empty() {
+        v.spacer("tracks-pending", .Fixed(HIT), .Fixed(HIT))
+    } else if !p.song {
+        let which = if p.track is .Some(i) && i < p.tracks.len() { p.tracks[i].name.clone() } else { "" }
+        player_button(a, mut v, "subtitles", Sign { mark: CAPTIONS, name: "Subtitles", disabled: p.tracks.is_empty(), value: which, on: p.track.is_some() }, .Subtitles)
     }
+    fullscreen(a, mut v)
 }
 
 const PACE: f32 = 58.0
 const CONTROL_GAP: f32 = 6.0
 
-/// Keep the transport together. Move sound and stream choices as a group.
+/// Keep the transport together. Move volume, tracks and full screen as a group.
 fn App.split_controls(a: App, wide: f32, audio: bool, quality: bool) -> bool {
     let gap = CONTROL_GAP
     let space = HIT + gap
-    let main = space * 2.0 + TRANSPORT + gap + (if a.host.quick { PACE + gap } else { 0.0 }) + (if a.player.song { 0.0 } else { space })
-    let rest = (if a.host.loud { space + LOUD_WIDTH + gap } else { 0.0 }) + (if audio { space } else { 0.0 }) + (if quality { space } else { 0.0 })
+    let main = space * 2.0 + TRANSPORT + gap + (if a.host.quick && !a.player.song { PACE + gap } else { 0.0 }) + (if quality { space } else { 0.0 })
+    let rest = (if a.host.loud { space + LOUD_WIDTH + gap } else { 0.0 }) + (if audio { space } else { 0.0 }) + (if a.player.song { 0.0 } else { space }) + (if a.host.windowed { space } else { 0.0 })
     rest > 0.0 && main + rest > player_room(wide)
 }
 
@@ -1438,33 +1578,38 @@ fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let at = p.drag ?? p.at
     v.row("time", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         time(mut v, "now", clock(ticks(at)), t)
-        slider(p, at, t, mut v)
+        slider(p, at, a.likes.skip.to_f64(), t, mut v)
         time(mut v, "length", clock(ticks(p.length)), t)
     }
     v.row("buttons", ui.Box { gap, align: .Center }) { mut v =>
-        player_button(a, mut v, "less", Sign { mark: REWIND, name: "Back 10 seconds" }, .Skip(-SKIP))
+        let skip = a.likes.skip
+        if !p.song { player_button(a, mut v, "less", Sign { mark: REWIND, name: "Back $skip seconds" }, .Skip(-skip.to_f64())) }
+        else if !p.previous.is_empty() { player_button(a, mut v, "previous-song", Sign { mark: PREVIOUS, name: "Previous song" }, .PreviousSong) }
         let toggle = if p.going { Sign { mark: HOLD, name: "Pause" } } else { Sign { mark: GO, name: "Play" } }
         player_button(a, mut v, "toggle", toggle, .Toggle)
-        player_button(a, mut v, "more", Sign { mark: FORWARD, name: "Forward 10 seconds" }, .Skip(SKIP))
+        if !p.song { player_button(a, mut v, "more", Sign { mark: FORWARD, name: "Forward $skip seconds" }, .Skip(skip.to_f64())) }
+        else if !p.next.is_empty() { player_button(a, mut v, "next-song", Sign { mark: NEXT, name: "Next song" }, .NextSong) }
         if !split { loudness(a, t, mut v) }
         v.space()
         swiftness(a, mut v)
-        if !split { options(a, audio, quality, mut v) }
-        // Reserve the place while waiting for the track list. Until then, "no tracks" is unknown.
-        if !p.song && !p.started && p.tracks.is_empty() {
-            v.spacer("tracks-pending", .Fixed(HIT), .Fixed(HIT))
-        } else if !p.song {
-            let which = if p.track is .Some(i) && i < p.tracks.len() { p.tracks[i].name.clone() } else { "" }
-            player_button(a, mut v, "subtitles", Sign { mark: CAPTIONS, name: "Subtitles", disabled: p.tracks.is_empty(), value: which, on: p.track.is_some() }, .Subtitles)
+        if quality {
+            player_button(a, mut v, "quality", Sign { mark: QUALITY, name: "Quality", value: rate_name(a.likes.quality), on: p.choosing == .Quality }, .Qualities)
         }
+        if !split { options(a, audio, mut v) }
     }
     if split {
         v.row("sound", ui.Box { gap, align: .Center }) { mut v =>
             loudness(a, t, mut v)
             v.space()
-            options(a, audio, quality, mut v)
+            options(a, audio, mut v)
         }
     }
+}
+
+fn fullscreen(a: App, mut v: ui.View<Msg>) {
+    if !a.host.windowed { return }
+    let screen = if a.full { Sign { name: "Leave full screen", mark: SHRINK } } else { Sign { name: "Full screen", mark: EXPAND } }
+    player_button(a, mut v, "full", screen, .FullScreen)
 }
 
 const LOUD_WIDTH: f32 = 110.0
@@ -1472,9 +1617,9 @@ const LOUD_WIDTH: f32 = 110.0
 pub const VOLUME: str = "Volume"
 
 fn swiftness(a: App, mut v: ui.View<Msg>) {
-    if !a.host.quick { return }
+    if !a.host.quick || a.player.song { return }
     let now = times(a.likes.speed)
-    player_button(a, mut v, "speed", Sign { mark: RATE, name: "Speed", value: now, on: a.likes.speed != 1.0 }, .Faster { up: true, around: true })
+    player_button(a, mut v, "speed", Sign { mark: RATE, name: "Speed", value: now, on: a.likes.speed != 1.0 }, .Speeds)
 }
 
 fn loudness(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
@@ -1482,12 +1627,21 @@ fn loudness(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let speaker = if a.muted { Sign { mark: MUTED, name: "Unmute" } } else { Sign { mark: SPEAKER, name: "Mute" } }
     player_button(a, mut v, "mute", speaker, .Mute)
     let level = a.volume()
-    v.stack("volume", ui.Box { w: .Fixed(LOUD_WIDTH), h: .Fixed(HIT) }) { mut v =>
+    let wide = std.num.min(LOUD_WIDTH, std.num.max(58.0, player_room(v.width()) - 4.0 * HIT - 5.0 * CONTROL_GAP))
+    v.stack("volume", ui.Box { w: .Fixed(wide), h: .Fixed(HIT) }) { mut v =>
         let owner = v.scope_id().child("level")
         v.button_box("level", VOLUME, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }), .Louder(LOUDER))
-        v.describe(0, "${(level * 100.0 + 0.5).to_i64()}%")
-        v.on_drag({ e: ui.DragEvent => if e.kind is .Cancel { .None } else { .Some(Msg.Volume { to: along(e), done: e.kind is .End }) } })
-        looks(LOUD_WIDTH, level.to_f32(), owner, t.text, v.is_hovered(owner), mut v)
+        let amount = "${(level * 100.0 + 0.5).to_i64()}%"
+        v.describe(0, amount)
+        v.on_drag({ e: ui.DragEvent => .Some(Msg.Volume { to: if e.kind is .Cancel { level } else { along(e) }, done: e.kind is .End | .Cancel }) })
+        let hot = v.is_hovered(owner) || a.player.volume_drag
+        looks(wide, level.to_f32(), 0.0, owner, t.text, hot, mut v)
+        if hot {
+            v.col("readout", ui.Box { h: .Fixed(0.0), justify: .End, align: .Center }) { mut v =>
+                on_black(mut v, "percent", amount, 13.0)
+                v.spacer("under", .Fill, .Fixed(2.0))
+            }
+        }
     }
 }
 
@@ -1516,7 +1670,7 @@ fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let each = p.across * p.down
     let picture = if p.count > 0 { p.picture(n / each) } else { Option<u32>.None }
     // On a short phone reserve room for the title, controls, time stamp and any captions.
-    let captions = if a.player.line.is_empty() { 0.0 } else { CAPTION * a.player.line.split("\n").len().to_f32() }
+    let captions = if a.player.line.is_empty() { 0.0 } else { a.player.caption_height(v.height() < SHORT_PLAYER) * a.player.line.split("\n").len().to_f32() }
     let high = std.num.max(44.0, v.height() - 128.0 - captions - a.controls_height(v.width()))
     let w = if picture is .Some(_) {
         let fit = high * p.w.to_f32() / std.num.max(p.h.to_f32(), 1.0)
@@ -1564,14 +1718,14 @@ pub const POSITION: str = "Position"
 
 /// Where the film is, which can be dragged. The film jumps when the pointer lets go, not before:
 /// each jump can make the server start converting from somewhere else.
-fn slider(p: Player, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
+fn slider(p: Player, at: f64, skip: f64, t: ui.Theme, mut v: ui.View<Msg>) {
     let room = player_room(v.width()) - 2.0 * (TIME_WIDTH + 12.0)
     let width: f32 = if room > THUMB { room } else { THUMB }
     let part = if p.length > 0.0 { (at / p.length).to_f32() } else { 0.0 }
     let length = p.length
     v.stack("slider", ui.Box { w: .Fixed(width), h: .Fixed(HIT) }) { mut v =>
         let owner = v.scope_id().child("position")
-        v.button_box("position", POSITION, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }), .Skip(SKIP))
+        v.button_box("position", POSITION, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }), .Skip(skip))
         v.describe(0, clock(ticks(at)))
         v.on_drag({ e: ui.DragEvent =>
             let to = length * along(e)
@@ -1584,12 +1738,13 @@ fn slider(p: Player, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
             let r = if across > 0.0 { std.num.min(std.num.max((e.x - THUMB / 2.0) / across, 0.0), 1.0) } else { 0.0 }
             match e.kind { .Move => .Send(Msg.Point(length * r.to_f64())), .Leave => .Send(Msg.Unpoint), _ => .Pass }
         })
-        looks(width, part, owner, t.accent, p.over.is_some() || p.drag.is_some(), mut v)
+        let loaded = if length > 0.0 { (p.buffered / length).to_f32() } else { 0.0 }
+        looks(width, part, loaded, owner, t.accent, p.over.is_some() || p.drag.is_some(), mut v)
     }
 }
 
 /// How a slider looks that is at `part`, from 0 to 1. `owner` is what has the focus.
-fn looks(width: f32, part: f32, owner: ui.Id, ink: ui.Color, hot: bool, mut v: ui.View<Msg>) {
+fn looks(width: f32, part: f32, loaded: f32, owner: ui.Id, ink: ui.Color, hot: bool, mut v: ui.View<Msg>) {
     let h: f32 = if hot { 6.0 } else { 3.0 }
     let size: f32 = if hot { THUMB } else { 10.0 }
     let center = (width - THUMB) * std.num.min(std.num.max(part, 0.0), 1.0) + THUMB / 2.0
@@ -1598,6 +1753,12 @@ fn looks(width: f32, part: f32, owner: ui.Id, ink: ui.Color, hot: bool, mut v: u
         v.decorative()
         v.col("rail", ui.Box { h: .Fill, justify: .Center }) { mut v =>
             v.rect("all", ui.Box { h: .Fixed(h), style: v.style(ui.Style { bg: .Some(white.with_alpha(0.34)), radius: h / 2.0 }) })
+        }
+        if loaded > part {
+            let end = (width - THUMB) * std.num.min(loaded, 1.0) + THUMB / 2.0
+            v.col("buffered", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+                v.rect("loaded", ui.Box { w: .Fixed(end), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(paint(0x858585)), radius: h / 2.0 }) })
+            }
         }
         v.col("gone", ui.Box { h: .Fill, justify: .Center }) { mut v =>
             v.rect("part", ui.Box { w: .Fixed(center), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(ink), radius: h / 2.0 }) })

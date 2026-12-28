@@ -112,7 +112,7 @@ fn App.list_anew(mut a: App) {
     a.failed = []
     a.to_end = false
     if a.screen() is .Home { return a.ask_grid(EVERYTHING, false) }
-    a.far = .Some(false)
+    a.scroll_to = .Some(0.0)
     a.enter()
 }
 
@@ -126,7 +126,8 @@ fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     if n > 0 { labels.push("Show all") }
     let room = v.width() - 2.0 * EDGE
     let narrow = v.width() < NARROW
-    let rows = action_rows(mut v, labels, room, narrow)
+    let arrow: f32 = 22.0
+    let rows = action_rows(mut v, labels, room - arrow, narrow)
     labels[0] = "Sort: ${by.label()}"
     labels[1] = if n == 0 { "Filter" } else { "Filter ($n)" }
     let below = false
@@ -142,8 +143,10 @@ fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
                     else { ("everything", .Only(.Everything)) }
                 let open = b == 0 && a.choices == .Sorting || b == 1 && a.choices == .Filtering
                 let on = open || b == 1 && n > 0
-                action_face(mut v, key, labels[b], labels[b], if open { "open" } else { "" }, .Fixed(std.num.min(row.widths[i], room)),
-                    if narrow { 44.0 } else { TALL }, if on { .Chosen } else { .Quiet }, move click)
+                let w = if b == 0 { row.widths[i] + arrow } else { row.widths[i] }
+                let mark = if b == 0 { if open { CHEVRON_UP } else { CHEVRON_DOWN } } else { 0u32 }
+                action_face(mut v, key, labels[b], labels[b], if open { "open" } else { "" }, .Fixed(std.num.min(w, room)),
+                    if narrow { 44.0 } else { TALL }, if on { .Chosen } else { .Quiet }, move click, mark, a.host.overlays && !a.host.under)
             }
         }
     }
@@ -168,7 +171,12 @@ fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
         let first = if a.more_genres < on.len() { a.more_genres } else { 0 }
         for l in first..std.num.min(first + most, on.len()) { for n in on[l].0..on[l].1 { all.push(Chip { label: a.genres[n].clone(), on: p.genres.contains(a.genres[n]), does: Does.Genre }) } }
         chips(mut v, "genres", all)
-        if on.len() > most { button(mut v, "more", "More genres", .MoreGenres(first + most)) }
+        if on.len() > most {
+            v.row("genre-pages", ui.Box { gap: BESIDE }) { mut v =>
+                if first > 0 { button(mut v, "prev", "Previous", .MoreGenres(first - std.num.min(first, most))) }
+                if first + most < on.len() { button(mut v, "more", "More genres", .MoreGenres(first + most)) }
+            }
+        }
     } }
     if below { action_button(mut v, "everything", labels[2], .Fill, 44.0, .Quiet, .Only(.Everything)) }
 }

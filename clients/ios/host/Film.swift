@@ -112,7 +112,14 @@ final class Film: UIView {
         return s.isFinite ? s : start
     }
 
-    private func tell(_ what: String) { if on { hear(["Media": ["now": what, "at": now]]) } }
+    private func tell(_ what: String) {
+        guard on else { return }
+        let at = now
+        let range = player.currentItem?.loadedTimeRanges.first { $0.timeRangeValue.containsTime(time(at)) }
+        let end = range?.timeRangeValue.end.seconds ?? 0
+        hear(["Buffered": ["end": end.isFinite ? end : 0]])
+        hear(["Media": ["now": what, "at": at]])
+    }
     private func say() {
         if over { return tell("Ended") }
         switch player.timeControlStatus {

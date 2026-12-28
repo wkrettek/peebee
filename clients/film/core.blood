@@ -215,6 +215,15 @@ fn Core.ahead(c: Core) -> u64 {
 fn Core.blocks(c: Core) -> u64 { (c.shape.size + BLOCK - 1) / BLOCK }
 /// Whether the film ends before `block`.
 fn Core.beyond(c: Core, block: u64) -> bool { block >= c.blocks() || c.none_from is .Some(n) && block >= n || c.none_between is .Some((a, b)) && block >= a && block < b }
+/// Byte interval from the picture reader to the first missing block.
+pub fn Core.buffered(c: Core) -> Option<(u64, u64)> {
+    let r = c.readers[0] ?? return .None
+    if c.state != .Ready || r.run != c.run || !c.has(r.next) { return .None }
+    let end = r.next + 1
+    while !c.beyond(end) && c.has(end) { end += 1 }
+    .Some((r.next * BLOCK, std.num.min(end * BLOCK, c.shape.size)))
+}
+
 /// Whether `block` lies here.
 pub fn Core.has(c: Core, block: u64) -> bool { if c.places.lookup(block) is .Some(i) { c.slots[i].here } else { false } }
 fn index(cursor: Cursor) -> u64 { if cursor == .Picture { 0 } else { 1 } }

@@ -9,7 +9,7 @@ build.sh           builds everything into build/: peebee, web/ and peebee-client
 server/            package peebee          the server
 clients/app/       package peebee.app      both clients' screens and logic, with no input or output
 clients/web/       package peebee.web      runs app/ in a browser: WebAssembly, plus a small JS host
-clients/native/    package peebee.native   runs app/ in a Linux window
+clients/native/    package peebee.native   runs app/ in a Linux or macOS window
 clients/pkg/       Blood's own UI library, put there by tools/setup.sh and not committed
 packaging/         the installer and the service for Linux. `tools/archive.sh` puts them in the archive, `tools/try-install.sh` tries it.
                    The container image: `tools/image.sh` builds it, `tools/try-image.sh` tries it.
@@ -240,15 +240,15 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `pace.blood` | which refresh of the screen each picture goes to |
 | `source.blood` | fetching a film's bytes for it, in blocks, as they arrive |
 
-`clients/film/` is **the player's core**. The app fetches the film into shared memory, and a single minimal C decoder ELF
+`clients/film/` is **the player's core**. The app fetches the film into shared memory. On macOS the signed bundle includes a separate sandboxed `peebee-film` helper. On Linux a single minimal C decoder ELF
 (`helper.c` + `va_shim.c`, built once with FFmpeg and dav1d by `build.sh` and embedded inside `peebee-client` via `decoder_embed.c`)
 only decodes: it runs as a separate child process via sealed `memfd_create` + `execveat` (falling back to an atomic `0500` cache file
 if `vm.memfd_noexec=2` or a confined LSM blocks memfd execution), with no GUI/Vulkan libraries, no network, no files and no sign-in token.
 They talk in messages of 128 bytes over a socket, as `film.h` says. `core.blood` decides (which block goes where, which picture counts,
 when a decoder has to go) and touches no file, clock or socket. `message.blood` holds every field of a message against its limits
-before anyone counts with it, because a damaged film can take the decoder over. `joint.c` owns the shared memory and launches/ends the
-embedded decoder. `clients/tryout/` makes random jumps with all of it but without a window, and looks at every picture:
-`e2e/run.sh film`. Unless somebody chose the processor, the app passes `--chip`, which `dlopen`s `libva`/`libdrm` via `va_shim.c` and
+before anyone counts with it, because a damaged film can take the decoder over. `joint.c` owns the shared memory and starts and stops the
+decoder. `clients/tryout/` makes random jumps with all of it but without a window, and looks at every picture:
+`e2e/run.sh film`. On Linux, unless somebody chose the processor, the app passes `--chip`, which `dlopen`s `libva`/`libdrm` via `va_shim.c` and
 applies the looser driver sandbox (`confine_chip`). If `libva` is missing or the driver crashes/hangs, the app respawns the CPU-only
 decoder under the strict allowlist sandbox (`confine_film`) until the app starts again. With `PEEBEE_TRACE=1` the app says when each step of a jump happens.
 

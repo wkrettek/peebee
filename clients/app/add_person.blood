@@ -15,12 +15,10 @@ fn App.create_person(mut a: App) {
     a.note = if name.is_empty() { "Choose a name" } else if a.invite.pass.value.is_empty() { "Choose a password" } else if a.invite.pass.value != a.invite.again.value { "The passwords don't match" } else { "" }
     if !a.note.is_empty() { return }
     let body = std.json.encode<NewUser>(NewUser { name, pass: a.invite.pass.value.clone() })
-    a.invite.pass = ui.TextField {}
-    a.invite.again = ui.TextField {}
     a.ask(.CreatedPerson, "POST", "/Users/New", body)
 }
 
-/// Don't retry a creation whose answer was lost or keep the password for a retry.
+/// A duplicate name leaves both password fields intact.
 fn App.created_person(mut a: App, status: u64, body: str) {
     if !(a.screen() is .People) || !a.invite.open { return }
     if status == 400 { a.note = "Choose another name"; return }

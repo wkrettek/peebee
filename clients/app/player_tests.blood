@@ -43,7 +43,7 @@ fn wishes(mut a: App) -> Vec<str> {
             .Keep { text } => out.push("keep $text")
             .FullScreen { on } => out.push("full $on")
             .Sound { stream } => out.push("sound $stream")
-            .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
+            .Stage { .. } | .Unstage | .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
         }
     }
     out
@@ -212,7 +212,7 @@ test "closing the window keeps the place, and coming back starts again" {
     assert wishes(mut a) == ["resume", "http://s/Sessions/Playing 420000000"]
 }
 
-test "subtitles start with the usual one, show on time, and turn off after the last" {
+test "subtitles start with the usual one and change only when picked" {
     let a = watching(0.0, FILE)
     let (id, _, url, _, _) = request(mut a)
     assert url == "http://s/en.vtt"
@@ -225,12 +225,52 @@ test "subtitles start with the usual one, show on time, and turn off after the l
     a.hear(.Media { now: .Playing, at: 3.0 })
     assert a.player.line == "" && wishes(mut a) == ["alert 5.5"]
     press(mut a, .Subtitles)
+    assert a.player.choosing == .Subtitles && wishes(mut a).is_empty()
+    press(mut a, .Subtitle(.Some(1)))
     let (_, _, second, _, _) = request(mut a)
     assert second == "http://s/fr.vtt"
     heard(mut a)
     press(mut a, .Subtitles)
+    press(mut a, .Subtitle(.None))
     let last = wishes(mut a)
-    assert last.len() == 2 && last[0].starts_with("keep ") && last[1] == "http://s/Sessions/Playing/Progress 30000000" && a.likes.subtitles.is_empty()
+    assert last.len() == 2 && last[0].starts_with("keep ") && last[1] == "http://s/Sessions/Playing/Progress 30000000" && a.likes.subtitles == "off"
+}
+
+test "picture subtitles switch at the current time and only after decoding succeeds" {
+    let a = watching(0.0, FILE.replace("\"DisplayTitle\":\"Pictures\"", "\"DisplayTitle\":\"Pictures\",\"DeliveryMethod\":\"Encode\""))
+    a.host.stages = true
+    a.hear(.Media { now: .Playing, at: 1.0 })
+    heard(mut a)
+    press(mut a, .Subtitle(.Some(2)))
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Media { now: .Playing, at: 2.0 })
+    assert a.player.going && !a.player.waiting && a.player.at == 2.0 && on_now(a) == "English"
+    a.hear(.Reply { id, status: 200, body: STREAM })
+    assert a.take().any({ d => d is .Stage { hls: true, .. } })
+    a.hear(.Staged { ok: false })
+    assert a.player.direct && a.player.going && on_now(a) == "English"
+    press(mut a, .Subtitle(.Some(2)))
+    let (again, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: again, status: 200, body: STREAM })
+    a.hear(.Media { now: .Playing, at: 4.0 })
+    a.hear(.Staged { ok: true })
+    assert !a.player.direct && a.player.going && a.player.at == 4.0 && on_now(a) == "Pictures"
+}
+
+test "simultaneous subtitle layers show each line once and keep their own end times" {
+    let a = watching(0.0, FILE)
+    let body = "WEBVTT\n\n"
+    for _ in 0..8 { body.push("00:01.000 --> 00:03.000\n<i>Today's recipe</i>\n\n") }
+    for _ in 0..2 { body.push("00:01.000 --> 00:04.000\nMaitake Mushrooms\nPumpkin\n\n") }
+    a.player.at = 2.0
+    a.got_cues(body)
+    assert a.player.line == "Today's recipe\nMaitake Mushrooms\nPumpkin"
+    a.player.at = 3.0
+    a.show_line()
+    assert a.player.line == "Maitake Mushrooms\nPumpkin"
+    a.player.at = 4.0
+    a.show_line()
+    assert a.player.line.is_empty()
 }
 
 test "a damaged subtitle file gives the lines that can be read" {
@@ -259,12 +299,14 @@ test "two presses on the film fill the screen and leave it playing" {
     a.hear(.Media { now: .Playing, at: 1.0 })
     let _ = wishes(mut a)
     press(mut a, .Tap)
-    assert !a.player.going
+    assert !a.player.going && !a.full
+    let _ = wishes(mut a)
     press(mut a, .Tap)
     assert a.player.going && a.full && wishes(mut a).contains("full true")
-    // Long after, it is a press like any other.
     press(mut a, .Settle { nth: a.player.taps })
+    assert a.player.going && wishes(mut a).is_empty()
     press(mut a, .Tap)
+    press(mut a, .Settle { nth: a.player.taps })
     assert a.full && !a.player.going
     press(mut a, .Back)
     assert !a.full && wishes(mut a).contains("full false")
@@ -279,7 +321,10 @@ test "a finger on hidden controls only shows them" {
     assert a.player.open && a.player.going && a.controls_shown()
     a.hear(.Touched)
     press(mut a, .Tap)
-    assert !a.player.going
+    assert a.player.going && !a.controls_shown()
+    a.hear(.Touched)
+    press(mut a, .Tap)
+    assert a.player.going && a.controls_shown()
 }
 
 /// The numbers of the sheets that the app wants, and which pictures it is done with.
@@ -350,7 +395,7 @@ test "a sheet that can't be had is asked for once" {
 test "what someone looks at" {
     let a = previewed(THREE)
     assert a.player.looked_at() is .None
-    press(mut a, .Skip(SKIP))
+    press(mut a, .Skip(a.likes.skip.to_f64()))
     assert a.player.looked_at() == .Some(11.0)
     a.hear(.Media { now: .Playing, at: 11.0 + STAY })
     assert a.player.looked_at() is .None
@@ -414,7 +459,8 @@ test "subtitles start as the server says, or else in the language that was on la
     a.hear(.Reply { id, status: 200, body: plain.clone() })
     assert on_now(a) == "English"
     press(mut a, .Subtitles)
-    assert on_now(a) == "" && a.likes.subtitles == ""
+    press(mut a, .Subtitle(.None))
+    assert on_now(a) == "" && a.likes.subtitles == "off"
 }
 
 test "a library that is added in the end leaves a film alone" {
@@ -458,4 +504,133 @@ test "nothing opens in front of a film" {
     let a = watching(0.0, FILE)
     press(mut a, .Show("f2"))
     assert a.screen() is .Player && a.screens.len() == 2
+}
+
+test "a show keeps the sound and the subtitles that were chosen for it, by name, and no other show has them" {
+    let sounds = r#"{"PlaySessionId":"p1","MediaSources":[{"Id":"x","SupportsDirectPlay":true,"DefaultAudioStreamIndex":1,"MediaStreams":[{"Type":"Audio","Index":1,"IsDefault":true,"Language":"jpn","DisplayTitle":"Japanese"},{"Type":"Audio","Index":2,"Language":"eng","DisplayTitle":"Commentary"},{"Type":"Audio","Index":3,"Language":"eng","DisplayTitle":"Dub"},{"Type":"Subtitle","Index":4,"Language":"eng","DisplayTitle":"Signs","DeliveryUrl":"/signs.vtt"},{"Type":"Subtitle","Index":5,"Language":"eng","DisplayTitle":"Full","DeliveryUrl":"/full.vtt"}]}]}"#
+    // The next episode has the same tracks in another order.
+    let turned = sounds.replace("\"DisplayTitle\":\"Commentary\"", "\"DisplayTitle\":\"-\"").replace("\"DisplayTitle\":\"Dub\"", "\"DisplayTitle\":\"Commentary\"").replace("\"DisplayTitle\":\"-\"", "\"DisplayTitle\":\"Dub\"")
+    let a = signed_in()
+    a.host.voices = true
+    a.shelves.push(Shelf { key: "latest", items: [Item { id: "e1", title: "One", kind: "Episode", show: "s1" }, Item { id: "e2", title: "Two", kind: "Episode", show: "s1" }, Item { id: "o1", title: "Other", kind: "Episode", show: "s2" }] })
+    let _ = a.take()
+    press(mut a, .Play { id: "e1", from: 0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: sounds.clone() })
+    assert a.player.started && a.player.tracks.len() == 2 && a.player.tongue == 1
+    press(mut a, .Sound(3))
+    assert a.player.tongue == 3
+    press(mut a, .Subtitle(.Some(1)))
+    assert on_now(a) == "Full" && a.likes.subtitles == ""
+    let kept = ""
+    for d in a.take() { if d is .Keep { text } { kept = text.clone() } }
+    // After closing the app too.
+    a.likes = likes_in(kept)
+    press(mut a, .Back)
+    let _ = a.take()
+    press(mut a, .Play { id: "e2", from: 0 })
+    let (next, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: next, status: 200, body: turned.clone() })
+    let (again, _, _, _, body) = request(mut a)
+    assert body.contains("\"AudioStreamIndex\":2,")
+    a.hear(.Reply { id: again, status: 200, body: turned.replace("\"DefaultAudioStreamIndex\":1", "\"DefaultAudioStreamIndex\":2") })
+    assert a.player.started && a.player.tongue == 2 && on_now(a) == "Full"
+    press(mut a, .Back)
+    let _ = a.take()
+    press(mut a, .Play { id: "o1", from: 0 })
+    let (other, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: other, status: 200, body: sounds })
+    assert a.player.started && a.player.tongue == 1 && on_now(a) == ""
+}
+
+test "what is got ready for an episode has the sound that was chosen for its show" {
+    let answer = r#"{"MediaSources":[{"Id":"x","SupportsDirectPlay":true,"DefaultAudioStreamIndex":1,"MediaStreams":[{"Type":"Audio","Index":1,"IsDefault":true,"Language":"jpn","DisplayTitle":"Japanese"},{"Type":"Audio","Index":2,"Language":"eng","DisplayTitle":"Dub"}]}]}"#
+    let a = signed_in()
+    a.host.readies = true
+    a.likes.shows = [ShowTracks { show: "s1", audio: "eng", audio_name: "Dub" }]
+    a.shelves.push(Shelf { key: "latest", items: [Item { id: "e1", title: "One", kind: "Episode", show: "s1", ticks: 1 }] })
+    a.laying = "e1"
+    a.ask_how("e1")
+    let id: u64 = 0
+    for w in a.waiting.clone() { if w.want is .Readied { .. } { id = w.id } }
+    let _ = a.take()
+    a.hear(.Reply { id, status: 200, body: answer.clone() })
+    let (again, _, _, _, body) = request(mut a)
+    assert body.contains("\"AudioStreamIndex\":2,")
+    a.hear(.Reply { id: again, status: 200, body: answer.replace("\"DefaultAudioStreamIndex\":1", "\"DefaultAudioStreamIndex\":2") })
+    let sound: i64 = -1
+    for d in a.take() { if d is .Ready { sound: which, .. } { sound = which } }
+    assert sound == 2
+}
+
+/// Signed in, with two episodes of the show `s1`.
+fn two_episodes() -> App {
+    let a = signed_in()
+    a.host.voices = true
+    a.shelves.push(Shelf { key: "latest", items: [Item { id: "e1", title: "One", kind: "Episode", show: "s1" }, Item { id: "e2", title: "Two", kind: "Episode", show: "s1" }] })
+    a
+}
+
+test "a picture subtitle that was chosen for a show is drawn, marked as on, and can be turned off" {
+    let answer = r#"{"MediaSources":[{"Id":"x","SupportsDirectPlay":true,"TranscodingUrl":"/x.m3u8","MediaStreams":[{"Type":"Subtitle","Index":4,"Language":"eng","DisplayTitle":"Disc","DeliveryMethod":"Encode"},{"Type":"Subtitle","Index":5,"Language":"fre","DisplayTitle":"French","DeliveryUrl":"/f.vtt"}]}]}"#
+    for general in ["off", "fre", ""] {
+        let a = two_episodes()
+        a.likes.subtitles = general.clone()
+        a.likes.shows = [ShowTracks { show: "s1", subtitles: "eng", subtitles_name: "Disc" }]
+        let _ = a.take()
+        press(mut a, .Play { id: "e1", from: 0 })
+        let (id, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id, status: 200, body: answer.clone() })
+        let (again, _, _, _, body) = request(mut a)
+        assert body.contains("\"SubtitleStreamIndex\":4,")
+        a.hear(.Reply { id: again, status: 200, body: answer.replace("\"SupportsDirectPlay\":true", "\"DefaultSubtitleStreamIndex\":4") })
+        assert a.player.started && on_now(a) == "Disc"
+        let _ = a.take()
+        press(mut a, .Subtitle(.None))
+        assert on_now(a) == "" && a.show_tracks("e2").subtitles == "off" && a.likes.subtitles == general
+        assert a.take().any({ d => d is .Fetch { body, .. } && body.contains("\"SubtitleStreamIndex\":-1,") })
+    }
+}
+
+test "without a server, an episode that is here starts with what was chosen for its show" {
+    let source = r#"{"Id":"x","SupportsDirectPlay":true,"DefaultAudioStreamIndex":1,"MediaStreams":[{"Type":"Audio","Index":1,"IsDefault":true,"Language":"jpn","DisplayTitle":"Japanese"},{"Type":"Audio","Index":2,"Language":"eng","DisplayTitle":"Dub"},{"Type":"Subtitle","Index":4,"Language":"eng","DisplayTitle":"Disc","DeliveryMethod":"Encode"}]}"#
+    // Whether the app has noticed yet that the server is gone.
+    for known in [false, true] {
+        let a = two_episodes()
+        a.host.readies = true
+        a.known = known
+        a.bag = [Packed { id: "e1", folder: folder_of(a.me), film: "{}", source: source.clone(), whole: true }]
+        a.likes.shows = [ShowTracks { show: "s1", audio: "eng", audio_name: "Dub", subtitles: "eng", subtitles_name: "Disc" }]
+        let _ = a.take()
+        press(mut a, .Play { id: "e1", from: 0 })
+        assert a.player.started == !known
+        let id: u64 = 0
+        for w in a.waiting.clone() { if w.want is .Stream { id = w.id } }
+        a.hear(.Reply { id, status: 0, body: "" })
+        assert a.player.started && a.player.tongue == 2 && on_now(a) == ""
+        let sounds: Vec<i64> = []
+        for d in a.take() { if d is .Play { sound, .. } { sounds.push(sound) } }
+        assert sounds == [2]
+    }
+}
+
+test "of two sounds with one name, the one that was chosen is on again" {
+    let answer = r#"{"MediaSources":[{"Id":"x","SupportsDirectPlay":true,"DefaultAudioStreamIndex":3,"MediaStreams":[{"Type":"Audio","Index":2,"IsDefault":true,"Language":"eng","DisplayTitle":"English"},{"Type":"Audio","Index":3,"Language":"eng","DisplayTitle":"English"}]}]}"#
+    let a = two_episodes()
+    a.likes.shows = [ShowTracks { show: "s1", audio: "eng", audio_name: "English" }]
+    let _ = a.take()
+    press(mut a, .Play { id: "e1", from: 0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: answer })
+    assert a.player.started && a.player.tongue == 3
+}
+
+test "a new setting for sound also counts for what was got ready before" {
+    let a = two_episodes()
+    a.host.readies = true
+    a.usual = Usual { item: "e1", source: "x", sound: 2 }
+    a.remember_how("e1", std.json.Value.parse("{\"Id\":\"x\",\"SupportsDirectPlay\":true}") catch { std.json.Bad { .. } => return })
+    a.prefer(.Audio(""))
+    press(mut a, .Play { id: "e1", from: 0 })
+    assert !a.player.started && a.player.wish == -1
 }

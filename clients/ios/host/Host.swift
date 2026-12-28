@@ -10,7 +10,7 @@ final class Host {
     private let backdrop = UIImageView()
     private let fade = CAGradientLayer()
     private let posters = UIView()
-    private var pictures: [UInt32: (image: UIImage, behind: Bool)] = [:]
+    private var pictures: [UInt32: (image: UIImage, behind: Bool, avatar: Bool)] = [:]
     private var hung: [UIImageView] = []
     private var lastPicture: UInt32 = 0
     private var waking = false
@@ -124,7 +124,13 @@ final class Host {
         switch name {
         case "Fetch": fetch(d, url)
         // iOS stops the clock while the app is in the background.
-        case "Wake": DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds((d["after"] as? NSNumber)?.intValue ?? 0)) { self.hear("Awake") }
+        case "Wake":
+            let id = (d["id"] as? NSNumber)?.intValue ?? 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds((d["after"] as? NSNumber)?.intValue ?? 0)) { self.hear(["Awake": ["id": id]]) }
+        case "Copy":
+            let id = d["id"] as? String ?? "", text = d["text"] as? String ?? ""
+            UIPasteboard.general.string = text
+            DispatchQueue.main.async { self.hear(["Copied": ["id": id, "ok": true]]) }
         case "Save": Keep.save(d["text"] as? String ?? "")
         case "Forget": Keep.forget()
         case "Keep": Keep.keep(d["text"] as? String ?? "")
@@ -197,8 +203,20 @@ final class Host {
                 draw.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
             }
         }
+        let watched = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in
+            color(0x2f7a78).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 24, height: 24)).fill()
+            let check = UIBezierPath()
+            check.move(to: CGPoint(x: 6.5, y: 12.5))
+            check.addLine(to: CGPoint(x: 10, y: 16))
+            check.addLine(to: CGPoint(x: 17.5, y: 8.5))
+            check.lineWidth = 2.4
+            check.lineCapStyle = .round
+            color(0xfbebcb).setStroke()
+            check.stroke()
+        }
         return [2_000_000_002: play(color(0xdd2144), .white), 2_000_000_003: line(color(0x0f1d1d, 0.82)),
-                2_000_000_004: line(color(0xe0506b)), 2_000_000_005: play(color(0xecb263), color(0x2b1a16))]
+                2_000_000_004: line(color(0xe0506b)), 2_000_000_005: play(color(0xecb263), color(0x2b1a16)), 2_000_000_006: watched]
     }()
 
     private func picture(_ url: String, whole: Bool) {
@@ -207,7 +225,7 @@ final class Host {
                 if let image {
                     lastPicture += 1
                     // The same picture marked &wide is a card on Home.
-                    pictures[lastPicture] = (image, url.contains("/Images/Backdrop/") && !url.contains("&wide"))
+                    pictures[lastPicture] = (image, url.contains("/Images/Backdrop/") && !url.contains("&wide"), url.contains("/UserImage?"))
                 }
                 hear(["Picture": ["url": url, "id": image == nil ? 0 : lastPicture]])
             }
@@ -252,7 +270,7 @@ final class Host {
             used += 1
             v.isHidden = false
             if v.image !== image { v.image = image }
-            v.layer.cornerRadius = Self.signs[id] == nil ? 8 : 2.5
+            v.layer.cornerRadius = pictures[id]?.avatar == true ? rect.width / 2 : (Self.signs[id] == nil ? 8 : 2.5)
             v.frame = rect
             // An empty clip means none.
             let clip = CGRect(x: n("clip_x"), y: n("clip_y"), width: n("clip_w"), height: n("clip_h"))

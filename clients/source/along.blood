@@ -22,7 +22,9 @@ fn has_room(to: str, more: u64, spare: u64) -> bool needs { Drive } {
         let folder = std.ffi.CStr.from_str(std.path.parent(to) ?? "/") catch { std.Malformed { .. } => return true }
         let _ = Drive.space(folder, mut s) catch { std.os.Errno { .. } => return true }
     }
-    s.free * s.unit >= more + spare
+    // Darwin uses 32-bit block counts. f_bavail starts at byte 24.
+    let available = if std.os.target() is .MacOs { s.unused & 0xffff_ffff } else { s.free }
+    available * s.unit >= more + spare
 }
 
 /// Of a film in pieces, `size` is how many there are, and `parts` how many of them are in the first `sure` bytes.

@@ -242,6 +242,6 @@ fn confirm_server(a: App, room: f32, mut v: ui.View<Msg>) {
     v.spacer("before", .Fill, .Fixed(4.0))
     v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
         action_button(mut v, "cancel", "Cancel", .Fill, 44.0, .Quiet, .Back)
-        action_button(mut v, "remove", "Remove server", .Fill, 44.0, .Quiet, .ConfirmServer(address.clone()))
+        action_button(mut v, "remove", "Remove server", .Fill, 44.0, .Danger, .ConfirmServer(address.clone()))
     }
 }

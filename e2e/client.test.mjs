@@ -422,9 +422,17 @@ if (CLIENT === 'native') {
   }))
   scenario('APP-1544 a server that moved is found again', alone(async () => {
     const d = await at(8096); await app.fill('Server', 'localhost'); await home(); await app.close(); await shut(d)
-    const den = await other(8097), now = await at(8101); app = await person.open(); await app.see('Movies', { role: 'button' }); assert.ok(den.heard.every(h => !/token|MediaBrowser/i.test(h.headers)))
+    const den = await other(8097), now = await at(8101)
+    const reopen = async () => {
+      app = await person.open(); await app.see('Movies', { role: 'button' })
+      // Movies can come from disk before the server answers.
+      await until('fresh libraries from the new address', () => now.log.some(l => l.startsWith('GET /UserViews?')), 5000)
+    }
+    await reopen(); assert.ok(den.heard.every(h => !/token|MediaBrowser/i.test(h.headers)))
     // It is remembered, and it can move while the client is open too.
-    await app.close(); now.log.length = 0; app = await person.open(); await app.see('Movies', { role: 'button' }); assert.equal(now.log[0], 'GET /System/Info/Public')
+    await app.close()
+    assert.equal(JSON.parse(readFileSync(join(person.home, 'config/peebee/session.json'), 'utf8')).server, 'http://localhost:8101')
+    now.log.length = 0; await reopen(); assert.equal(now.log[0], 'GET /System/Info/Public')
     await shut(now); await at(8104); await app.click('Movies', 'button'); await app.see('Red Tide', { role: 'button' })
   }))
   scenario('APP-1545 another server in its place gets no sign-in', alone(async () => {
@@ -522,6 +530,7 @@ scenario('APP-5320 Home begins with what there is to watch', async () => {
   assert.equal((await app.see('Settings', { role: 'button' })).x, before.x)
   const box = c => [c.x, c.y, c.w, c.h]
   assert.deepEqual(box(await app.see('Search', { role: 'textbox' })), box(search))
+  near(search.x + search.w / 2, (await app.size()).width / 2, 1, 'centered search')
   for (const n of ['Users', 'Add library', 'Plugins', 'Change password', 'Sign out']) assert.equal(await app.find(n, 'button'), undefined, n)
   await settings(); for (const n of ['Users', 'Add library', 'Plugins', 'Change password', 'Sign out']) await app.see(n, { role: 'button' }); await app.see(USER)
   for (const name of ['Account', 'Server']) await app.see(name, { role: 'heading' })
@@ -730,6 +739,17 @@ scenario('APP-10 APP-12208 APP-12209 home shows only rows that have something', 
   await app.see('Resume Long Drift', { role: 'button' }); await app.see('Next episode · S1 E2')
   const names = await app.buttons(), begun = names.indexOf('Resume Long Drift'), then = names.indexOf('Play Fin Tales S01E02')
   assert.ok(begun >= 0 && then > begun, names.join()); assert.equal(await app.find('Next up'), undefined)
+  const size = await app.size()
+  await app.resize(480, 640)
+  const recent = async () => (await app.see('Recently added', { role: 'heading' })).y
+  const y = await recent()
+  await tabTo('Resume Long Drift'); await app.key('up')
+  await until('the enabled arrow', async () => (await focused())?.name === 'Next titles', 3000)
+  await app.key('enter'); await app.see('Play Fin Tales S01E02', { role: 'button' })
+  await until('the return arrow', async () => (await focused())?.name === 'Previous titles', 3000)
+  assert.equal(await recent(), y)
+  await app.click('Previous titles', 'button'); await app.see('Resume Long Drift', { role: 'button' })
+  await app.resize(size.width, size.height)
   await app.click('Resume Long Drift', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
   await until('a place after the one it was left at', async () => (await app.position()) >= 98, 10000); await app.key('escape'); await app.see('Continue watching', { role: 'heading' })
   await app.key('end'); await app.see('Red Tide', { role: 'button' })
@@ -739,7 +759,14 @@ const FILMS = ['Blue Reef', 'Deep Trench', 'A Green Sea', 'Long Drift', 'Red Tid
 // The grid's button covers the poster and the 42 points for the title and year below it.
 const posterBox = card => ({ ...card, h: card.h - 42 })
 scenario('APP-11 a library lists its films by name', async () => {
-  await home(); await library('Movies'); await app.see('Red Tide', { role: 'button' })
+  await home(); await tabTo('Movies'); await app.key('enter'); await app.see('Movies', { role: 'heading' })
+  await app.see('Red Tide', { role: 'button' })
+  const search = await app.see('Search', { role: 'textbox' })
+  await tabTo('Shows'); await app.key('enter'); await app.see('Fin Tales', { role: 'button' })
+  await until('focus stays on Shows', async () => (await focused())?.name === 'Shows', 3000)
+  near((await app.find('Search', 'textbox')).x, search.x, 1, 'Search stays in place')
+  await app.key('enter'); await app.see('Everything', { role: 'heading' })
+  await library('Movies')
   await until('all the films in order', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === FILMS.join())
   for (const [width, height, columns] of CLIENT === 'web' ? [[390, 844, 2], [320, 568, 2]] : [[480, 640, 3]]) {
     await app.resize(width, height)
@@ -768,6 +795,8 @@ scenario('APP-1113 sorting a library', async () => {
   const [green, blue, deep, red, long] = ['A Green Sea', 'Blue Reef', 'Deep Trench', 'Red Tide', 'Long Drift']
   await home(); await library('Movies'); await order('by name', FILMS); await app.click('Sort: Name', 'button'); await app.click('Z to A', 'button'); await order('from Z', FILMS.toReversed())
   await app.click('Release date', 'button'); await order('newest', [deep, blue, red, long, green]); await app.click('Oldest first', 'button'); await order('oldest', [green, long, red, blue, deep])
+  await app.see('Newest first', { role: 'button' }); await app.click('Sort: Release date', 'button'); await app.gone('Oldest first', 2000)
+  await app.click('Sort: Release date', 'button'); await app.see('Oldest first', { role: 'button' }); await app.key('escape'); await app.gone('Oldest first', 2000)
   // It stays, here and after closing.
   await app.click('Back', 'button'); await library('Movies'); await order('again', [green, long, red, blue, deep]); app = await person.reopen(); await app.see('Movies', { role: 'button' }); if (!await app.find('Sort: Release date', 'button')) await library('Movies'); await order('after closing', [green, long, red, blue, deep])
   await app.click('Sort: Release date', 'button'); await app.click('Name', 'button'); await order('by name again', FILMS)
@@ -814,8 +843,9 @@ scenario('APP-1115 playlists and collections', async () => {
 scenario('APP-13 search as you type', async () => {
   await home(); await app.fill('Search', 'tren'); await app.see('Deep Trench', { role: 'button' })
   await until('only the match', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === 'Deep Trench')
-  // The show comes before its episodes, though their names come first.
-  await app.fill('Search', 'fin tales'); await app.see('Fin Tales S02E01', { role: 'button' }); const found = (await app.buttons()).filter(b => b.startsWith('Fin Tales')); assert.equal(found[0], 'Fin Tales'); assert.equal(found.length, 4)
+  await app.fill('Search', 'fin tales'); await app.see('Fin Tales', { role: 'button' })
+  assert.deepEqual((await app.buttons()).filter(b => b.startsWith('Fin Tales')), ['Fin Tales'])
+  await app.fill('Search', 'fin tales s02e01'); await app.see('Fin Tales S02E01', { role: 'button' })
   await app.type('zzz'); await app.see('Nothing found')
 })
 scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
@@ -917,7 +947,7 @@ scenario('APP-10 APP-12207 going on with a show', async () => {
   const usual = (await api.get('/System/Configuration')).json; await api.post('/System/Configuration', { ...usual, MinResumeDurationSeconds: 0 })
   try { await api.watchTo(all[0].Id, 4) } finally { await api.post('/System/Configuration', usual) }
   await next('Resume from 0:04', 'Fin Tales S01E01'); await out(); await app.click('Back', 'button'); await app.see('Continue watching', { role: 'heading' })
-  assert.equal((await app.buttons()).filter(b => b === 'Fin Tales S01E01').length, 1); assert.equal(await app.find('Next up'), undefined); await library('Shows')
+  assert.equal((await app.buttons()).filter(b => b === 'Resume Fin Tales S01E01').length, 1); assert.equal(await app.find('Next up'), undefined); await library('Shows')
   await api.watched(all[0].Id); await api.watched(all[1].Id); await next('Play', 'Fin Tales S02E01'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.see('Fin Tales S02E01'); await app.key('escape'); await app.see('Season 1', { role: 'heading' })
 })
 scenario('APP-17 a poster is shown when there is one', async () => {
@@ -980,13 +1010,13 @@ scenario('APP-790 APP-791 play an album, skip a song and start on a song', async
     await app.click('Play album', 'button')
     await app.see('Sand Flats', { role: 'heading' }); await moves()
     await app.click('Pause', 'button')
-    await app.click('Next song', 'button')
+    await app.click('Next song', 'button'); await app.see('Previous song', { role: 'button' })
     await app.see('The Ferry', { role: 'heading' }); await moves()
-    await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
+    await app.click('Back', 'button'); await app.see('Play album', { role: 'button' }); await app.click('Stop music', 'button')
     await app.click('Back', 'button'); await app.click('Wind Map', 'button')
     await app.click('East Wind', 'button')
     await app.see('East Wind', { role: 'heading' }); await moves()
-    await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
+    await app.click('Back', 'button'); await app.see('Play album', { role: 'button' }); await app.click('Stop music', 'button')
     // A song ignores the saved film quality. Jellyfin needs an explicit limit to play above 8 Mbit/s.
     if (CLIENT === 'web') assert.deepEqual(audioPlans.map(p => p.MaxStreamingBitrate), Array(5).fill(TARGET === 'jellyfin' ? 1_000_000_000 : undefined))
   } finally { await api.del('/Library/VirtualFolders?name=Records') }
@@ -1146,11 +1176,13 @@ scenario('APP-1110 the next episode starts by itself', async () => {
   const playing = async e => (await api.get('/Sessions')).json.some(s => s.NowPlayingItem?.Id === e.Id), seen = async e => (await api.state(e.Id)).Played, open = async e => { await app.click(e.Name, 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }) }
   if (CLIENT === 'native') await app.manage()
   await home(); await library('Shows'); await app.click('Fin Tales', 'button')
+  await app.see(`Play ${one.Name}`, { role: 'button' })
   // The line is gone in just the moment in which the app asks what comes next. It asks again once the
   // server has heard where the film is, which it does every ten seconds and here because of the pause.
   let lost = 0; door.loses = { test: u => /startItemId=/i.test(u) && !!++lost }; await open(one); await until('the question', () => lost, 5000); await sleep(1000); door.loses = null; await app.key('space'); await app.see('Play', { role: 'button' }); await app.key('space'); await until('the next one all the same', () => playing(two), 30000); await moves() // sleep: a lost question is sent once more at once
   // The last one of a season, and then the last one of all.
   await app.click('Full screen', 'button'); await until('a full screen', () => app.full(), 5000)
+  await app.see('Play now', { role: 'button', ms: 25000 }); await app.click('Play now', 'button')
   await until('the next one', () => playing(three), 25000); assert.equal(await seen(two), true); assert.equal(await app.full(), true); await moves()
   await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(one.Name, { role: 'heading' }); await until('the server to know', () => seen(three), 5000); assert.equal(await app.full(), false)
   await auto(false); try { await app.click('Back', 'button'); await open(one); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(one.Name, { role: 'heading' }); await sleep(1000); assert.equal(await playing(two), false); assert.equal(await app.find('Pause'), undefined) } finally { await auto(true) } // sleep: long enough for the next one to begin
@@ -1240,11 +1272,20 @@ scenario('APP-27 APP-1693 subtitles can be turned on and off', async () => {
   await home(); door.hold(/\/PlaybackInfo\?/i); await play('Deep Trench')
   await until('the request for tracks', () => door.queue.length > 0, 5000)
   assert.equal(await app.find('Subtitles', 'button'), undefined, 'wait for the tracks before offering the control')
-  door.open(); await app.click('Subtitles', 'button')
+  door.open(); await chooseSubtitle((await subtitleChoices((await movie('Deep Trench')).Id))[0].label)
   await app.see('Hello from the trench', { ms: 6000 }); let t = await app.position(); await boxed('Hello from the trench'); assert.ok(t >= 1 && t <= 3, `shown at ${t} s`)
   await app.gone('Hello from the trench', 5000); await app.see('Still going down', { ms: 6000 }); t = await app.position(); assert.ok(t >= 5 && t <= 7, `shown at ${t} s`)
-  await app.click('Subtitles', 'button'); await app.gone('Still going down', 1000)
+  await chooseSubtitle('Off'); await app.gone('Still going down', 1000)
 })
+async function subtitleChoices(id) {
+  const tracks = (await api.item(id)).MediaSources[0].MediaStreams.filter(s => s.Type === 'Subtitle')
+  const names = tracks.map(s => s.DisplayTitle?.replace(/ - Default$/, '') || s.Language || `Track ${s.Index}`)
+  return tracks.map((track, i) => ({ ...track, label: names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : `${names[i]} · Track ${track.Index}` }))
+}
+async function chooseSubtitle(name) {
+  await app.click('Subtitles', 'button')
+  await app.click(name, 'button')
+}
 scenario('APP-12211 the words of subtitles with styles, and not their drawings', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'styles-')), d = join(dir, 'films/Drawn Words (2016)'); mkdirSync(d, { recursive: true })
   const styled = (f, words) => writeFileSync(f, `[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${['{\\p1\\pos(9,9)}m 0 0 l 100 0 100 100 b 1.5 -2 3 4 5 6{\\p0}', `{\\an8\\i1}${words}{\\i0}`].map(w => `Dialogue: 0,0:00:01.00,0:00:38.00,Default,,0,0,0,,${w}\n`).join('')}`)
@@ -1252,13 +1293,18 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=40', '-i', join(dir, 'inside.ass'), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-c:s', 'copy', '-metadata:s:s:0', 'language=ger', join(d, 'Drawn Words (2016).mkv')])
   try {
     assert.equal((await addLibrary(api, 'Styles', 'movies', join(dir, 'films'))).status, 204); const film = async () => (await api.items('recursive=true&searchTerm=Drawn Words')).Items.find(i => i.RunTimeTicks); await scan(api, 'the film', film); const { Id } = await film()
-    await home(); await library('Styles'); await app.click('Drawn Words', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
+    await home(); await settings(); await app.key('end')
+    await app.click('Subtitle size', 'button'); await app.click('125%', 'button')
+    app = await person.reopen(); await library('Styles'); await app.click('Drawn Words', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
     if (CLIENT === 'native') assert.equal((await until('the server knows', async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem?.Id === Id && s.PlayState.PlayMethod), 10000)).PlayState.PlayMethod, 'DirectPlay')
-    // The button goes on to the next one, and to none after the last.
-    for (const words of ['Mind the step', 'From the side']) {
-      for (let i = 0; i < 3 && !await app.see(words, { ms: 2500 }).catch(() => {}); i++) await app.click('Subtitles', 'button')
+    const tracks = await subtitleChoices(Id)
+    for (const [external, words] of [[false, 'Mind the step'], [true, 'From the side']]) {
+      await chooseSubtitle(tracks.find(t => !!t.IsExternal === external).label)
       await app.see(words, { ms: 2500 }); assert.deepEqual((await app.text()).filter(x => /^m |100 0/.test(x)), [])
     }
+    const large = await app.see('From the side')
+    await app.click('Subtitles', 'button'); await app.click('Subtitle size · 125%', 'button'); await app.click('75%', 'button')
+    await until('a smaller subtitle', async () => (await app.find('From the side'))?.h < large.h, 3000)
   } finally { await api.del('/Library/VirtualFolders?name=Styles'); rmSync(dir, { recursive: true, force: true }) }
 })
 scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
@@ -1274,14 +1320,23 @@ scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
   try {
     assert.equal((await addLibrary(api, 'Discs', 'movies', join(dir, 'films'))).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=White Box')).Items.some(i => i.RunTimeTicks))
     await home(); await library('Discs'); await app.click('White Box', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves(); await drawn(true); await how('Transcode')
-    const at = await app.position(); await app.click('Subtitles', 'button'); await app.see('In words', { ms: 10000 }); await drawn(false); await how('DirectPlay')
-    await app.click('Subtitles', 'button'); await app.gone('In words', 3000); await drawn(false); await moves()
-    await app.click('Subtitles', 'button'); await drawn(true); await how('Transcode'); const now = await app.position(); assert.ok(now > at && now < 50, `${at} and then ${now}`)
+    const [{ label: picture }, { label: words }] = await subtitleChoices((await api.items('recursive=true&searchTerm=White Box')).Items.find(i => i.RunTimeTicks).Id)
+    const at = await app.position(); await chooseSubtitle(words); await app.see('In words', { ms: 10000 }); await drawn(false); await how('DirectPlay')
+    await chooseSubtitle('Off'); await app.gone('In words', 3000); await drawn(false); await moves()
+    if (CLIENT === 'native') door.holdReply = /PlaybackInfo/
+    await chooseSubtitle(picture)
+    if (CLIENT === 'native') {
+      await until('pending subtitle request', () => door.queue.length, 3000)
+      await moves()
+      assert.equal(await app.find('Loading'), undefined)
+      door.open()
+    }
+    await drawn(true); await how('Transcode'); const now = await app.position(); assert.ok(now > at && now < 50, `${at} and then ${now}`)
     // Somebody who presses on at once gets the last one.
-    for (let i = 0; i < 2; i++) await app.click('Subtitles', 'button'); await drawn(false); await moves(); assert.equal(await app.find('In words'), undefined)
+    await chooseSubtitle(words); await chooseSubtitle('Off'); await drawn(false); await moves(); assert.equal(await app.find('In words'), undefined)
     // Whoever changes his mind while the server is away gets the last one too, and nothing that was asked for before it.
-    door.cut(); await app.click('Subtitles', 'button'); await app.see('Try again', { role: 'button', ms: 15000 }); await app.click('Subtitles', 'button'); const n = door.log.length; door.mend(); await app.click('Try again', 'button').catch(() => {}); await app.see('In words', { ms: 10000 }); await drawn(false)
-    assert.equal(door.log.slice(n).filter(l => /PlaybackInfo/.test(l)).length, 1, 'asked for more than the last one')
+    door.cut(); await chooseSubtitle(picture); await app.see('Try again', { role: 'button', ms: 15000 }); await chooseSubtitle(words); const n = door.log.length; door.mend(); await app.click('Try again', 'button').catch(() => {}); await app.see('In words', { ms: 10000 }); await drawn(false)
+    assert.equal(door.log.slice(n).filter(l => /PlaybackInfo/.test(l)).length, CLIENT === 'native' ? 0 : 1, 'only a change of video needs another stream')
   } finally { await api.del('/Library/VirtualFolders?name=Discs'); rmSync(dir, { recursive: true, force: true }) }
 }, 90000)
 scenario('APP-12213 HDR films have the light of an ordinary screen', async () => {
@@ -1324,7 +1379,7 @@ scenario('APP-34952 another sound track', async () => {
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=40', '-f', 'lavfi', '-i', 'sine=f=300:d=40', '-f', 'lavfi', '-i', 'sine=f=900:d=40', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-c:a', 'aac', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=ger', join(d, 'Two Tongues (2004).mp4')])
   try {
     assert.equal((await addLibrary(api, 'Tongues', 'movies', dir)).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=Two Tongues')).Items.some(i => i.RunTimeTicks)); const { Id } = (await api.items('recursive=true&searchTerm=Two Tongues')).Items[0]
-    const [english, german] = (await api.item(Id)).MediaSources[0].MediaStreams.filter(s => s.Type === 'Audio').map(s => s.DisplayTitle), first = async () => (await api.post(`/Items/${Id}/PlaybackInfo?userId=${api.userId}`, {})).json.MediaSources[0].DefaultAudioStreamIndex
+    const [english, german] = (await api.item(Id)).MediaSources[0].MediaStreams.filter(s => s.Type === 'Audio').map(s => s.DisplayTitle.replace(/ - Default$/, '')), first = async () => (await api.post(`/Items/${Id}/PlaybackInfo?userId=${api.userId}`, {})).json.MediaSources[0].DefaultAudioStreamIndex
     await home(); await play('Red Tide'); assert.equal(await app.find('Audio'), undefined, 'there is only one'); await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Back', 'button')
     await app.click('Tongues', 'button'); await app.see('Back', { role: 'button' }); await app.click('Two Tongues', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.click('Forward 10 seconds', 'button'); await until('the jump', async () => (await app.position()) >= 11, 8000)
     await app.click('Audio', 'button'); await app.see(english, { role: 'button' }); await app.click(german, 'button'); await app.gone(german, 2000); await until('the server to know', async () => (await first()) === 2, 5000)
@@ -1861,7 +1916,7 @@ scenario('APP-1223 the volume stays as it was', async () => {
   app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Red Tide'); await is('50%'); await heard(0.5)
 })
 scenario('APP-1224 subtitles that were on are on again', async () => {
-  await home(); await play('Deep Trench'); await app.click('Subtitles', 'button'); await app.see('Hello from the trench', { ms: 8000 }); await app.click('Back', 'button')
+  await home(); await play('Deep Trench'); await app.see('Subtitles', { role: 'button' }); await app.key('c'); await app.see('Hello from the trench', { ms: 8000 }); await app.click('Back', 'button')
   // A press where the button would be on a film without words can't turn off the preference.
   await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' })
   await app.click('Red Tide', 'button'); await app.click('Play', 'button'); await shows('Red Tide')
@@ -1872,7 +1927,7 @@ scenario('APP-1224 subtitles that were on are on again', async () => {
   await app.click('Play', 'button'); await app.see('Hello from the trench', { ms: 20000 })
   // The server is slow with the news that they are off. It hears that the film was left only after that, or a Jellyfin writes the old choice last.
   const n = door.log.length, told = () => door.log.slice(n).filter(l => l.startsWith('POST /Sessions/Playing/')).map(l => l.split('/').at(-1)); door.holdReply = /Playing.Progress/
-  await app.click('Subtitles', 'button'); await app.gone('Hello from the trench', 2000); await app.click('Back', 'button'); await app.see('Play', { role: 'button' }); await sleep(300) // sleep: nothing may come
+  await chooseSubtitle('Off'); await app.gone('Hello from the trench', 2000); await app.click('Back', 'button'); await app.see('Play', { role: 'button' }); await sleep(300) // sleep: nothing may come
   assert.equal(told().at(-1), 'Progress'); for (const answer of door.queue.splice(0)) answer(); await until('the server to hear that it was left', () => told().at(-1) === 'Stopped', 3000)
   await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
   // Deep Trench has words at 1–3 s and 5–7 s. Check the same screen for the time and the words.
@@ -1889,7 +1944,7 @@ scenario('APP-1224 subtitles that were on are on again', async () => {
   if (CLIENT === 'web') return
   // Closing the window at once waits a moment for that too.
   await app.click('Back', 'button'); await app.click('Play', 'button'); await app.see('Subtitles', { role: 'button' }); const m = door.log.length, heard = () => door.log.slice(m).filter(l => l.startsWith('POST /Sessions/Playing')).map(l => l.split('/').at(-1))
-  await moves(); door.holdReply = /Playing.Progress/; await app.click('Subtitles', 'button'); await until('the news', () => heard().at(-1) === 'Progress', 3000)
+  await moves(); door.holdReply = /Playing.Progress/; await app.key('c'); await until('the news', () => heard().at(-1) === 'Progress', 3000)
   const closed = person.reopen(); await sleep(200); assert.equal(heard().at(-1), 'Progress'); for (const answer of door.queue.splice(0)) answer(); app = await closed; assert.equal(heard().at(-1), 'Stopped') // sleep: nothing may come
 })
 scenario('APP-1225 the desktop knows what plays, and its keys work', async () => {
@@ -1969,12 +2024,12 @@ scenario('APP-1229 faster and slower', async () => {
     await sleep(3000)
     return (await app.position() - from) / ((performance.now() - t) / 1000)
   }
-  await home(); await play('Long Drift'); await moves(); await is('1×'); await app.click('Speed', 'button'); await is('1.25×'); for (const k of [']', '>', ']']) await app.key(k)
+  await home(); await play('Long Drift'); await moves(); await is('1×'); await app.click('Speed', 'button'); await app.click('1.25×', 'button'); await is('1.25×'); for (const k of [']', '>', ']']) await app.key(k)
   await is('2×'); await app.key(']'); await is('2×'); near(await pace(), 2, 0.4, 'twice as fast is')
   await app.key('right'); await moves(); await is('2×')
   if (CLIENT === 'web') assert.deepEqual(await app.page.evaluate(() => { const v = document.querySelector('video'); return [v.playbackRate, v.preservesPitch] }), [2, true])
-  // Round to the slowest, also while it is paused.
-  await app.click('Pause', 'button'); await app.click('Speed', 'button'); await is('0.5×'); await app.click('Play', 'button'); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
+  // Choose the slowest, also while it is paused.
+  await app.click('Pause', 'button'); await app.click('Speed', 'button'); await app.click('0.5×', 'button'); await is('0.5×'); await app.click('Play', 'button'); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
   await app.key('>'); await is('0.75×'); app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Deep Trench'); await is('0.75×'); near(await pace(), 0.75, 0.3, 'the next film is')
 })
 scenario('APP-12200 APP-12201 nothing disturbs a film', async () => {
@@ -2030,7 +2085,8 @@ scenario('APP-12204 posters are kept for the next start', async () => {
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()
   await home(); await play('Long Drift'); await moves(); const twice = async () => { await app.clickAt(640, 300); await app.clickAt(640, 300) }
-  const { width } = await app.size()
+  const { width, height } = await app.size(), full = await app.see('Full screen', { role: 'button' })
+  assert.ok(full.x > width / 2 && full.y > height / 2)
   const goes = (on, how) => until(`${on ? 'a full screen' : 'a window'} after ${how}`, async () => {
     if ((await app.full()) !== on) return false
     const button = await app.find(on ? 'Leave full screen' : 'Full screen', 'button')
@@ -2190,6 +2246,9 @@ if (CLIENT === 'web') {
 scenario('APP-56 a finger scrolls a list', manyFilms(async () => {
   await library('Documentaries'); await app.see('Film 1', { role: 'button' })
   const films = async () => (await app.controls()).filter(c => c.role === 'button' && /^Film \d+$/.test(c.name)).map(c => ({ n: +c.name.slice(5) - 1, y: c.y }))
+  // Measure from the resting grid, after the library's 10 px entrance animation.
+  const sort = await app.see('Sort: Name', { role: 'button' })
+  await until('the grid below Sort', async () => (await films())[0]?.y <= sort.y + sort.h + 16.5, 5000)
   const first = await films(), top = first[0].y, across = first.filter(c => c.y === top).length, line = first[across].y - top
   // How far the list is scrolled, going by the lowest film, because one that is partly out at the top says where it is cut off.
   const at = async () => { const c = (await films()).filter(c => c.y > top + 1).at(-1); return Math.floor(c.n / across) * line - (c.y - top) }
@@ -2238,6 +2297,20 @@ scenario('APP-34 names on controls keep their shape', manyFilms(async () => {
   const title = await app.see(LONG, { role: 'heading' }), back = await app.see('Back', { role: 'button' })
   assert.ok(title.y >= back.y + back.h, 'a long title should have its own row')
 }), 180000)
+scenario('APP-36 drag the scrollbar from the last film back to the first', manyFilms(async count => {
+  await library('Documentaries'); await app.see('Film 1', { role: 'button' })
+  const { width, height } = await app.size(), x = width - 10
+  const visible = async name => { const c = await app.find(name, 'button'); return c && c.y >= 0 && c.y + c.h <= height + 1 }
+  await app.key('end'); await until('the last film', () => visible('Film ' + count), 5000)
+  const start = { x, y: height - 36 }, finish = { x, y: 10 }
+  if (CLIENT === 'web') {
+    await app.touch([start, finish], 200)
+    await until('the first film after a touch drag', () => visible('Film 1'), 5000)
+    await app.key('end'); await until('the last film again', () => visible('Film ' + count), 5000)
+  }
+  await app.hold(start, finish)
+  try { await until('the first film while dragging', () => visible('Film 1'), 5000) } finally { await app.release() }
+}))
 scenario('APP-36 the arrow keys move through a list, and End and Home scroll it', manyFilms(async count => {
   // The one with the focus can be out of the window until the list has moved.
   const on = async (key, name) => {

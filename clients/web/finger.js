@@ -5,7 +5,7 @@ const FADE = 325 // How long a glide lasts: after this many ms it has a third of
 const SLOW = 0.03 // Dots a ms. Slower than this it stands still.
 
 /// Follows fingers on `surface` while `scrolls()` says that there may be a list. `at()` is how far it is scrolled.
-export function finger(surface, scrolls, at) {
+export function finger(surface, scrolls, at, onBar) {
   let down = null // The finger: { id, x, y, moves, going }.
   let glide = 0
   const wheel = (on, dx, dy) => surface.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: on.x, clientY: on.y, deltaX: dx, deltaY: dy }))
@@ -15,7 +15,7 @@ export function finger(surface, scrolls, at) {
   listen('pointerdown', e => {
     const gliding = glide
     halt()
-    if (e.pointerType === 'mouse' || !e.isPrimary || !surface.contains(e.target) || e.target.tagName === 'INPUT' || !scrolls()) return
+    if (e.pointerType === 'mouse' || !e.isPrimary || !surface.contains(e.target) || e.target.tagName === 'INPUT' || !scrolls() || onBar(e.clientX, e.clientY)) return
     // A short flick can have just one move. Count the starting point towards its speed.
     const x = e.clientX, y = e.clientY
     down = { id: e.pointerId, x, y, moves: [{ t: e.timeStamp, x, y }], going: false }

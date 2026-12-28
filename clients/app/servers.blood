@@ -13,6 +13,7 @@ struct ServerFile {
 
 struct ServerMenu {
     saved: Vec<Remembered> = []
+    chosen: Option<Found> = .None
     open: bool = false
     removing: str = ""
     offline: Vec<str> = []
@@ -70,7 +71,10 @@ fn App.remember(mut a: App) {
         s.title = old.title.clone()
         s.version = old.version.clone()
     }
-    if a.near.find_index({ f => f.address == a.me.server && f.id == a.me.id }) is .Some(n) {
+    if std.mem.take(mut a.servers.chosen) is .Some(f) && f.address == a.me.server && f.id == a.me.id {
+        s.title = f.name.clone()
+        s.version = f.version.clone()
+    } else if a.near.find_index({ f => f.address == a.me.server && f.id == a.me.id }) is .Some(n) {
         s.title = a.near[n].name.clone()
         s.version = a.near[n].version.clone()
     }
@@ -83,7 +87,10 @@ fn App.signed_in(a: App) -> bool { !a.me.token.is_empty() }
 fn App.other_servers(a: App) -> Vec<Found> {
     let list: Vec<Found> = []
     for f in a.near {
-        if !a.servers.saved.any({ s => s.profile.server == f.address || s.profile.id == f.id && s.title == f.name }) {
+        if !a.servers.saved.any({ s =>
+            s.profile.server == f.address || s.profile.id == f.id &&
+                (s.title.is_empty() || s.title == f.name) && !a.servers.offline.contains(s.profile.server)
+        }) {
             list.push(f.clone())
         }
     }
@@ -153,6 +160,7 @@ fn App.use_server(mut a: App, move p: Saved) {
     a.picked = a.me.server.clone()
     a.name.set(a.me.name)
     if a.signed_in() {
+        a.avatar = avatar_path(a.me.user)
         a.go_home()
         a.go_on()
     } else {

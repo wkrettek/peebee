@@ -31,9 +31,12 @@
   /* Darker where words are, and gone before it ends. */
   #behind img { mask: linear-gradient(to right, #0002, #000a), linear-gradient(#000d, #0000); mask-composite: intersect }
   #pictures img.poster { border-radius: 10px }
+  #pictures img[src*="/UserImage?"] { border-radius: 50% }
   #pictures .sign { z-index: 1; border-radius: 3px }
   #pictures .player-mark { position: absolute; fill: none; stroke: white; stroke-linecap: round; stroke-linejoin: round }
   #surface > canvas[hidden] { display: none }
+  #overlay, #overlay-labels, #access-overlay { z-index: 2; }
+  :is(#access, #access-overlay) input { cursor: text }
   .still, .still * { cursor: none !important }
   #error { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center }
 </style>

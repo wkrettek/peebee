@@ -234,6 +234,7 @@ fn App.nobody_there(mut a: App) {
 
 /// Goes on with this server, and signs in if there is a name to do it with.
 fn App.choose(mut a: App, address: str) {
+    a.servers.chosen = a.found.find({ f => f.address == address })
     a.stop_hunting()
     a.server.set(address)
     a.picked = address.clone()

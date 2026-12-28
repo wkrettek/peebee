@@ -86,9 +86,10 @@ priv fn run_decoder_mode(args: Vec<str>) -> Option<u8> needs { std.sys.Stdio, pe
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, ui.WindowHost, FilmScreen, ScreenMemory, peebee.film.JointHost, peebee.film.JointMemory, peebee.sound.Pulse, peebee.source.Drive } {
         let args = std.os.args()
-        if run_decoder_mode(args) is .Some(code) { return code }
+        if std.os.target() is .Linux && run_decoder_mode(args) is .Some(code) { return code }
         let o = read_options(args) catch { BadOption { text } => {
-            std.sys.Stdio.eprintln("peebee: $text\n$USAGE")
+            let usage = if std.os.target() is .MacOs { "usage: Peebee [--size WIDTHxHEIGHT] [--a11y-file FILE]" } else { USAGE }
+            std.sys.Stdio.eprintln("peebee: $text\n$usage")
             return 2
         } }
         try { run(o)? } catch {
@@ -127,14 +128,16 @@ priv fn run(asked: Options) -> u8
     // was there first, and then the server never hears where the film was left.
     let signals = std.sys.Signals.open([.Int, .Term])?
     defer signals.close() ?? ()
-    our_letters()
+    if std.os.target() is .Linux { our_letters() }
     let window = ui.Window.open(o.width, o.height, "Peebee", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !window.is_open() {
-        std.sys.Stdio.eprintln("peebee: could not open a window. It needs a display and a Vulkan driver.")
+        let hint = if std.os.target() is .Linux { " It needs a display and a Vulkan driver." } else { "" }
+        std.sys.Stdio.eprintln("peebee: could not open a window.$hint")
         return 1
     }
+    if std.os.target() is .MacOs { FilmScreen.font([]) }
     let _ = window.set_min_size(480.0, 480.0)
-    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true, listens: true, kept: keep.kept(), loud: true, peeks: true, readies: true, recalls: true, quick: true, chips: true, voices: true, scout: true, under: true, along: true, bag: keep.bag(), reports: true, crashed: keep.crashed() })
+    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true, listens: true, kept: keep.kept(), loud: true, peeks: true, readies: true, recalls: true, quick: true, chips: std.os.target() is .Linux, voices: true, stages: true, scout: true, under: true, along: true, bag: keep.bag(), reports: true, crashed: keep.crashed() })
     let desk = std.sync.Shared.new_mutex(Desk { answers: [] })
     defer std.sync.Shared.release_mutex(move desk)
     let line: std.sync.Channel<peebee.app.Do> = std.sync.Channel.new(256)
@@ -161,10 +164,6 @@ priv fn run(asked: Options) -> u8
     let (rung, chime) = std.sys.Unix.pair_nonblocking()?
     defer std.sys.Net.close_quiet(move rung)
     defer std.sys.Net.close_quiet(move chime)
-    let orders: std.sync.Channel<peebee.source.Order> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move orders)
-    let source: std.sync.Shared<std.sync.Mutex<peebee.source.Line>> = std.sync.Shared.new_mutex(peebee.source.Line {})
-    defer std.sync.Shared.release_mutex(move source)
     let cargo: std.sync.Channel<peebee.source.Order> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move cargo)
     let way: std.sync.Shared<std.sync.Mutex<peebee.source.Line>> = std.sync.Shared.new_mutex(peebee.source.Line {})
@@ -177,11 +176,14 @@ priv fn run(asked: Options) -> u8
     } }
     defer std.sys.Net.close_quiet(move desktop)
     std.sys.Net.set_nonblocking(desktop, true)?
+    let orders: Vec<std.sync.Channel<peebee.source.Order>> = [std.sync.Channel.unbounded(), std.sync.Channel.unbounded()]
+    let source: Vec<std.sync.Shared<std.sync.Mutex<peebee.source.Line>>> = [std.sync.Shared.new_mutex(peebee.source.Line {}), std.sync.Shared.new_mutex(peebee.source.Line {})]
     scope {
         // A test sets less.
         let room = std.num.parse_u64(std.sys.Env.var("PEEBEE_STARTS_ROOM") ?? "") ?? peebee.source.ROOM
         let tones = fork { voice(ear, rung, ending) }
-        let bytes = fork { peebee.source.fetch_film(orders, source, ring, keep.starts, room) }
+        let bytes = fork { peebee.source.fetch_film(orders[0], source[0], ring, keep.starts, room) }
+        let other = fork { peebee.source.fetch_film(orders[1], source[1], ring, "") }
         // Films to take along have a thread of their own, so that nobody waits for them.
         let loads = fork { peebee.source.fetch_film(cargo, way, ring, "") }
         let requests = fork { answer_requests(line, desk, ring, keep.posters) }
@@ -189,10 +191,10 @@ priv fn run(asked: Options) -> u8
         let ahead = fork { fetch_ahead(want, nudges, ends, desk, ring) }
         let news = fork { listen(calls, desk, ring) }
         show(mut window, mut app, o, keep, line, lists, desk, hear, signals, desktop, orders, source, cargo, way, ear, chime, want, nudges, ends, calls)
-        orders.close()
+        for q in orders { q.close() }
         cargo.close()
         peebee.source.close(way)
-        peebee.source.close(source)
+        for s in source { peebee.source.close(s) }
         line.close()
         lists.close()
         nudges.close()
@@ -206,10 +208,13 @@ priv fn run(asked: Options) -> u8
         std.tasks.Task.cancel(move ahead)
         std.tasks.Task.cancel(move news)
         std.tasks.Task.cancel(move bytes)
+        std.tasks.Task.cancel(move other)
         tones.join()
         // What somebody removed just now is gone before the app ends.
         loads.join()
     }
+    for q in move orders { std.sync.Channel.release(move q) }
+    for s in move source { std.sync.Shared.release_mutex(move s) }
     window.close()
     keep.done()
     0
@@ -236,7 +241,7 @@ priv fn hex_name() -> str needs { std.sys.Random } {
 
 /// Opens a page in the person's browser. The shell only makes sure that nobody waits for it.
 priv fn browse(url: str) needs { std.sys.Process } {
-    let _ = std.sys.Process.run(std.sys.Command { program: "sh", args: ["-c", "xdg-open \"$1\" >/dev/null 2>&1 &", "sh", url.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 5_000_000_000 }) catch { _ => return }
+    let _ = std.sys.Process.run(std.sys.Command { program: "sh", args: ["-c", "${if std.os.target() is .MacOs { "/usr/bin/open" } else { "xdg-open" }} \"$1\" >/dev/null 2>&1 &", "sh", url.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 5_000_000_000 }) catch { _ => return }
 }
 
 /// Where our server lists the pieces of a converted film. The first list only leads there, for the same question, and that
@@ -250,7 +255,7 @@ priv fn straight(url: str) -> str {
 /// Draws and listens until the window is closed.
 priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: Keep, line: std.sync.Channel<peebee.app.Do>, lists: std.sync.Channel<Vec<peebee.app.Do>>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, hear: std.os.Fd,
     signals: std.sys.SignalWatcher, desktop: std.os.Fd,
-    orders: std.sync.Channel<peebee.source.Order>, source: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>,
+    orders: Vec<std.sync.Channel<peebee.source.Order>>, source: Vec<std.sync.Shared<std.sync.Mutex<peebee.source.Line>>>,
     cargo: std.sync.Channel<peebee.source.Order>, way: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>,
     ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>, chime: std.os.Fd,
     want: std.sync.Shared<std.sync.Mutex<Ahead>>, nudges: std.sync.Channel<()>, ends: std.sync.Channel<()>, calls: std.sync.Channel<(str, str)>)
@@ -263,6 +268,9 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     // The system asks a window to close with a signal, when the person logs out for example.
     let last_call = if std.sys.Signals.poll_fd(signals) is .Some(f) { window.watch_fd(f.raw_fd()) } else { Option<ui.FdWake>.None }
     let film = Own { trace: std.sys.Env.var("PEEBEE_TRACE") == .Some("1") }
+    let other = Own {}
+    let active: u64 = 0
+    let deadline: u64 = 0
     let hold = Hold {}
     let loads = Loads { dir: keep.along.clone() }
     loads.sweep(keep.bag())
@@ -270,8 +278,10 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     keys.greet()
     let knock = window.watch_fd(desktop.borrow().raw_fd())
     let stirred: u64 = 0
+    let cursor: u32 = 0
+    let wheel: i64 = 0
     // When the app wants to be woken, or 0, for each `id` of a wake.
-    let wake_at = [0u64; 2]
+    let wake_at = [0u64; 4]
     let seen = ""
     scene.input_with(mut app, .Tick { now_ns: std.sys.Clock.now() }, peebee.app.draw, peebee.app.on)
     loop {
@@ -283,7 +293,9 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
         let places: Vec<peebee.app.Do> = []
         // Whether the app was told something here that it may have an answer to.
         let told = false
+        let expand = false
         for d in app.take() {
+            if other.on && d is .Stop | .Play { .. } | .Unstage | .Stage { .. } { other.stop(source[1 - active]) }
             match d {
                 .Wake { id, after } => wake_at[id] = std.sys.Clock.now() + after * 1000000
                 .LookAround => places.push(d.clone())
@@ -296,7 +308,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Save { text: saved, clear_posters } => {
                     if clear_posters {
                         // Or what still comes of the film that is being got ready would make the folder again.
-                        if film.hidden { film.stop(source) }
+                        if film.hidden { film.stop(source[active]) }
                         keep.clear_posters()
                     }
                     keep.save(saved) catch { e => {
@@ -306,19 +318,27 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                     } }
                 }
                 .Forget => {
-                    if film.hidden { film.stop(source) }
+                    if film.hidden { film.stop(source[active]) }
                     keep.forget()
                 }
                 .Keep { text: kept } => keep.keep(kept) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the volume and subtitles: ${e.kind}") }
                 .Speed { rate } => film.hurry(rate)
                 .Decode { chip } => film.decode(chip)
                 .Volume { level } => std.sync.Shared.with_mutex(ear) { mut e => e.level = level }
-                .Play { url, hls, at, going, sound, .. } => film.play(if hls && app.ours { straight(url) } else { loads.path(url) }, hls, at, going, sound, orders, source)
+                .Play { url, hls, at, going, sound, .. } => film.play(if hls && app.ours { straight(url) } else { loads.path(url) }, hls, at, going, sound, orders[active], source[active])
+                .Stage { url, hls, sound } => {
+                    let now = std.sys.Clock.now()
+                    deadline = now + 30_000_000_000
+                    other.staging = true
+                    other.decode(film.tries)
+                    other.play(if hls && app.ours { straight(url) } else { loads.path(url) }, hls, film.place(now).to_f64() / 1000000.0, false, sound, orders[1 - active], source[1 - active])
+                }
+                .Unstage => {}
                 .Pause => film.pause()
                 .Resume => film.resume()
                 .Peek { at, loose } => film.peek(at, loose)
                 .Unpeek => film.unpeek()
-                .Ready { url, at, sound, keep: stays, hls } => film.ready(if hls && app.ours { straight(url) } else { loads.path(url) }, hls, at, sound, stays, orders, source)
+                .Ready { url, at, sound, keep: stays, hls } => film.ready(if hls && app.ours { straight(url) } else { loads.path(url) }, hls, at, sound, stays, orders[active], source[active])
                 .Shelve { folder, name, text: list } => keep.shelve(folder, name, list)
                 .Recall { folder, name, key, path } => {
                     app.hear(.Recalled { folder: folder.clone(), key: key.clone(), path: path.clone(), text: keep.recall(folder, name) })
@@ -337,10 +357,11 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                     scene.invalidate()
                     told = true
                 }
-                .Unready => if film.hidden { film.stop(source) }
+                .Unready => if film.hidden { film.stop(source[active]) }
                 .Sound { stream } => film.voice(stream)
                 .Seek { at, loose } => {
-                    film.seek(at, loose, source)
+                    film.seek(at, loose, source[active])
+                    if other.on { other.seek(at, loose, source[1 - active]) }
                     hold.jumped(std.sys.Clock.now())
                 }
                 .Alert { at } => film.alert = at
@@ -348,11 +369,11 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                     let id = hex_name()
                     app.hear(if details {
                         let size = scene.vp()
-                        let screen = "${size.w.to_i64()}x${size.h.to_i64()}, ${if window.window_display() is .Some(s) { s.scale } else { 1.0 }} dots each, ${if (std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty() { "X11" } else { "Wayland" }}"
+                        let screen = "${size.w.to_i64()}x${size.h.to_i64()}, ${if window.window_display() is .Some(s) { s.scale } else { 1.0 }} dots each, ${if std.os.target() is .MacOs { "Metal" } else if (std.sys.Env.var("WAYLAND_DISPLAY") ?? "").is_empty() { "X11" } else { "Wayland" }}"
                         let words = std.bytes.Bytes.new()
                         for _ in 0..100 { words.push_byte(0) }
                         let n = FilmScreen.driver(mut words.slice_mut(0, 100))
-                        .Gathered { id, name: "Linux", system: system_name(), screen, driver: std.text.from_utf8_slice(words.view_of()[0..n]) ?? "" }
+                        .Gathered { id, name: if std.os.target() is .MacOs { "macOS" } else { "Linux" }, system: system_name(), screen, driver: std.text.from_utf8_slice(words.view_of()[0..n]) ?? "" }
                     } else { .Gathered { id, name: "", system: "", screen: "", driver: "" } })
                     scene.invalidate()
                     told = true
@@ -363,17 +384,30 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                     scene.invalidate()
                     told = true
                 }
-                .FullScreen { on: _ } => ui.engine.Backend.fullscreen(mut window)
+                .FullScreen { on } => if on && std.os.target() is .MacOs { expand = true } else { ui.engine.Backend.fullscreen(mut window) }
                 .Stop => {
                     look_ahead(want, "", nudges, ends)
-                    film.stop(source)
+                    film.stop(source[active])
+                    if active == 1 { std.mem.swap(mut film, mut other); active = 0; film.staging = false }
                     FilmScreen.clear()
                     app.hear(.Film { id: 0, w: 0.0, h: 0.0 })
                 }
             }
         }
         if !places.is_empty() { let _ = lists.try_send(places.clone()) }
-        let (news, drawn) = film.step(mut window, orders, source)
+        let (news, drawn) = film.step(mut window, orders[active], source[active])
+        if other.on {
+            let _ = other.step(mut window, orders[1 - active], source[1 - active])
+            if !other.on || !film.on || std.sys.Clock.now() >= deadline {
+                if other.on { other.stop(source[1 - active]) }
+                news.push(.Staged { ok: false })
+            } else if other.catch_up(film, mut news) {
+                film.stop(source[active])
+                std.mem.swap(mut film, mut other)
+                active = 1 - active
+                news.push(.Staged { ok: true })
+            }
+        }
         film.sing(ear, chime)
         if drawn || !news.is_empty() { scene.invalidate() }
         let again = told || !news.is_empty()
@@ -399,6 +433,16 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 // The next box only has a place after layout. Give it the focus before the first key.
                 if app.follow(mut scene) { scene.invalidate(); again = true }
             }
+            let shape = app.cursor(scene)
+            if cursor != shape {
+                let _ = ui.WindowHost.set_cursor(window.host_handle(), shape)
+                cursor = shape
+            }
+        }
+        // Present the old layout before AppKit resizes the video. Poll for its new layout immediately.
+        if expand {
+            ui.engine.Backend.fullscreen(mut window)
+            again = true
         }
         if !o.tree.is_empty() {
             let now = std.json.encode<Vec<peebee.app.Seen>>(peebee.app.seen(scene))
@@ -412,6 +456,10 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             if at > t { (at - t) / 1000000 + 1 } else { 0 }
         } else { 60000 }
         if film.rest() is .Some(ms) { wait = std.num.min(wait, ms) }
+        if other.on {
+            wait = std.num.min(wait, deadline.saturating_sub(std.sys.Clock.now()) / 1000000)
+            if other.rest() is .Some(ms) { wait = std.num.min(wait, ms) }
+        }
         for at in wake_at { if at > 0 { wait = std.num.min(wait, at.saturating_sub(std.sys.Clock.now()) / 1000000 + 1) } }
         if hold.rest(std.sys.Clock.now()) is .Some(ms) { wait = ms }
         // What the app just heard may have given it something to ask for.
@@ -433,6 +481,14 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             let t = std.sys.Clock.now()
             for i in 0..16 {
                 let k = events[i].kind
+                if k == ui.engine.EV_SCROLL && app.wheel_volume() {
+                    wheel += events[i].b.to_i64()
+                    if wheel >= 640 || wheel <= -640 {
+                        scene.input_with(mut app, .Key { key: if wheel > 0 { .Up } else { .Down }, mods: ui.Mods {} }, peebee.app.draw, peebee.app.on)
+                        wheel = 0
+                        scene.invalidate()
+                    }
+                }
                 if (k == ui.engine.EV_MOVE || k == ui.engine.EV_DOWN || k == ui.engine.EV_KEY) && t - stirred > 500000000 {
                     stirred = t
                     app.hear(.Moved)
@@ -477,7 +533,8 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     app.hear(.Closing)
     let last: u64 = 0
     for d in app.take() { if d is .Fetch { id, .. } && line.try_send(d.clone()).is_ok() { last = id } else if d is .Pack { text: bag } { keep.pack(bag) } else if d is .Leave { to } { loads.leave(to, cargo) } }
-    film.stop(source)
+    film.stop(source[active])
+    if other.on { other.stop(source[1 - active]) }
     let give_up = std.sys.Clock.now() + LAST_WORD_NS
     while last != 0 && std.sys.Clock.now() < give_up {
         let heard = std.sync.Shared.with_mutex(desk, { mut d => d.answers.any({ e => e is .Reply { id, .. } && id == last }) })
