@@ -22,8 +22,8 @@ class Client {
     const all = await this.controls()
     return all.find(c => c.name === name && (!role || c.role === role) && c.w > 0 && c.h > 0)
   }
-  see(name, { role, ms = 10000 } = {}) { return until(`"${name}"${role ? ` (${role})` : ''} to appear`, () => this.find(name, role), ms) }
-  gone(name, ms = 10000) { return until(`"${name}" to go`, async () => !(await this.find(name)), ms) }
+  see(name, { role, ms = 10000 } = {}) { return until(`"${name}"${role ? ` (${role})` : ''} to appear`, () => this.find(name, role), ms, 25) }
+  gone(name, ms = 10000) { return until(`"${name}" to go`, async () => !(await this.find(name)), ms, 25) }
   async click(name, role) { const c = await this.see(name, { role }); await this.clickAt(c.x + c.w / 2, c.y + c.h / 2) }
   async fill(name, text) { await this.click(name, 'textbox'); await this.key('ctrl+a'); await this.type(text) }
   /// Names of buttons, in the order they are on screen.
@@ -146,13 +146,13 @@ class Native extends Client {
     c.env = { ...process.env, DISPLAY: c.display, WAYLAND_DISPLAY: '', HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
     // The bus of a desktop, for the media keys.
     const bus = `unix:path=${join(home, 'bus')}`; rmSync(join(home, 'bus'), { force: true }); c.env.DBUS_SESSION_BUS_ADDRESS = bus
-    c.bus = spawn('dbus-daemon', ['--session', '--nofork', '--nopidfile', `--address=${bus}`], { stdio: 'ignore' }); await until('the bus', () => existsSync(join(home, 'bus')), 10000)
+    c.bus = spawn('dbus-daemon', ['--session', '--nofork', '--nopidfile', `--address=${bus}`], { stdio: 'ignore' }); await until('the bus', () => existsSync(join(home, 'bus')), 10000, 25)
     await until('the display', () => { execFileSync('xdotool', ['getdisplaygeometry'], { env: c.env, stdio: 'ignore' }); return true }, 10000)
     c.log = ''
     // Unless a test is about the window's own size.
     c.proc = spawn(bin, [...(own ? [] : ['--size', `${SIZE.width}x${SIZE.height}`]), '--a11y-file', c.tree], { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] })
     for (const p of [c.proc.stdout, c.proc.stderr]) p.on('data', d => { c.log = (c.log + d).slice(-10000) })
-    await until('the window', async () => { await c.check(); return (await c.controls()).length > 0 }, 20000)
+    await until('the window', async () => { await c.check(); return (await c.controls()).length > 0 }, 20000, 25)
     c.win = execFileSync('xdotool', ['search', '--onlyvisible', '--pid', `${c.proc.pid}`], { env: c.env }).toString().trim().split('\n').at(-1)
     c.x11('windowmove', c.win, '0', '0'); c.x11('windowfocus', c.win)
     // The tests give a new window their server. An empty URL leaves the first screen as it is.

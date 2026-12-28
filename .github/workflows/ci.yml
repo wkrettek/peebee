@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       code: ${{ steps.which.outputs.code }}
-      clients: ${{ steps.which.outputs.clients }}
+      matrix: ${{ steps.which.outputs.matrix }}
     steps:
       # This repository has SHA-256 object names. Checkout before 6.0.3 can't fetch them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,7 +35,14 @@ jobs:
             # The server alone can't break how a film is drawn, but the apps need it to play. So only words, and tests of the server alone, spare the apps.
             echo "$files" | grep -qvE '\.md$|^(design|packaging|perf)/|^e2e/(server\.test\.mjs|jellyfin-passed|layouts\.json|fuzz/)' || clients=false
           fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"; echo "clients=$clients" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          # One builder and up to nineteen test machines. All parts of a suite come from the same count.
+          suites='{"peebee":2}'
+          if [ "$clients" = true ]; then
+            suites='{"peebee":2,"web":5,"native":7,"player":3,"film":1,"source":1}'
+          fi
+          jq -c '"matrix=" + ([to_entries[] | . as $s | range(1; .value + 1) |
+            {suite: $s.key, shard: "\(.)/\($s.value)"}] | tostring)' -r <<< "$suites" >> "$GITHUB_OUTPUT"
 
   # Always, also if only words changed.
   spec:
@@ -90,28 +97,46 @@ jobs:
           key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock', 'clients/package.lock') }}-${{ github.sha }}
 
   test:
-    needs: [changes, build]
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    permissions: { contents: read, actions: read }
     strategy:
       fail-fast: false # to see everything that is wrong
       matrix:
-        suite: ${{ fromJSON(needs.changes.outputs.clients == 'true' && '["peebee","web","native","player"]' || '["peebee"]') }}
-    name: ${{ matrix.suite }}
+        include: ${{ fromJSON(needs.changes.outputs.matrix) }}
+    name: ${{ matrix.suite }} ${{ matrix.shard }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40 # the Linux app takes 15 to 25, by the machine it gets
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: tools/setup.sh ${{ matrix.suite != 'peebee' && 'clients' || '' }}
+      # Set up while the build runs. The artifact is ready before lint and the unit tests finish.
+      - name: Wait for this run's build
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          until gh api "$run/artifacts?name=build" --jq '.total_count' | grep -qx 1; do
+            if gh api "$run/jobs" --jq '.jobs[] | select(.name == "build") | .status' | grep -qx completed; then break; fi
+            sleep 10
+          done
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: build }
       - run: tar xzf build.tar.gz
-      - run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh ${{ matrix.suite }}
-      # The player's smaller parts. Together they take as long as one suite.
-      - if: matrix.suite == 'player' && !cancelled()
-        run: . ~/.peebee/env && (cd clients && blood pkg fetch) && e2e/run.sh loans && e2e/run.sh film --for 60 && e2e/run.sh source && e2e/run.sh sound
+      - env:
+          SUITE: ${{ matrix.suite }}
+          E2E_SHARD: ${{ matrix.shard }}
+        run: |
+          . ~/.peebee/env
+          export E2E_SHOTS=$PWD/shots
+          case "$SUITE" in
+            film) (cd clients && blood pkg fetch) && e2e/run.sh loans && e2e/run.sh film --for 60 ;;
+            source) (cd clients && blood pkg fetch) && e2e/run.sh source && e2e/run.sh sound ;;
+            *) e2e/run.sh "$SUITE" ;;
+          esac
       - if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with: { name: "shots-${{ matrix.suite }}", path: shots, if-no-files-found: ignore, retention-days: 5 }
+        with: { name: "shots-${{ matrix.suite }}-${{ strategy.job-index }}", path: shots, if-no-files-found: ignore, retention-days: 5 }
 
   # The one to ask for before a merge. A part may only be skipped if `changes` said that it isn't needed.
   ci:

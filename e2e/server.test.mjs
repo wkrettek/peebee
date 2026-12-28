@@ -1,5 +1,6 @@
 // The server behaviours in SPEC.md. Run with TARGET=jellyfin or TARGET=peebee.
-import { test as runTest, before as runBefore, after as runAfter, describe as suite } from 'node:test'
+import { test as runTest, before as runBefore, after as runAfter } from 'node:test'
+import { suite } from './shard.mjs'
 import assert from 'node:assert/strict'
 import { isDeepStrictEqual } from 'node:util'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'

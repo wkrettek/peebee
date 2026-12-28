@@ -1,6 +1,7 @@
 // The client behaviours in SPEC.md. Run with CLIENT=web or CLIENT=native: the steps are the same.
 import { sup } from './boxes.mjs'
-import { test, before, after, afterEach } from 'node:test'
+import { before, after, afterEach } from 'node:test'
+import { test } from './shard.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'

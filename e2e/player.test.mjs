@@ -1,5 +1,6 @@
 // The pictures of our own Linux player, as they are on the screen. Runs with e2e/run.sh player.
-import { after, before, test } from 'node:test'
+import { after, before } from 'node:test'
+import { test } from './shard.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
