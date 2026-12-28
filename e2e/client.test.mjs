@@ -968,7 +968,10 @@ scenario('APP-16 a show lists its seasons and episodes', async () => {
   assert.equal(controls.filter(c => /^\d+ min$/.test(c.name)).length, 3)
   await until('its picture', async () => door.log.slice(pictures).some(l => l.includes(`/Items/${Id}/Images/Primary`)), 5000)
   await api.del(`/UserPlayedItems/${Id}?userId=${api.userId}`); await api.del(`/Items/${Id}/Images/Primary`)
-  await app.click('Fin Tales S01E02', 'button'); await app.see('Mark watched', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
+  await tabTo('Fin Tales S01E01')
+  await app.key('right')
+  await until('the second episode title', async () => (await focused())?.name === 'Fin Tales S01E02', 3000)
+  await app.key('enter'); await app.see('Mark watched', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
   const homeIcon = await app.see('Home', { role: 'button' })
   assert.ok(homeIcon.x + homeIcon.w <= (await app.see('Back', { role: 'button' })).x)
   const links = (await app.controls()).filter(c => c.name === 'Fin Tales' && c.role === 'button')
@@ -2317,6 +2320,11 @@ scenario('APP-33 the Tab key reaches all of a long list, and Back returns to whe
   await until('the focus back on Film 45', async () => (await focused())?.name === 'Film 45', 5000)
   // Back up again, past what was let go of on the way down.
   for (let i = 44; i >= 1; i--) { await app.key('shift+tab'); await until(`the focus on Film ${i}`, async () => (await focused())?.name === `Film ${i}`, 3000) }
+  await app.key('enter'); await app.see('Film 1', { role: 'heading' })
+  await app.key('right'); await until('the next thumbnail', async () => (await focused())?.name === 'Film 2', 3000)
+  await app.key('enter'); await app.see('Film 2', { role: 'heading' })
+  await app.key('escape')
+  await until('Back to the second thumbnail', async () => (await focused())?.name === 'Film 2', 3000)
 }), 180000)
 if (CLIENT === 'web') {
 scenario('APP-56 a finger scrolls a list', manyFilms(async () => {
@@ -2403,7 +2411,8 @@ scenario('APP-36 the arrow keys move through a list, and End and Home scroll it'
   await end(); await on('down', `Film ${1 + 2 * across}`); await on('up', `Film ${1 + across}`)
   await end(); await on('tab', `Film ${2 + across}`); await on('shift+tab', `Film ${1 + across}`)
   await end(); await on('home', `Film ${1 + across}`); assert.equal(await last(), false)
-  await end(); await app.key('enter'); await app.see('Play', { role: 'button' }); await app.see(`Film ${1 + across}`, { role: 'heading' }); await app.key('escape')
+  await end(); await app.key('enter'); await app.see('Play', { role: 'button' }); await app.see(`Film ${1 + across}`, { role: 'heading' })
+  await app.see(`Film ${1 + across}`, { role: 'button' }); await app.key('escape')
   await app.key('escape'); await app.fill('Search', 'ilm 4'); await app.see('Film 45', { role: 'button' })
   // In a text box they still move the caret.
   await app.key('home'); await app.type('F'); await app.key('end'); await app.type('5')

@@ -999,6 +999,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if status != 401 { a.give_back() }
     if w.want is .ChangedPassword && status != 401 { return a.changed_password(status) }
     if w.want is .Stopped {
+        if a.panel.depth > 0 { a.panel.stale = true }
         // What was watched may have changed what belongs on this screen. With a place on its way back, that
         // comes first.
         if !a.expects(.Returned) { a.enter() }

@@ -5,6 +5,7 @@ const REVEAL_STEPS: u64 = 14
 
 struct Panel {
     grid: ui.Id = ui.Id.none(), index: u64 = 0, zone: u64 = 0, depth: u64 = 0
+    stale: bool = false, room: f32 = 0.0
     more: bool = false, starts: Map<u64, u64> = Map.new()
     steps: u64 = 0, last: Option<f32> = .None
 }
@@ -30,10 +31,12 @@ fn App.film_grid(a: App) -> ui.Id {
 fn App.fold_panel(mut a: App) {
     while a.inline_open() {
         let _ = a.screens.pop() ?? return
-        a.come_back()
+        let _ = (try a.behind.pop()).ok() ?? return
     }
-    a.refocus = ui.Id.none()
+    let stale = a.panel.stale
     a.panel = Panel {}
+    a.placed()
+    if stale { a.enter() }
     a.note = ""
     a.failed = []
     a.lost = .None
@@ -60,18 +63,20 @@ fn App.reveal_panel(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let .Some(selected) = scene.rect_of(row) else { return false }
     let hidden = card.y + card.h - area.y - area.h
     let keep = selected.y - area.y
-    let by = std.num.max(0.0, std.num.min(hidden, keep))
+    let by = std.num.min(std.num.max(0.0, hidden), keep)
     let moved = scroll(mut scene, list, by * (2.0 * step - 1.0) / (step * step))
     a.panel.last = .Some(scene.scroll_of(list))
     if !moved { a.panel.steps = 0 }
     moved
 }
 
+fn panel_room(width: f32) -> f32 { width - 2.0 * (EDGE + (if width >= 720.0 { 18.0 } else { 12.0 })) }
+
 fn inline_details(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let .Page { id } = a.screen() else { return }
     let roomy = v.width() >= 720.0
     let pad: f32 = if roomy { 18.0 } else { 12.0 }
-    let room = v.width() - 2.0 * (EDGE + pad)
+    let room = panel_room(v.width())
     let face = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: ROUND })
     v.col("details", ui.Box { gap: 8.0, pad: ui.Insets.xy(pad, 12.0), style: face }) { mut v =>
         let .Some(i) = a.item(id) else { quiet(mut v, "loading", "Loading…", t); return }
@@ -205,6 +210,7 @@ fn seasons(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
                         v.stack("title", ui.Box { h: .Fixed(32.0) }) { mut v =>
                             let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.border), radius: 5.0 })
                             v.button_box("open", e.title, .Fill, .Fill, clear, .Show(e.id.clone()))
+                            enter_opens(a, v.scope_id().child("open"), .Show(e.id.clone()), mut v)
                             v.col("label", ui.Box { h: .Fill, justify: .Center }) { mut v =>
                                 say(mut v, "name", wrap(mut v, title, font, r.width, 1)[0], ui.Style { font, color: .Some(t.text) })
                                 v.decorative()

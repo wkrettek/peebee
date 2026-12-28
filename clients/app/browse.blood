@@ -85,6 +85,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         a.compact_page = compact
         if a.panel.depth > 0 { a.moved = true; return true }
     }
+    if a.inline_open() { a.panel.room = panel_room(scene.vp().w) }
     let aimed = a.take_aim(mut scene)
     if a.report.open { return a.keep_in_view(mut scene) || aimed }
     let was = a.focus
@@ -95,6 +96,9 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let listed = a.in_list
     let grid = poster_grid(scene.vp().w)
     let wide = wide_across(scene.vp().w).0
+    if a.inline_open() && a.panel.grid == in_rows().child("latest").child("cards") && a.panel.index >= grid.columns {
+        a.more_latest = true
+    }
     let changed = grid.columns != a.across || grid.w != a.card_w || wide != a.wide
     if a.focus != was || changed {
         a.across = grid.columns
@@ -154,7 +158,8 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         id = previous
         // Play can replace Resume, and on a narrow screen the second Play moves up a row.
         if a.screen() is .Page { .. } && scene.rect_of(id) is .None {
-            let actions = page_list().child("film").child("about").child("actions")
+            let film = if a.inline_open() { a.panel.id().child("film").child("text") } else { page_list().child("film") }
+            let actions = film.child("about").child("actions")
             let watch = actions.child("watch")
             if id == watch.child("resume").child("open") || id == actions.child("play").child("open") {
                 id = watch.child("play").child("open")
@@ -275,8 +280,8 @@ fn App.typing(a: App) -> bool {
 
 /// Has Enter open the item whose button is `button`, if that has the focus but is out of the window,
 /// because `ui` presses only what is in it.
-fn enter_opens(a: App, button: ui.Id, item: str, mut v: ui.View<Msg>) {
-    if a.adrift && button == a.focus { v.key(.Enter, ui.Mods {}, .Show(item.clone())) }
+fn enter_opens(a: App, button: ui.Id, click: Msg, mut v: ui.View<Msg>) {
+    if a.adrift && button == a.focus { v.key(.Enter, ui.Mods {}, click.clone()) }
 }
 
 /// The lines of the lists on this screen, drawn or not, each with the controls on it.
@@ -350,6 +355,19 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
                     else { out.push([name]) }
                 }
             }
+        }
+    }
+    if a.inline_open() && a.screen() is .Page { id } && a.shelf("show/$id") is .Some(s) {
+        for row in a.panel.seasons(s.items, a.panel.room) {
+            let cards = a.panel.id().child("season-${row.first}").child("cards")
+            let (plays, titles): (Vec<ui.Id>, Vec<ui.Id>) = ([], [])
+            for n in row.start..row.end {
+                let episode = cards.child(s.items[n].id)
+                plays.push(episode.child("thumbnail").child("still").child("picture").child("play"))
+                titles.push(episode.child("title").child("open"))
+            }
+            out.push(plays)
+            out.push(titles)
         }
     }
     out
@@ -560,8 +578,7 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
             for actor in c.view().actors { if !actor.picture.is_empty() { need.push(actor.picture.clone()) } }
         }
         if a.shelf("show/$id") is .Some(s) {
-            let room = width - 2.0 * (EDGE + (if width >= 720.0 { 18.0 } else { 12.0 }))
-            for row in a.panel.seasons(s.items, room) {
+            for row in a.panel.seasons(s.items, a.panel.room) {
                 if scene.rect_of(a.panel.id().child("season-${row.first}")) is .Some(r) && (r.y + r.h < -200.0 || r.y > scene.vp().h + 200.0) { continue }
                 for n in row.start..row.end {
                     let path = s.items[n].still
@@ -692,8 +709,8 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
                             let click: Msg = if i.kind is "Movie" | "Series" | "Episode" && a.grid_details() {
                                 .Card { id: i.id.clone(), grid: group, index: n }
                             } else { .Show(i.id.clone()) }
+                            enter_opens(a, open, click, mut v)
                             v.button_box("open", i.title, .Fill, .Fill, clear, move click)
-                            enter_opens(a, open, i.id, mut v)
                             v.col("over", ui.Box { gap: 4.0 }) { mut v =>
                                 face_of(a, i, grid, if here { faces[1] } else if hot { faces[2] } else { faces[0] }, t, mut v)
                             }

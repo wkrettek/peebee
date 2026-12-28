@@ -235,7 +235,8 @@ final class Host {
             let ok = (reply as? HTTPURLResponse)?.statusCode == 200
             // Decoded and made small here, so that scrolling never waits for it.
             let image = ok ? data.flatMap(UIImage.init) : nil
-            let size = url.contains("/Images/Backdrop/") || url.contains("&wide") ? CGSize(width: 1920, height: 1080) : CGSize(width: 480, height: 720)
+            let banner = url.contains("/Images/Backdrop/") && url.contains("fillWidth=1920&")
+            let size = banner ? CGSize(width: 1920, height: 1080) : CGSize(width: 480, height: 720)
             answer(whole ? image?.preparingForDisplay() : image?.preparingThumbnail(of: size))
         }.resume()
     }
