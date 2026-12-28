@@ -1364,7 +1364,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 if p.offering() && !offer_in_bar(v.width(), v.height()) {
                     // Leave room for two lines even between cues. A subtitle ending mustn't move the button.
                     let small = v.height() < SHORT_PLAYER
-                    let line = p.caption_height(small)
+                    let line = p.caption_height(v.width(), v.height(), small)
                     let below = (if small { 12.0 } else { SIDE + 12.0 }) + (if p.track.is_some() { 2.0 * line } else { 0.0 })
                     v.col("offer", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
                         offer_quality(p, mut v)
@@ -1378,12 +1378,12 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             // Move with the bars as they fade. Keep a five percent margin at rest.
             let edge = std.num.max(12.0, v.height() * 0.05)
             let side = player_inset(v.width())
-            let top = edge + (HIT + 2.0 * BAR_PAD + SIDE - edge) * opacity
-            let bottom = edge + (a.controls_height(v.width()) + SIDE - edge) * opacity
+            let gap = if v.height() < SHORT_PLAYER { 4.0 } else { SIDE }
+            let top = edge + (HIT + 2.0 * BAR_PAD + gap - edge) * opacity
+            let bottom = edge + (a.controls_height(v.width()) + gap - edge) * opacity
+            let space = v.height() - top - bottom
             v.col("captions", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side, top, bottom } }) { mut v =>
-                caption_group(a, true, false, mut v)
-                v.space()
-                caption_group(a, false, false, mut v)
+                floating_captions(a, space, mut v)
             }
         }
     }
@@ -1455,32 +1455,60 @@ pub struct SubtitleImage { pub ready: bool = false, pub id: u32 = 0, pub rect: u
 /// Keep the transcript accessible while the host draws the original track.
 fn Player.caption_opacity(p: Player) -> f32 { if p.overlay.ready { 0.001 } else { 1.0 } }
 
+/// Wrap enlarged text first. Leave the controls clear when the screen is short.
+fn floating_captions(a: App, space: f32, mut v: ui.View<Msg>) {
+    let p = a.player
+    let room = player_room(v.width()) - 20.0
+    let lines = p.line.split("\n")
+    let size = p.caption_points(v.width(), v.height())
+    let rows: Vec<str> = []
+    let upper = 0u64
+    if !p.overlay.ready {
+        let font = ui.Font.sized(size, ui.FACE_MEDIUM)
+        for i in 0..lines.len() {
+            for part in wrap(mut v, lines[i], font, room - 6.0, std.u64.MAX) { rows.push(part.clone()) }
+            if i < p.upper { upper = rows.len() }
+        }
+    }
+    if rows.is_empty() || rows.len().to_f32() * ((size * 1.25).ceil() + 8.0) > space {
+        rows = move lines
+        upper = p.upper
+        size = caption_size(mut v, rows, room, size)
+    }
+    size = std.num.min(size, std.num.max(1.0, (space / rows.len().to_f32() - 8.0).floor() / 1.25))
+    caption_rows(a, mut v, rows, 0, upper, true, size)
+    v.space()
+    caption_rows(a, mut v, rows, upper, rows.len(), false, size)
+}
+
 fn caption_group(a: App, top: bool, compact: bool, mut v: ui.View<Msg>) {
     let p = a.player
     let lines = p.line.split("\n")
     let first = if top || compact { 0 } else { p.upper }
     let last = if top { p.upper } else { lines.len() }
     if first >= last { return }
-    let ios = a.host.overlays && a.host.under
-    let room = player_room(v.width()) - 20.0
-    let preferred = p.caption_points(if compact { 18.0 } else { 24.0 })
-    let size = caption_size(mut v, lines, room, preferred)
-    if ios { size = std.num.max(size, std.num.min(preferred, 20.0)) }
-    v.col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0, style: v.style(ui.Style { opacity: p.caption_opacity() }) }) { mut v =>
-        for i in first..last {
-            if !ios { on_black(mut v, "line$i", lines[i], size, 0.9); continue }
-            let rows = wrap(mut v, lines[i], ui.Font.sized(size, ui.FACE_MEDIUM), room - 6.0, std.u64.MAX)
-            for j in 0..rows.len() { on_black(mut v, "line$i-$j", rows[j], size, 0.8) }
-        }
+    let preferred = p.caption_points(v.width(), v.height(), if compact { 18.0 } else { 24.0 })
+    let size = caption_size(mut v, lines, player_room(v.width()) - 20.0, preferred)
+    caption_rows(a, mut v, lines, first, last, top, size)
+}
+
+fn caption_rows(a: App, mut v: ui.View<Msg>, lines: Vec<str>, first: u64, last: u64, top: bool, size: f32) {
+    if first >= last { return }
+    let alpha = if a.host.overlays && a.host.under { 0.8f32 } else { 0.9 }
+    v.col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0, style: v.style(ui.Style { opacity: a.player.caption_opacity() }) }) { mut v =>
+        for i in first..last { on_black(mut v, "line$i", lines[i], size, alpha) }
     }
 }
 
-fn Player.caption_points(p: Player, base: f32) -> f32 {
-    base * p.caption_size.to_f32() / 100.0
+/// Use logical points. Keep small windows readable and grow with the picture on large screens.
+fn Player.caption_points(p: Player, w: f32, h: f32, base: f32 = 24.0) -> f32 {
+    let height = std.num.min(h, w * 9.0 / 16.0)
+    let scale = std.num.max(std.num.clamp(height / 720.0, 2.0 / 3.0, 1.0), height / 864.0)
+    base * 1.25 * scale * p.caption_size.to_f32() / 100.0
 }
 
-fn Player.caption_height(p: Player, compact: bool) -> f32 {
-    (p.caption_points(if compact { 18.0 } else { 24.0 }) * 1.25).ceil() + (if compact { 10.0 } else { 18.0 })
+fn Player.caption_height(p: Player, w: f32, h: f32, compact: bool) -> f32 {
+    (p.caption_points(w, h, if compact { 18.0 } else { 24.0 }) * 1.25).ceil() + (if compact { 10.0 } else { 18.0 })
 }
 
 const SHORT_PLAYER: f32 = 500.0
@@ -1490,7 +1518,7 @@ fn caption_size(mut v: ui.View<Msg>, lines: Vec<str>, room: f32, size: f32) -> f
     let wide = 0.0f32
     for line in lines { wide = std.num.max(wide, width(mut v, line, ui.Font.sized(size, ui.FACE_MEDIUM))) }
     if wide < room || wide == 0.0 { return size }
-    std.num.max(13.0, (size * (room - 1.0) / wide).floor())
+    std.num.min(size, std.num.max(13.0, (size * (room - 1.0) / wide).floor()))
 }
 
 fn caption_words(mut v: ui.View<Msg>, key: str, words: str, room: f32, size: f32) {
@@ -1512,7 +1540,7 @@ fn App.compact_menu(a: App, w: f32, h: f32) -> bool {
     if h < SHORT_PLAYER { return true }
     if p.line.is_empty() { return false }
     let lines = p.line.split("\n").len().to_f32()
-    h < a.controls_height(w) + 302.0 + lines * p.caption_height(false)
+    h < a.controls_height(w) + 302.0 + lines * p.caption_height(w, h, false)
 }
 
 fn App.captions_in_bar(a: App, w: f32, h: f32) -> bool {
@@ -1763,7 +1791,7 @@ fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let each = p.across * p.down
     let picture = if p.count > 0 { p.picture(n / each) } else { Option<u32>.None }
     // On a short phone reserve room for the title, controls, time stamp and any captions.
-    let captions = if a.player.line.is_empty() { 0.0 } else { a.player.caption_height(v.height() < SHORT_PLAYER) * a.player.line.split("\n").len().to_f32() }
+    let captions = if a.player.line.is_empty() { 0.0 } else { a.player.caption_height(v.width(), v.height(), v.height() < SHORT_PLAYER) * a.player.line.split("\n").len().to_f32() }
     let high = std.num.max(44.0, v.height() - 128.0 - captions - a.controls_height(v.width()))
     let w = if picture is .Some(_) {
         let fit = high * p.w.to_f32() / std.num.max(p.h.to_f32(), 1.0)

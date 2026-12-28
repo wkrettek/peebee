@@ -22,11 +22,11 @@ const LANGUAGES: [(str, str); 18] = [
     ("swe", "Swedish"), ("tur", "Turkish")
 ]
 
-const SIZES: [i64; 4] = [75, 100, 125, 150]
+const SIZES: [i64; 12] = [25, 50, 75, 100, 125, 150, 175, 200, 225, 250, 275, 300]
 
 fn size_index(size: i64) -> u64 {
     for i in 0..SIZES.len() { if SIZES[i] == size { return i } }
-    1
+    3 // 100% for absent or unknown saved sizes
 }
 
 fn Preference.title(p: Preference) -> str {

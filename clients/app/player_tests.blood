@@ -522,6 +522,7 @@ test "a show keeps the sound and the subtitles that were chosen for it, by name,
     assert a.player.tongue == 3
     press(mut a, .Subtitle(.Some(1)))
     assert on_now(a) == "Full" && a.likes.subtitles == ""
+    press(mut a, .CaptionSize(175))
     let kept = ""
     for d in a.take() { if d is .Keep { text } { kept = text.clone() } }
     // After closing the app too.
@@ -535,6 +536,7 @@ test "a show keeps the sound and the subtitles that were chosen for it, by name,
     assert body.contains("\"AudioStreamIndex\":2,")
     a.hear(.Reply { id: again, status: 200, body: turned.replace("\"DefaultAudioStreamIndex\":1", "\"DefaultAudioStreamIndex\":2") })
     assert a.player.started && a.player.tongue == 2 && on_now(a) == "Full"
+    assert a.player.caption_size == 175
     press(mut a, .Back)
     let _ = a.take()
     press(mut a, .Play { id: "o1", from: 0 })

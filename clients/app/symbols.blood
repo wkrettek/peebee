@@ -206,7 +206,8 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
             if offer { offer_quality(p, mut v) }
             if captions {
                 let words = p.line.split("\n")
-                let size = caption_size(mut v, words, room - 12.0, p.caption_points(16.0))
+                let fit = ((HIT - 4.0) / words.len().to_f32()).floor() / 1.25
+                let size = caption_size(mut v, words, room - 12.0, std.num.min(fit, p.caption_points(v.width(), v.height(), 16.0)))
                 v.col("captions", ui.Box { w: .Hug, align: .Center, style: v.style(ui.Style { opacity: p.caption_opacity(), bg: .Some(paint(NIGHT_IN_FILM)), radius: 4.0, pad: ui.Insets.xy(6.0, 2.0) }) }) { mut v =>
                     for i in 0..words.len() { caption_words(mut v, "line$i", words[i], room - 12.0, size) }
                 }

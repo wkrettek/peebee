@@ -1495,6 +1495,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Subtitles => if !a.player.tracks.is_empty() { a.player.choose(.Subtitles) }
         .CaptionSize(size) => {
             a.player.caption_size = size
+            if a.likes.caption_size != size { a.prefer(.CaptionSize(size)) }
             if size == SIZES[0] && a.focus == size_key("less") { a.aim = size_key("more") }
             if size == SIZES[SIZES.len() - 1] && a.focus == size_key("more") { a.aim = size_key("less") }
         }

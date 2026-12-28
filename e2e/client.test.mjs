@@ -1357,7 +1357,7 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
   try {
     assert.equal((await addLibrary(api, 'Styles', 'movies', join(dir, 'films'))).status, 204); const film = async () => (await api.items('recursive=true&searchTerm=Drawn Words')).Items.find(i => i.RunTimeTicks); await scan(api, 'the film', film); const { Id } = await film()
     await home(); await settings(); await scrollToEnd('Subtitle size')
-    await app.click('Subtitle size', 'button'); await app.click('125%', 'button')
+    await app.click('Subtitle size', 'button'); await app.see('25%', { role: 'button' }); await scrollToEnd('300%'); await app.click('300%', 'button')
     app = await person.reopen(); await library('Styles'); await app.click('Drawn Words', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
     if (CLIENT === 'native') assert.equal((await until('the server knows', async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem?.Id === Id && s.PlayState.PlayMethod), 10000)).PlayState.PlayMethod, 'DirectPlay')
     const tracks = await subtitleChoices(Id)
@@ -1369,22 +1369,43 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
       assert.ok(door.log.some(l => l.includes('/Subtitles/' + t.Index + '/') && /\/Stream\.ass(?:\?|$)/i.test(l)), 'the original styled track reaches the client')
     }
     const large = await app.see('From the side')
+    assert.ok(large.h > 60, 'saved 300% subtitle size')
     const { height } = await app.size()
     assert.ok(large.y + large.h < height / 2, 'upper sign')
     const dialogue = await app.see('Down here, too')
     assert.ok(dialogue.y > height / 2 && dialogue.y + dialogue.h < (await app.see('Pause', { role: 'button' })).y)
-    await until('dialogue settles near the bottom', async () => (await app.find('Down here, too'))?.y > height * 0.85, 7000)
+    await until('dialogue settles near the bottom', async () => (await app.find('Down here, too'))?.y + dialogue.h > height * 0.93, 7000)
     await app.key('k')
     await app.click('Subtitles', 'button')
     const smaller = await app.see('Smaller subtitles', { role: 'button' }), off = await app.see('Off', { role: 'button' })
     const cc = await app.see('Subtitles', { role: 'button' })
     assert.ok(smaller.y + smaller.h <= off.y && off.y + off.h < cc.y && off.x <= cc.x && off.x + off.w >= cc.x + cc.w / 2)
-    await app.see('125%'); await app.click('Smaller subtitles', 'button'); await app.see('100%')
-    await app.click('Smaller subtitles', 'button'); await app.see('75%')
-    await until('a smaller subtitle', async () => (await app.find('From the side'))?.h < large.h, 3000)
-    await app.clickAt(smaller.x + smaller.w / 2, smaller.y + smaller.h / 2)
+    await app.see('300%')
+    if (CLIENT === 'web') {
+      const { width } = await app.size()
+      await app.resize(568, 320)
+      await until('the menu clears the captions', async () => {
+        const lower = await app.find('Down here, too'), step = await app.find('Smaller subtitles', 'button')
+        return lower && step && lower.y + lower.h <= step.y && step.y < 320
+      }, 3000)
+      await app.key('escape')
+      await app.gone('Smaller subtitles')
+      const lower = await app.see('Down here, too')
+      assert.ok(lower.y + lower.h <= (await app.see('Position')).y)
+      await app.resize(width, height)
+      await app.click('Subtitles', 'button')
+    }
+    for (let size = 275; size >= 25; size -= 25) {
+      await app.click('Smaller subtitles', 'button'); await app.see(size + '%')
+    }
+    const small = await app.see('From the side')
+    assert.ok(small.h > 0 && small.h <= large.h / 10)
+    const limit = await app.see('Smaller subtitles', { role: 'button' })
+    await app.clickAt(limit.x + limit.w / 2, limit.y + limit.h / 2)
     await app.see('Off', { role: 'button' })
-    await app.click('Larger subtitles', 'button'); await app.see('100%')
+    for (const size of [50, 75, 100]) {
+      await app.click('Larger subtitles', 'button'); await app.see(size + '%')
+    }
     if (CLIENT === 'web') {
       const long = tracks.find(t => !t.IsExternal).label
       const full = await app.see(long, { role: 'button' })
