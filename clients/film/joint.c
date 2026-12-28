@@ -121,6 +121,9 @@ int64_t peebee_joint_start(uint64_t h, const uint8_t *path, size_t n, uint64_t r
   // Darwin may block a send on a full local stream even with MSG_DONTWAIT.
   bad |= fcntl(both[0], F_SETFL, O_NONBLOCK);
   for (int i = 0; i < 2; i++) bad |= fcntl(both[i], F_SETFD, FD_CLOEXEC);
+  // Darwin has room for 64 messages. The helper says up to 260 while the window stands still, and gives up after 2 s.
+  const int bytes = 1 << 16;
+  for (int i = 0; i < 2; i++) bad |= setsockopt(both[i], SOL_SOCKET, SO_SNDBUF, &bytes, sizeof bytes) | setsockopt(both[i], SOL_SOCKET, SO_RCVBUF, &bytes, sizeof bytes);
 #else
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, both) < 0) return peebee_joint_stop(h), -1;
 #endif

@@ -7,7 +7,7 @@
 /// jump, and each has to be the next one. --damaged 1 lets places be missed, but only
 /// those. --kill N ends the helper at every Nth jump. What isn't lent is filled with noise.
 /// With --url the film's bytes come from there, by the code of the window (`peebee.source`), and FILE is only there to compare.
-/// --pause N rests N ms after each jump, and --away N goes somewhere else when a picture isn't there after N ms.
+/// --pause N rests N ms after each jump, with --follow as soon as the next picture is there, and --away N goes somewhere else when a picture isn't there after N ms.
 /// --loose N jumps as a press on the slider does: a key frame up to N ms away will do.
 /// `peebee-try TO --along URL [--away N] [--spare N] [--parts 1]` fetches all of the film into TO, with --parts from a list of pieces, leaves N bytes of the disk free, and stops
 /// after N ms. It says how that ended.
@@ -300,6 +300,7 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
                         if left == 0 { continue }
                         if awaited == -1 || n != awaited { return fault("after jump $done to $to µs (seed ${o.seed}): picture $n follows, and $awaited should") }
                         followed += 1
+                        if o.pause > 0 && left == o.follow { std.sys.Clock.sleep(std.time.millis(o.pause.to_i64())) }
                         awaited += 1
                         left -= 1
                         if left == 0 || awaited > last {

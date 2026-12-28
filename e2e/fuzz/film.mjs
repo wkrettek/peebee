@@ -44,7 +44,7 @@ const FILMS = {
 }
 const films = []
 const make = (name, args) => {
-  const f = join(dir, name), n = /^(hevc|av1|gap)/.test(name) ? 240 : 2000, W = 512, H = 16, one = W * H * 3 / 2, raw = Buffer.alloc(n * one, 128)
+  const f = join(dir, name), n = /^(hevc|av1|gap|wide)/.test(name) ? 240 : 2000, W = 512, H = 16, one = W * H * 3 / 2, raw = Buffer.alloc(n * one, 128)
   for (let i = 0; i < n; i++) for (let y = 0; y < H; y++) for (let c = 0; c < 32; c++) raw.fill(i >>> (31 - c) & 1 ? 235 : 16, i * one + y * W + c * 16, i * one + y * W + c * 16 + 16)
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=d=80', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-map', '1:v', ...(/late|sound|pieces|record/.test(name) ? ['-map', '0:a', '-c:a', 'aac'] : []), ...args, f], { input: raw })
   const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 }))
@@ -83,7 +83,7 @@ const choices = seed => {
 const batchSize = 100, openingJumps = 3
 const coverage = new Map()
 const randomFilm = (seed, one, n, file) => {
-  const args = `--seed ${seed} --blocks ${one(2, 5, 16)} --hurry ${one(0, 4, 20)} --slow ${one(0, 1000, 3000)} --kill ${one(0, 0, 3)}`
+  const args = `--seed ${seed} --blocks ${one(2, 5, 16, 256, 2048)} --hurry ${one(0, 4, 20)} --slow ${one(0, 1000, 3000)} --kill ${one(0, 0, 3)}`
   const f = file ?? one(...films), passed = go(args, n, f)
   if (minimum) {
     const counts = coverage.get(f) ?? { requested: 0, passed: 0 }
@@ -118,6 +118,9 @@ try {
         '-vf', "setpts='if(lt(N,15),N,N+60)/24/TB'", '-fps_mode', 'passthrough'])
       go('--to 2500000 --blocks 16 --follow 4', 1, films.pop())
     }
+    // The window may stop for a while, as when it is resized. The helper has a lot to say then, and must not end (40 Mbit/s).
+    make('wide-sound.mkv', ['-t', '10', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '240', ...['b:v', 'minrate', 'maxrate', 'bufsize'].flatMap(a => [`-${a}`, '40M']), '-x264-params', 'nal-hrd=cbr'])
+    if (go('--seed 1 --blocks 2048 --follow 30 --pause 2500', 6, films.pop()) && !last.includes(', 1 helpers,')) { bad++; console.log(`the helper ended while the window stood still: ${last}`) }
     const pressure = join(dir, 'pressure')
     execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', pressure, join(root, 'clients/film/try/pressure.c')])
     const plain = join(dir, 'plain.mkv'), indexed = join(dir, 'indexed.mkv'), unsupported = join(dir, 'unsupported')

@@ -208,8 +208,9 @@ pub fn Core.heard(mut c: Core) {
 /// that no reader can take all the room and keep the film from going on.
 fn Core.ahead(c: Core) -> u64 {
     let room = std.num.max((c.shape.blocks - std.num.min(c.shape.blocks, 2)) / 2, 1)
+    if c.shape.ahead is .Some(n) { room = std.num.min(n, room) }
     if c.state == .Seeking { return std.num.min(SEEKING, room) }
-    if c.shape.ahead is .Some(n) { return std.num.min(n, room) }
+    if c.shape.ahead is .Some(_) { return room }
     let lasts: i64 = 0
     for t in c.tracks { lasts = std.num.max(lasts, t.lasts_us) }
     let seconds = (lasts / 1000000).to_u64()
