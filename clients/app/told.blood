@@ -56,10 +56,12 @@ fn likes_in(kept: str) -> Likes {
     let v = std.json.Value.parse(kept) catch { std.json.Bad { .. } => return Likes {} }
     let orders: Vec<Order> = []
     if v.get_view("orders") is .Some(list) { for n in 0..list.len() { if list.at_view(n) is .Some(x) { orders.push(Order { library: text(x, "library"), by: text(x, "by"), down: truth(x, "down") }) } } }
+    let shows: Vec<ShowTracks> = []
+    if v.get_view("shows") is .Some(list) { for n in 0..list.len() { if list.at_view(n) is .Some(x) { shows.push(ShowTracks { show: text(x, "show"), audio: text(x, "audio"), audio_name: text(x, "audio_name"), subtitles: text(x, "subtitles"), subtitles_name: text(x, "subtitles_name") }) } } }
     let skip = number(v, "skip")
     let size = number(v, "caption_size")
     Likes {
-        orders, volume: if v.get_view("volume") is .Some(x) { x.as_f64() ?? 1.0 } else { 1.0 }
+        orders, shows, volume: if v.get_view("volume") is .Some(x) { x.as_f64() ?? 1.0 } else { 1.0 }
         speed: sound_speed(real(v, "speed")), audio: text(v, "audio"), subtitles: text(v, "subtitles")
         caption_size: SIZES[size_index(size)]
         skip: if skip == 15 || skip == 30 { skip } else { 10 }
