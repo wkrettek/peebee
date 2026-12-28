@@ -1208,7 +1208,7 @@ fn plain(l: str) -> str {
 
 const SIDE: f32 = 24.0
 
-/// Keep enough space for the transport, speed and captions on a narrow phone.
+/// Keep enough space for the transport, speed and quality on a narrow phone.
 fn player_inset(wide: f32) -> f32 {
     let row = HIT * 3.0 + TRANSPORT + PACE + 5.0 * CONTROL_GAP
     std.num.min(SIDE, std.num.max(0.0, (wide - row) / 2.0))
@@ -1481,28 +1481,33 @@ fn App.rates(a: App) -> Vec<i64> {
     for r in QUALITIES { if r < a.player.bitrate || r == a.likes.quality { out.push(r) } }
     out
 }
-/// Audio track and stream settings only take space when there is a choice.
-fn options(a: App, audio: bool, quality: bool, mut v: ui.View<Msg>) {
+/// Keep the track selectors together beside full screen.
+fn options(a: App, audio: bool, mut v: ui.View<Msg>) {
     let p = a.player
     if audio {
         let now = ""
         for t in p.tongues { if t.index == p.tongue { now = t.name.clone() } }
         player_button(a, mut v, "audio", Sign { mark: TRACKS, name: "Audio", value: now, on: p.choosing == .Sound }, .Sounds)
     }
-    if quality {
-        player_button(a, mut v, "quality", Sign { mark: QUALITY, name: "Quality", value: rate_name(a.likes.quality), on: p.choosing == .Quality }, .Qualities)
+    // Reserve the place while waiting for the track list. Until then, "no tracks" is unknown.
+    if !p.song && !p.started && p.tracks.is_empty() {
+        v.spacer("tracks-pending", .Fixed(HIT), .Fixed(HIT))
+    } else if !p.song {
+        let which = if p.track is .Some(i) && i < p.tracks.len() { p.tracks[i].name.clone() } else { "" }
+        player_button(a, mut v, "subtitles", Sign { mark: CAPTIONS, name: "Subtitles", disabled: p.tracks.is_empty(), value: which, on: p.track.is_some() }, .Subtitles)
     }
+    fullscreen(a, mut v)
 }
 
 const PACE: f32 = 58.0
 const CONTROL_GAP: f32 = 6.0
 
-/// Keep the transport together. Move sound and stream choices as a group.
+/// Keep the transport together. Move volume, tracks and full screen as a group.
 fn App.split_controls(a: App, wide: f32, audio: bool, quality: bool) -> bool {
     let gap = CONTROL_GAP
     let space = HIT + gap
-    let main = space * 2.0 + TRANSPORT + gap + (if a.host.quick && !a.player.song { PACE + gap } else { 0.0 }) + (if a.player.song { 0.0 } else { space })
-    let rest = (if a.host.loud { space + LOUD_WIDTH + gap } else { 0.0 }) + (if audio { space } else { 0.0 }) + (if quality { space } else { 0.0 }) + (if a.host.windowed { space } else { 0.0 })
+    let main = space * 2.0 + TRANSPORT + gap + (if a.host.quick && !a.player.song { PACE + gap } else { 0.0 }) + (if quality { space } else { 0.0 })
+    let rest = (if a.host.loud { space + LOUD_WIDTH + gap } else { 0.0 }) + (if audio { space } else { 0.0 }) + (if a.player.song { 0.0 } else { space }) + (if a.host.windowed { space } else { 0.0 })
     rest > 0.0 && main + rest > player_room(wide)
 }
 
@@ -1538,22 +1543,16 @@ fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         if !split { loudness(a, t, mut v) }
         v.space()
         swiftness(a, mut v)
-        if !split { options(a, audio, quality, mut v) }
-        // Reserve the place while waiting for the track list. Until then, "no tracks" is unknown.
-        if !p.song && !p.started && p.tracks.is_empty() {
-            v.spacer("tracks-pending", .Fixed(HIT), .Fixed(HIT))
-        } else if !p.song {
-            let which = if p.track is .Some(i) && i < p.tracks.len() { p.tracks[i].name.clone() } else { "" }
-            player_button(a, mut v, "subtitles", Sign { mark: CAPTIONS, name: "Subtitles", disabled: p.tracks.is_empty(), value: which, on: p.track.is_some() }, .Subtitles)
+        if quality {
+            player_button(a, mut v, "quality", Sign { mark: QUALITY, name: "Quality", value: rate_name(a.likes.quality), on: p.choosing == .Quality }, .Qualities)
         }
-        if !split { fullscreen(a, mut v) }
+        if !split { options(a, audio, mut v) }
     }
     if split {
         v.row("sound", ui.Box { gap, align: .Center }) { mut v =>
             loudness(a, t, mut v)
             v.space()
-            options(a, audio, quality, mut v)
-            fullscreen(a, mut v)
+            options(a, audio, mut v)
         }
     }
 }

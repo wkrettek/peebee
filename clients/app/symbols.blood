@@ -93,14 +93,14 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
     let side = if primary { TRANSPORT } else { HIT }
     let wide = if sign.mark == RATE { PACE } else { side }
     let icon = sign.mark
-    let fill = if primary { paint(STRAWBERRY) } else { ui.Color.clear() }
     let white = paint(0xffffff).with_alpha(if sign.disabled { 0.45 } else { 1.0 })
+    let fill = if primary { white } else { ui.Color.clear() }
     let focus = v.scope_id().child(key).child("open")
     let hot = v.is_hovered(focus)
     let style = v.style(ui.Style {
         color: .Some(ui.Color.clear()), bg: .Some(fill), corners: .Circle, focus_for: focus
-        hover_bg: .Some(if sign.disabled { fill } else if primary { paint(0xc92042) } else { white.with_alpha(0.16) })
-        pressed_bg: .Some(if sign.disabled { fill } else if primary { paint(JELLY) } else { white.with_alpha(0.26) })
+        hover_bg: .Some(if sign.disabled { fill } else if primary { paint(0xe8e8e8) } else { white.with_alpha(0.16) })
+        pressed_bg: .Some(if sign.disabled { fill } else if primary { paint(0xcccccc) } else { white.with_alpha(0.26) })
         pad: ui.Insets.zero()
     })
     v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(side) }) { mut v =>
@@ -121,8 +121,9 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
                 } else {
                     v.canvas_static("sign", ui.Size { w: size, h: size }) { mut c =>
                         let k = size / 24.0
+                        let ink = if primary { paint(0x000000) } else { white }
                         for line in player_mark(icon) {
-                            let pen = ui.canvas.StrokeStyle { width: line[0] * k, ink: white, caps: ui.CAP_ROUND }
+                            let pen = ui.canvas.StrokeStyle { width: line[0] * k, ink, caps: ui.CAP_ROUND }
                             let n: u64 = 3
                             while n + 1 < line.len() {
                                 c.line(ui.canvas.Pt.new(line[n - 2] * k, line[n - 1] * k), ui.canvas.Pt.new(line[n] * k, line[n + 1] * k), pen)
@@ -154,7 +155,7 @@ fn player_hint(a: App, sign: Sign, mut v: ui.View<Msg>) {
     let icon = sign.mark
     let top = icon == RETURN || icon == REPORT || icon == NEXT && !a.player.song
     let full = icon == EXPAND || icon == SHRINK
-    let sound = icon == SPEAKER || icon == MUTED || icon == QUALITY || icon == TRACKS || full
+    let sound = icon == SPEAKER || icon == MUTED || icon == CAPTIONS || icon == TRACKS || full
     let below = sound && a.split_controls(v.width(), a.player.tongues.len() > 1, a.rates().len() > 1)
     let left = icon == REWIND || icon == PREVIOUS || icon == RETURN || (below && (icon == SPEAKER || icon == MUTED))
     let right = (top && icon != RETURN) || icon == CAPTIONS || icon == QUALITY || icon == TRACKS || full

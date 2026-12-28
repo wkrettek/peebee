@@ -173,8 +173,10 @@ function playerMark(slot) {
   icon.setAttribute('viewBox', '0 0 24 24')
   icon.setAttribute('class', 'player-mark')
   if (slot > dimMark) icon.setAttribute('opacity', '0.45')
-  for (const [width, ...points] of take('app_mark', slot - (slot > dimMark ? dimMark : mark))) {
+  const number = slot - (slot > dimMark ? dimMark : mark)
+  for (const [width, ...points] of take('app_mark', number)) {
     const line = svg('polyline')
+    if (number === 1 || number === 2) line.setAttribute('stroke', 'black') // Play and pause
     line.setAttribute('points', points.join(' ')); line.setAttribute('stroke-width', width)
     icon.append(line)
   }
