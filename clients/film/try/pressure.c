@@ -94,10 +94,21 @@ static unsigned confined(void) {
     return threads;
 }
 
+static void lend(FilmMessage need, uint64_t *loan) {
+    const uint64_t block = need.need.byte / FILM_BLOCK_BYTES;
+    const unsigned c = need.need.cursor;
+    ssize_t bytes = pread(film, input + c * FILM_BLOCK_BYTES, FILM_BLOCK_BYTES, block * FILM_BLOCK_BYTES);
+    assert(bytes > 0);
+    send_message((FilmMessage){ .kind = FILM_HAVE, .run = need.run,
+        .have = { .loan = ++*loan, .block = block, .slot = c, .cursor = c, .valid = bytes } });
+}
+
 static FilmMessage until(unsigned kind, uint64_t *loan) {
     for (;;) {
         FilmMessage m = read_message();
         if (m.kind == kind) return m;
+        // A block stays with its reader until that goes on to another one.
+        if (m.kind == FILM_BACK) continue;
         if (m.kind == FILM_NEED) {
             if (check_sandbox) {
                 confined();
@@ -120,13 +131,7 @@ static FilmMessage until(unsigned kind, uint64_t *loan) {
                 interrupt = 0;
                 jump(2, 61000000);
             }
-            const uint64_t block = m.need.byte / FILM_BLOCK_BYTES;
-            ssize_t bytes = pread(film, input, FILM_BLOCK_BYTES, block * FILM_BLOCK_BYTES);
-            assert(bytes > 0);
-            send_message((FilmMessage){ .kind = FILM_HAVE, .run = m.run,
-                .have = { .loan = ++*loan, .block = block, .valid = bytes } });
-            FilmMessage back = read_message();
-            assert(back.kind == FILM_BACK && back.back.loan == *loan);
+            lend(m, loan);
         } else {
             assert(m.kind == FILM_KIND && kind == FILM_READY);
         }
@@ -249,29 +254,15 @@ static void follow(uint64_t *loan, const unsigned char *pixels) {
 }
 
 // Play a film of 240 numbered pictures to its end. Each has to be the next, whoever decodes it.
-// The sound reads too, so the block goes to one reader after the other.
+// The sound reads too, from a slot of its own.
 static void through(uint64_t *loan, const unsigned char *pixels) {
     until(FILM_READY, loan);
     jump(1, 0);
-    int64_t needs[2] = {-1, -1};
-    uint64_t runs[2] = {0};
-    int lent = 0;
     for (unsigned n = 0;;) {
         FilmMessage m = read_message();
         if (m.kind == FILM_END && m.end.cursor == FILM_VIDEO) { assert(n == 240); return; }
-        if (m.kind == FILM_BACK) lent = 0;
         if (m.kind == FILM_SOUND) send_message((FilmMessage){ .kind = FILM_HEARD, .run = 1, .heard.place = m.sound.place + m.sound.frames });
-        if (m.kind == FILM_NEED) needs[m.need.cursor] = m.need.byte, runs[m.need.cursor] = m.run;
-        for (unsigned c = 0; c < 2; ++c) {
-            if (lent || needs[c] < 0) continue;
-            const uint64_t block = needs[c] / FILM_BLOCK_BYTES;
-            ssize_t bytes = pread(film, input, FILM_BLOCK_BYTES, block * FILM_BLOCK_BYTES);
-            assert(bytes > 0);
-            send_message((FilmMessage){ .kind = FILM_HAVE, .run = runs[c],
-                .have = { .loan = ++*loan, .block = block, .cursor = c, .valid = bytes } });
-            lent = 1;
-            needs[c] = -1;
-        }
+        if (m.kind == FILM_NEED) lend(m, loan);
         if (m.kind != FILM_PICTURE) { assert(m.kind != FILM_TROUBLE); continue; }
         const unsigned char *row = pixels + m.picture.slot * TALL_BYTES + m.picture.offset[0] + 8 * m.picture.stride[0];
         unsigned drawn = 0;
@@ -306,10 +297,10 @@ int main(int argc, char **argv) {
     film = open(argv[2], O_RDONLY | O_CLOEXEC);
     struct stat file;
     assert(film >= 0 && fstat(film, &file) == 0 && file.st_size > 0);
-    int blocks = memory("blocks", FILM_BLOCK_BYTES);
+    int blocks = memory("blocks", 2 * FILM_BLOCK_BYTES);
     int pictures = memory("pictures", capacity);
     int sound = memory("sound", 8 * sound_frames);
-    input = mmap(NULL, FILM_BLOCK_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, blocks, 0);
+    input = mmap(NULL, 2 * FILM_BLOCK_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, blocks, 0);
     void *pixels = mmap(NULL, capacity, PROT_READ, MAP_SHARED, pictures, 0);
     assert(input != MAP_FAILED && pixels != MAP_FAILED);
     const int fixed = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL;
@@ -344,7 +335,7 @@ int main(int argc, char **argv) {
     close(both[1]);
     uint64_t loan = 0;
     send_message((FilmMessage){ .kind = FILM_OPEN, .open = {
-        .size = file.st_size, .blocks = 1, .pictures = dynamic ? 0 : slots,
+        .size = file.st_size, .blocks = 2, .pictures = dynamic ? 0 : slots,
         .picture_bytes = dynamic ? 0 : slot_bytes,
         .sound_frames = sound_frames, .max_width = hevc ? 96 : 512,
         .max_height = hevc || avi_start || tall ? 64 : 16 } });

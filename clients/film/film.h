@@ -16,8 +16,10 @@
  * Joint rules and test cases (round 3 names include app tests still to land).
  * - Each unreplaced goal ends in one FINAL or TROUBLE. END is extra. Only
  *   the helper applies the 1 ms tolerance (first, trouble, film late.mp4).
- * - At most two blocks lent per cursor. Read ahead into the app's store.
- *   Only NEED moves the window, never BACK (paused).
+ * - A cursor is lent the block of its NEED and those after it that are in
+ *   the app's store, so that it never waits for the app's window to be
+ *   drawn. FILM_LENT in all, or an eighth of a smaller store. It keeps
+ *   each until it leaves it. Only NEED moves this, never BACK (paused).
  * - Never cancel open or seek for a new goal. Reopen after 300 ms in a
  *   seek, but only for a new goal: a slow line is waited for. Reads
  *   during decode may be cancelled (pressure.c index, stall).
@@ -43,8 +45,8 @@
 /* Inherited by the decoder. Descriptors 0 to 2 are /dev/null. The app
  * passes --chip only for hardware decoding on Linux. */
 enum { FILM_SOCKET_FD = 3, FILM_BLOCKS_FD = 4, FILM_PICTURES_FD = 5, FILM_SOUND_FD = 6 };
-enum { FILM_VERSION = 3, FILM_BYTES = 128, FILM_BLOCK_BYTES = 64 * 1024,
-       FILM_MAX_TRACKS = 64, FILM_MAX_WIDTH = 8192, FILM_MAX_HEIGHT = 4320,
+enum { FILM_VERSION = 4, FILM_BYTES = 128, FILM_BLOCK_BYTES = 64 * 1024,
+       FILM_LENT = 32, FILM_MAX_TRACKS = 64, FILM_MAX_WIDTH = 8192, FILM_MAX_HEIGHT = 4320,
        FILM_MAX_STRIDE = 65536, FILM_POOL_BYTES = 512 * 1024 * 1024 };
 enum {
     FILM_OPEN = 1, FILM_GOAL = 2, FILM_SHOW = 3, FILM_TRACK = 4,
@@ -122,7 +124,8 @@ typedef struct {
         /* Stream from here. Replaces this cursor's earlier NEED regardless
          * of run. Neither a new GOAL nor BACK changes the requested bytes. */
         struct { uint64_t byte; uint32_t cursor, file; } need;
-        struct { uint64_t loan; } back;  /* exactly once, even for stale HAVE */
+        /* Exactly once, even for stale HAVE. unread: it came too late. */
+        struct { uint64_t loan; uint32_t unread; } back;
         /* picture increases from 1. FREE once by number even for old runs.
          * FREE after the screen copies it. Reuse a slot only after both FREE and decoder release. Offsets
          * are bytes from slot start, strides positive bytes in Y/U/V order.

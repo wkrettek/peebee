@@ -26,7 +26,7 @@ static int hear(void) {
   if (in.kind == FILM_HAVE) {
     // Only the block that is waited for is kept. The others go back at once.
     if (waits && have_slot < 0 && in.have.block == need) { have_slot = (int)in.have.slot; have_block = in.have.block; lent = in.have.loan; }
-    else say((FilmMessage){.back.loan = in.have.loan}, FILM_BACK, in.run);
+    else say((FilmMessage){.back = {in.have.loan, 1}}, FILM_BACK, in.run);
   }
   return 0;
 }
