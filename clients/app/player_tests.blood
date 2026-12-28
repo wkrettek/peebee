@@ -743,6 +743,9 @@ test "APP-5876 the pointer on a picture in Continue watching is heard once, and 
     frame(mut a, mut w, 1, [])
     w.input_with(mut a, .Move { x: 120.0, y }, draw, on)
     assert a.hover is .Some(_)
+    // The same button also moves the row sideways.
+    w.input_with(mut a, .Wheel { x: 120.0, y, dy: 0.0, dx: 5.0 }, draw, on)
+    assert a.resume_dx == 5.0
     w.input_with(mut a, .Move { x: 1.0, y: 1.0 }, draw, on)
     assert a.hover is .None
 }

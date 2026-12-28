@@ -91,14 +91,14 @@ const HOVERS_MS: u64 = 100
 /// Something that plays `item` from `from` at a press, and the screen it is on.
 struct Hover { item: str, from: i64, on: Screen }
 fn App.is_hovered(a: App, id: str) -> bool { a.hover is .Some(h) && h.item == id && h.on == a.screen() }
-/// Hears the pointer on the button that was just drawn, which plays `i`.
-fn hovers(a: App, i: Item, mut v: ui.View<Msg>) {
-    if !a.host.readies { return }
+/// Hears the pointer on the button that was just drawn, which plays `i`. Only one thing can hear a button, so with `slides`
+/// this also moves "Continue watching" sideways.
+fn hovers(a: App, i: Item, mut v: ui.View<Msg>, slides: bool = false) {
     let here = a.is_hovered(i.id)
     v.on_input({ move e => match e.kind {
-        .Move if !here => .Send(Msg.Hover { id: i.id.clone(), from: i.position })
+        .Move if a.host.readies && !here => .Send(Msg.Hover { id: i.id.clone(), from: i.position })
         .Leave if here => .Send(Msg.Unhover)
-        _ => .Pass
+        _ => if slides { slide(e) } else { .Pass }
     } })
 }
 /// It goes before the films on Home whose starts are still to be kept. They have their turn after it.

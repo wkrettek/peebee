@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, talking, until } from './lib.mjs'
-import { Person } from './clients.mjs'
+import { Person, SIZE } from './clients.mjs'
 import { openDoor } from './door.mjs'
 import { Room, film as speaking } from './ear.mjs'
 import { Eye } from './eye.mjs'
@@ -86,7 +86,15 @@ for (const name of FILMS) {
 }
 
 test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
-  await app.click('screen recording', 'button'); eye.seen.length = 0; const n = door.log.length; door.lists.length = 0; door.next({}); door.next({ late: 2000 }); await app.click('Play', 'button')
+  const n = door.log.length; door.lists.length = 0
+  await app.click('screen recording', 'button')
+  let previous
+  await until('Play to settle inside the window', async () => {
+    const play = await app.find('Play', 'button'), settled = play && play.y === previous && play.y + play.h <= SIZE.height
+    previous = play?.y
+    return settled
+  }, 5000)
+  eye.seen.length = 0; door.next({}); door.next({ late: 2000 }); await app.click('Play', 'button')
   // The first piece is enough for the first picture.
   await until('a picture', () => eye.seen.some(s => s.top >= 0), 10000); assert.ok(!door.log.slice(n).filter(l => /hls1/.test(l.path))[1]?.status, 'it waited for the second piece')
   // For two hours it is 1.8 MB, and compressed 23 KB.

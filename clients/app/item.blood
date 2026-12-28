@@ -175,7 +175,7 @@ fn episode_caption(i: Item, season: i64, episode: i64) -> str {
 
 /// The same backdrop at two sizes. Only the larger one goes behind the page.
 fn Item.background(i: Item) -> str {
-    if i.wide.is_empty() { "" } else { "${i.wide}&fillWidth=1280&fillHeight=720&quality=80" }
+    if i.wide.is_empty() { "" } else { "${i.wide}&fillWidth=1920&fillHeight=1080&quality=92" }
 }
 
 /// Crop the still or the poster to the same wide shape when a backdrop is missing.
@@ -231,6 +231,11 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
     // The server calls them all like the film.
     if key.starts_with("parts/") { for n in 0..items.len() { items[n].title = "${items[n].title}, part ${n + 2}" } }
     number_copies(mut items)
+    if a.inline_open() && a.screen() is .Page { id } && (key == "page/$id" || key == "show/$id") && a.panel.steps == 0 && a.shelf(key) is .None {
+        a.reveal += 1
+        a.panel.steps = REVEAL_STEPS
+        a.scrolling = true
+    }
     a.shelves.retain { s => s.key != key }
     a.shelves.push(Shelf { key: key.clone(), partial: total > items.len().to_i64(), items })
     // An item opened by its address is only now known to be a show or album.
@@ -298,6 +303,7 @@ fn plays_songs(profile: str) -> bool {
 
 /// Asks for what the current screen shows. What is known already stays up until the answer is in.
 fn App.enter(mut a: App) {
+    if a.screens.len() <= a.panel.depth { a.panel = Panel {} }
     let user = "userId=${a.me.user}"
     // A poster that couldn't be had gets another chance.
     a.pictures.retain { _, p => !(p is .Failed) }
