@@ -738,7 +738,8 @@ test "APP-5876 the pointer on a picture in Continue watching is heard once, and 
     w.input_with(mut a, .Move { x: 121.0, y }, draw, on)
     w.input_with(mut a, .Down { x: 121.0, y }, draw, on)
     w.input_with(mut a, .Up { x: 121.0, y }, draw, on)
-    assert a.screen() is .Player && a.hover is .Some(_)
+    // Nothing says that the pointer left when the button is gone. Back on Home it is heard anew.
+    assert a.screen() is .Player && a.hover is .None
     a.stop_playing()
     frame(mut a, mut w, 1, [])
     w.input_with(mut a, .Move { x: 120.0, y }, draw, on)

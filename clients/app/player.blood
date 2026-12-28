@@ -328,6 +328,7 @@ fn unsure_of_sound(source: view std.json.Value) -> bool {
 
 /// Notes which film's page is open. Whether it is another one than before.
 fn App.turned_page(mut a: App) -> bool {
+    if a.hover is .Some(h) && h.on != a.screen() { a.hover = .None }
     a.tidy_ready()
     let now = if a.screen() is .Page { id } { id } else { "" }
     if !a.host.readies || now == a.page { return false }
