@@ -119,14 +119,13 @@ fn App.resume_scroll(mut a: App, dx: f32, at: u64) {
     if to != start { a.resume_page(to) }
 }
 
-fn carousel_wheel(mut v: ui.View<Msg>) {
-    v.on_input({ move e =>
-        match e.kind {
-            .Wheel { dx, dy, .. } if dx == 0.0 && e.mods.shift => .Send(Msg.ResumeScroll { dx: dy, at: e.time_ns })
-            .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(Msg.ResumeScroll { dx, at: e.time_ns }) } else { .Pass }
-            _ => .Pass
-        }
-    })
+fn carousel_wheel(mut v: ui.View<Msg>) { v.on_input({ move e => slide(e) }) }
+fn slide(e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Wheel { dx, dy, .. } if dx == 0.0 && e.mods.shift => .Send(Msg.ResumeScroll { dx: dy, at: e.time_ns })
+        .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(Msg.ResumeScroll { dx, at: e.time_ns }) } else { .Pass }
+        _ => .Pass
+    }
 }
 
 /// The lines of controls in home's list, and how many come before those of everything.
@@ -461,7 +460,7 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             let selected = a.inline_open() && a.panel.grid == in_rows().child("resume") && a.screen() is .Page { id } && id == target
             let face = card_face(here || selected, hot, t, mut v)
             v.button_box("open", "${if i.position > 0 { "Resume" } else { "Play" }} ${i.title}", .Fill, .Fill, face, .Play { id: i.id.clone(), from: i.position })
-            carousel_wheel(mut v)
+            hears(a.plays(i), mut v, true)
             let inset: f32 = if here || selected { FRAME } else if hot { 2.0 } else { 0.0 }
             wide_picture(a, i, w - 2.0 * inset, h - 2.0 * inset, hot || here, t, mut v)
             if hot || here {

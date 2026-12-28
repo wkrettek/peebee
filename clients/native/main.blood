@@ -288,7 +288,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     let cursor: u32 = 0
     let wheel: i64 = 0
     // When the app wants to be woken, or 0, for each `id` of a wake.
-    let wake_at = [0u64; 4]
+    let wake_at = [0u64; 5]
     let seen = ""
     scene.input_with(mut app, .Tick { now_ns: std.sys.Clock.now() }, peebee.app.draw, peebee.app.on)
     loop {

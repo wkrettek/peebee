@@ -666,9 +666,104 @@ test "APP-34957 the next episode is got ready when somebody reaches for the cont
         assert !a.waiting.any({ w => w.want is .Readied { .. } })
         // It plays without waiting for the server, and nobody takes it away before that.
         assert !a.take().any({ d => d is .Unready })
+        if moved {
+            // Nobody wants it for a while, so it goes, and is there again the next time.
+            a.hear(.Media { now: .Playing, at: 120.0 })
+            assert a.player.laid
+            a.hear(.Media { now: .Playing, at: 150.0 })
+            assert !a.player.laid && a.take().any({ d => d is .Unready })
+            a.hear(.Moved)
+            let again = a.waiting.filter { w => w.want is .Readied { .. } }
+            assert again.len() == 1
+            a.hear(.Reply { id: again[0].id, status: 200, body: how.clone() })
+            assert a.take().any({ d => d is .Ready { .. } })
+            // The server took so long that nobody wants it any more.
+            a.hear(.Media { now: .Playing, at: 184.0 })
+            a.hear(.Moved)
+            let late = a.waiting.filter { w => w.want is .Readied { .. } }
+            a.hear(.Media { now: .Playing, at: 218.0 })
+            assert late.len() == 1 && !a.player.laid
+            let _ = a.take()
+            a.hear(.Reply { id: late[0].id, status: 200, body: how.clone() })
+            assert !a.take().any({ d => d is .Ready { .. } })
+        }
         press(mut a, .NextEpisode)
         assert a.take().any({ d => d is .Play { url, .. } && url.contains("/e2/") })
     }
+}
+
+fn asked_how(a: App) -> Vec<Waiting> { a.waiting.filter { w => w.want is .Readied { .. } } }
+
+test "APP-5876 what the pointer rests on is got ready, and goes again when it leaves" {
+    let how = r#"{"MediaSources":[{"Id":"x","SupportsDirectPlay":true,"MediaStreams":[{"Type":"Audio","Index":1,"Language":"jpn"}]}]}"#
+    let a = two_episodes()
+    a.host.readies = true
+    // The pointer only crosses it.
+    press(mut a, .Hover { id: "e1", from: 50000000 })
+    press(mut a, .Unhover)
+    a.hear(.Awake { id: WAKE_HOVER })
+    assert asked_how(a).is_empty()
+    press(mut a, .Hover { id: "e1", from: 50000000 })
+    a.hear(.Awake { id: WAKE_HOVER })
+    let first = asked_how(a)
+    assert first.len() == 1
+    let _ = a.take()
+    a.hear(.Reply { id: first[0].id, status: 200, body: how.clone() })
+    assert a.take().any({ d => d is .Ready { url, at, .. } && url.contains("/e1/") && at == 5.0 })
+    press(mut a, .Unhover)
+    assert a.ready.is_empty() && a.take().any({ d => d is .Unready })
+    // An answer that comes after the pointer has left is for nobody.
+    press(mut a, .Hover { id: "e2", from: 0 })
+    a.hear(.Awake { id: WAKE_HOVER })
+    let late = asked_how(a)
+    press(mut a, .Unhover)
+    let _ = a.take()
+    a.hear(.Reply { id: late[0].id, status: 200, body: how.clone() })
+    assert !a.take().any({ d => d is .Ready { .. } })
+    // A press takes over what is ready, and nobody lets go of it when the button is gone.
+    press(mut a, .Hover { id: "e2", from: 0 })
+    a.hear(.Awake { id: WAKE_HOVER })
+    a.hear(.Reply { id: asked_how(a)[0].id, status: 200, body: how.clone() })
+    let _ = a.take()
+    press(mut a, .Play { id: "e2", from: 0 })
+    press(mut a, .Unhover)
+    let done = a.take()
+    assert done.any({ d => d is .Play { url, .. } && url.contains("/e2/") }) && !done.any({ d => d is .Unready })
+}
+
+test "APP-5876 the pointer on a picture in Continue watching is heard once, and so is that it left" {
+    let a = signed_in()
+    a.host.readies = true
+    a.shelves.push(Shelf { key: "resume", items: [Item { id: "e1", title: "One", kind: "Episode", ticks: 9000000000, position: 50000000 }] })
+    let w = ui.Scene.open<Msg>(256, 800.0, 600.0)
+    frame(mut a, mut w, 0, [])
+    let y: f32 = 0.0
+    while a.hover is .None && y < 600.0 {
+        y += 50.0
+        w.input_with(mut a, .Move { x: 120.0, y }, draw, on)
+    }
+    assert a.hover is .Some(h) && h.item == "e1" && h.from == 50000000 && a.take().any({ d => d is .Wake { id: 4, .. } })
+    // A press isn't leaving, or what is ready would go just before it is needed.
+    w.input_with(mut a, .Move { x: 121.0, y }, draw, on)
+    w.input_with(mut a, .Down { x: 121.0, y }, draw, on)
+    w.input_with(mut a, .Up { x: 121.0, y }, draw, on)
+    // Nothing says that the pointer left when the button is gone. Back on Home it is heard anew.
+    assert a.screen() is .Player && a.hover is .None
+    a.stop_playing()
+    frame(mut a, mut w, 1, [])
+    w.input_with(mut a, .Move { x: 120.0, y }, draw, on)
+    assert a.hover is .Some(_)
+    // The same button also moves the row sideways.
+    w.input_with(mut a, .Wheel { x: 120.0, y, dy: 0.0, dx: 5.0 }, draw, on)
+    assert a.resume_dx == 5.0
+    w.input_with(mut a, .Move { x: 1.0, y: 1.0 }, draw, on)
+    assert a.hover is .None
+    // Somebody saw it to its end elsewhere, so its card goes from under the pointer.
+    press(mut a, .Hover { id: "e1", from: 0 })
+    a.ask_for("resume", "/x")
+    let id = a.waiting[a.waiting.len() - 1].id
+    a.hear(.Reply { id, status: 200, body: "{\"Items\":[]}" })
+    assert a.hover is .None
 }
 
 test "phone playback wraps a long caption above the controls and keeps full screen reachable" {
@@ -737,4 +832,20 @@ test "landscape audio menu fits the main track and a long commentary label" {
         scene.input_with(mut a, .Up { x: 32.0, y: 130.0 }, draw, on)
         assert a.player.choosing == .Nothing && !a.controls_shown() && a.player.tongue == selected
     }
+}
+
+test "APP-5876 a button that hears the pointer is one stop for the Tab key" {
+    let a = signed_in()
+    a.host.readies = true
+    a.shelves.push(Shelf { key: "latest", items: [Item { id: "s1", title: "Show", kind: "Series" }] })
+    a.shelves.push(Shelf { key: "show/s1", items: [Item { id: "e1", title: "One", kind: "Episode", show: "s1", ticks: 9000000000 }, Item { id: "e2", title: "Two", kind: "Episode", show: "s1", ticks: 9000000000 }] })
+    a.go(.Page { id: "s1" })
+    let w = ui.Scene.open<Msg>(256, 800.0, 900.0)
+    frame(mut a, mut w, 0, [])
+    let stops: Vec<str> = []
+    for n in 1..30 {
+        frame(mut a, mut w, n, [.Tab])
+        for s in seen(w) { if s.focused { stops.push(s.name.clone()) } }
+    }
+    assert stops.len() == 29 && stops.contains("Play") && stops.contains("Play One")
 }

@@ -2,8 +2,8 @@
 /// `screen.blood` shows. The pictures go by the film's clock, each at the refresh that `pace.blood` gives it.
 namespace peebee.native
 
-/// 128 MB of film. It takes memory only as far as it is used.
-const BLOCKS: u64 = 2048
+/// 224 MB of film. It takes memory only as far as it is used.
+const BLOCKS: u64 = 3584
 /// A film in pieces ends when it has come so near to the length in its list.
 const NEARLY_OVER: i64 = 150_000
 /// A gap shorter than this isn't worth a word on the screen.
@@ -104,6 +104,7 @@ fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, sound: i64, o
             return
         }
         f.core.shape.ahead = .None
+        f.core.shape.reach = peebee.film.FAR
         f.seek(at, 0.0, line)
         return
     }
@@ -136,7 +137,10 @@ fn Own.wait(mut f: Own) needs { std.sys.Clock } {
 fn Own.stop(mut f: Own, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, peebee.film.JointHost, ui.WindowHost } {
     f.supply.stop(line)
     f.drop_wake()
-    if f.joint != 0 { peebee.film.JointHost.stop(f.joint) }
+    if f.joint != 0 {
+        peebee.film.JointHost.stop(f.joint)
+        peebee.film.JointHost.clear(f.joint)
+    }
     f.opened = false
     f.on = false
     f.hidden = false
@@ -497,6 +501,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         if f.sound >= 0 { f.core.choose(.Some(f.sound.to_u64()), f.at) }
         if f.hidden {
             f.core.shape.ahead = .Some(HIDDEN)
+            f.core.shape.reach = peebee.film.NEAR
             f.core.peek(f.at, .Exact)
         } else { f.jump(f.at, .Exact, line) }
         if f.hls { f.supply.start(orders) }
@@ -581,12 +586,12 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         let asked = f.supply.ordered
         f.supply.watched = f.place(std.sys.Clock.now())
         f.supply.order(mut f.core, orders, line)
-        if f.hidden && f.supply.keep && f.core.state == .Ready {
+        if f.hidden && f.core.state == .Ready {
             // The first picture is there. Ten seconds more, and it can go on until the server answers.
             if f.core.shape.ahead is .Some(_) {
                 f.core.shape.ahead = .None
                 busy = true
-            } else if f.supply.rests() {
+            } else if f.supply.keep && f.supply.rests() {
                 f.supply.kept(orders)
                 news.push(.Laid)
             }

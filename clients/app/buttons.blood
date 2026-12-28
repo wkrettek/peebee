@@ -21,7 +21,7 @@ fn danger_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
 
 /// The button alone takes presses and focus, and keeps the full name and state for screen readers.
 /// On Linux a button which fills its place can leave its words in the corner. Center them separately.
-fn action_face(mut v: ui.View<Msg>, key: str, label: str, words: str, says: str, w: ui.Sizing, h: f32, tone: ButtonTone, move msg: Msg, mark: u32 = 0, web: bool = false) {
+fn action_face(mut v: ui.View<Msg>, key: str, label: str, words: str, says: str, w: ui.Sizing, h: f32, tone: ButtonTone, move msg: Msg, mark: u32 = 0, web: bool = false, plays: Option<Plays> = .None) {
     let t = look()
     let (face, ink, font) = match tone {
         .Play => (paint(STRAWBERRY), paint(0xffffff), WATCH_FONT)
@@ -54,6 +54,7 @@ fn action_face(mut v: ui.View<Msg>, key: str, label: str, words: str, says: str,
     let title = tone == .Chosen && msg is .Open(_)
     v.stack(key, ui.Box { w, h: .Fixed(height) }) { mut v =>
         v.button_box("open", label, .Fill, .Fill, style, move msg)
+        if plays is .Some(p) { hears(p, mut v) }
         if !says.is_empty() { v.describe(0, says) }
         if title && !lines.is_empty() {
             v.text_box("whole", words, .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()) }))
