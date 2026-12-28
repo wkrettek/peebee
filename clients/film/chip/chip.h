@@ -171,11 +171,54 @@ static int confine_chip(void) {
         CHIP_NO(socket), CHIP_NO(connect), CHIP_NO(bind), CHIP_NO(listen), CHIP_NO(accept), CHIP_NO(accept4), CHIP_NO(sendmsg), CHIP_NO(sendmmsg),
         /* These do what is forbidden here without asking. */
         CHIP_NO(io_uring_setup), CHIP_NO(io_uring_enter), CHIP_NO(io_uring_register),
-        CHIP_NO(creat), CHIP_NO(openat2), CHIP_NO(open_by_handle_at), CHIP_NO(truncate), CHIP_NO(rename), CHIP_NO(renameat), CHIP_NO(renameat2),
-        CHIP_NO(unlink), CHIP_NO(unlinkat), CHIP_NO(rmdir), CHIP_NO(mkdir), CHIP_NO(mkdirat), CHIP_NO(mknod), CHIP_NO(mknodat), CHIP_NO(link), CHIP_NO(linkat),
-        CHIP_NO(symlink), CHIP_NO(symlinkat), CHIP_NO(chmod), CHIP_NO(fchmod), CHIP_NO(fchmodat), CHIP_NO(chown), CHIP_NO(fchown), CHIP_NO(lchown), CHIP_NO(fchownat),
+        CHIP_NO(openat2), CHIP_NO(open_by_handle_at), CHIP_NO(truncate), CHIP_NO(renameat), CHIP_NO(renameat2),
+        CHIP_NO(unlinkat), CHIP_NO(mkdirat), CHIP_NO(mknodat), CHIP_NO(linkat), CHIP_NO(symlinkat),
+        CHIP_NO(fchmod), CHIP_NO(fchmodat), CHIP_NO(fchown), CHIP_NO(fchownat),
         CHIP_NO(setxattr), CHIP_NO(lsetxattr), CHIP_NO(fsetxattr), CHIP_NO(removexattr), CHIP_NO(lremovexattr), CHIP_NO(fremovexattr), CHIP_NO(utimensat),
-        CHIP_NO(utime), CHIP_NO(utimes), CHIP_NO(futimesat), CHIP_NO(fchmodat2), CHIP_NO(setxattrat), CHIP_NO(removexattrat), CHIP_NO(file_setattr),
+        CHIP_NO(fchmodat2), CHIP_NO(setxattrat), CHIP_NO(removexattrat), CHIP_NO(file_setattr),
+        /* Legacy syscalls present on x86_64 but omitted on aarch64. */
+#ifdef SYS_creat
+        CHIP_NO(creat),
+#endif
+#ifdef SYS_rename
+        CHIP_NO(rename),
+#endif
+#ifdef SYS_unlink
+        CHIP_NO(unlink),
+#endif
+#ifdef SYS_rmdir
+        CHIP_NO(rmdir),
+#endif
+#ifdef SYS_mkdir
+        CHIP_NO(mkdir),
+#endif
+#ifdef SYS_mknod
+        CHIP_NO(mknod),
+#endif
+#ifdef SYS_link
+        CHIP_NO(link),
+#endif
+#ifdef SYS_symlink
+        CHIP_NO(symlink),
+#endif
+#ifdef SYS_chmod
+        CHIP_NO(chmod),
+#endif
+#ifdef SYS_chown
+        CHIP_NO(chown),
+#endif
+#ifdef SYS_lchown
+        CHIP_NO(lchown),
+#endif
+#ifdef SYS_utime
+        CHIP_NO(utime),
+#endif
+#ifdef SYS_utimes
+        CHIP_NO(utimes),
+#endif
+#ifdef SYS_futimesat
+        CHIP_NO(futimesat),
+#endif
         /* Other programs of the same person. */
         CHIP_NO(kill), CHIP_NO(tkill), CHIP_NO(rt_sigqueueinfo), CHIP_NO(rt_tgsigqueueinfo), CHIP_NO(pidfd_open), CHIP_NO(pidfd_send_signal),
         CHIP_NO(mount), CHIP_NO(umount2), CHIP_NO(unshare), CHIP_NO(setns), CHIP_NO(chroot), CHIP_NO(pivot_root), CHIP_NO(bpf), CHIP_NO(perf_event_open),
@@ -188,8 +231,10 @@ static int confine_chip(void) {
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_tgkill, 0, 4), BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned)getpid(), 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW), CHIP_DENY,
         CHIP_READS(openat, 2),
+#ifdef SYS_open
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
         CHIP_READS(open, 1),
+#endif
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
     };
     struct sock_fprog program = { sizeof rules / sizeof rules[0], (struct sock_filter *)rules };

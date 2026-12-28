@@ -77,7 +77,7 @@ fn Own.note(f: Own, what: str) needs { std.sys.Clock, std.sys.Stdio } { if f.tra
 
 fn micros(s: f64) -> i64 { if s > 0.0 && s < 3600000.0 { (s * 1000000.0).to_i64() } else { 0 } }
 
-/// Starts the embedded sandboxed decoder, or an override path from the environment for fault-injection tests.
+/// Starts the embedded sandboxed decoder. Test-only overrides: PEEBEE_DECODER / PEEBEE_DECODER_CHIP.
 priv fn start_decoder(joint: u64, chip: bool, room: u64, frames: u64) -> i64 needs { std.sys.Env, peebee.film.JointHost } {
     let custom = std.sys.Env.var(if chip { "PEEBEE_DECODER_CHIP" } else { "PEEBEE_DECODER" }) ?? ""
     if !custom.is_empty() {

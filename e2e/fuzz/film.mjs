@@ -1,7 +1,7 @@
 // The core of the Linux player without a window: random jumps, blocks that come late and in any order, helpers that are killed.
 //   e2e/run.sh film [--for SECONDS] [--seed N] [--min-jumps-per-film N] [--strict-helper]
 // A stand-in helper draws the number that it finds in the film's own bytes, and every picture is looked at (clients/tryout).
-// If clients/film/build.sh was run, the real helper has to do the same with films of several kinds.
+// If clients/build.sh native was run, the real helper has to do the same with films of several kinds.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -106,7 +106,7 @@ try {
   go('--seed 349 --blocks 4 --kill 1 --to 0', 20)
   for (const k of KEPT) go(k, 2000)
   if (existsSync(REAL)) for (const [name, args] of Object.entries(FILMS)) { make(name, args); const n = bad; go('--seed 1 --blocks 16', 300, films.at(-1)); if (!/damaged/.test(name)) { const said = last; go('--seed 2 --blocks 16 --follow 60', 40, films.at(-1)); last = said } if (bad === n && +/(\d+) blocks/.exec(last)[1] > 400) { bad++; console.log(`${name} reads too much: ${last}`) } else if (bad === n) console.log(`${name.padEnd(12)} ${last.replace(/^.*?helpers, /, '').replace(/ for 10 jumps.*/, ' for 10 jumps')}`) }
-  else console.log('without the real helper: clients/film/build.sh makes it')
+  else console.log('without the real helper: clients/build.sh native makes it')
   if (films.length) {
     // Keep the precise open-GOP seek that used to land on a picture shown too late.
     go('--to 35252535 --blocks 16', 1, join(dir, 'open.mp4'))

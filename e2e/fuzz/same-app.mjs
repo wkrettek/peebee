@@ -18,7 +18,7 @@ const { PASS, readyServer, sleep } = await import('../lib.mjs'), { Person } = aw
 const args = process.argv.slice(2).filter(a => a !== '--verbose'), verbose = process.argv.includes('--verbose'), at = args.indexOf('--rounds'), rounds = at < 0 ? 2 : +args.splice(at, 2)[1], build = join(import.meta.dirname, '../../build'), from = process.env.FROM ?? '.'
 const programs = [args[0], args[1] ?? join(build, 'peebee-client')].map(p => p && resolve(from, p))
 for (const p of programs) if (!p || !existsSync(p)) { console.error('say which programs: e2e/run.sh same-app OLD [NEW]'); process.exit(2) }
-// The helper has to lie beside the app.
+// Compares peebee-client builds (pre-consolidation peebee-native builds with sidecar helpers are not supported).
 const copies = programs.map((p, i) => { const c = join(build, `same-app-${process.pid}-${i}`); copyFileSync(p, c); return c })
 
 const { server, admin } = await readyServer(), known = new Set([admin.userId])

@@ -93,5 +93,9 @@ if ldd "$work/decoder" 2>&1 | grep -Eq 'libva|libdrm'; then
 fi
 [ "$strip_out" = 0 ] || strip "$work/decoder"
 mv -f "$work/decoder" "$output"
+if [ "$output" = clients/native/.decoder.elf ]; then
+    hash=$(sha256sum "$output" | cut -d" " -f1)
+    printf '#define PEEBEE_DECODER_SHA256 "%s"\n' "$hash" > clients/native/.decoder_hash.h
+fi
 mkdir -p build/film-notices
 cp "$prefix/notices/"* build/film-notices/

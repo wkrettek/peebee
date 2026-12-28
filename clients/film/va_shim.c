@@ -47,6 +47,9 @@ static VAStatus (*p_vaExportSurfaceHandle)(VADisplay, VASurfaceID, uint32_t, uin
 static VAStatus (*p_vaGetImage)(VADisplay, VASurfaceID, int, int, unsigned int, unsigned int, VAImageID);
 static VAStatus (*p_vaInitialize)(VADisplay, int *, int *);
 static VAStatus (*p_vaMapBuffer)(VADisplay, VABufferID, void **);
+#if VA_CHECK_VERSION(1, 21, 0)
+static VAStatus (*p_vaMapBuffer2)(VADisplay, VABufferID, void **, uint32_t);
+#endif
 static int (*p_vaMaxNumImageFormats)(VADisplay);
 static int (*p_vaMaxNumProfiles)(VADisplay);
 static VAStatus (*p_vaPutImage)(VADisplay, VASurfaceID, VAImageID, int, int, unsigned int, unsigned int, int, int, unsigned int, unsigned int);
@@ -111,6 +114,9 @@ int peebee_va_load(void) {
     LOAD_SYM(h_va, vaGetImage);
     LOAD_SYM(h_va, vaInitialize);
     LOAD_SYM(h_va, vaMapBuffer);
+#if VA_CHECK_VERSION(1, 21, 0)
+    LOAD_SYM(h_va, vaMapBuffer2);
+#endif
     LOAD_SYM(h_va, vaMaxNumImageFormats);
     LOAD_SYM(h_va, vaMaxNumProfiles);
     LOAD_SYM(h_va, vaPutImage);
@@ -204,6 +210,13 @@ VAStatus vaInitialize(VADisplay d, int *maj, int *min) {
 VAStatus vaMapBuffer(VADisplay d, VABufferID b, void **pbuf) {
     return p_vaMapBuffer ? p_vaMapBuffer(d, b, pbuf) : (VAStatus)VA_STATUS_ERROR_UNKNOWN;
 }
+#if VA_CHECK_VERSION(1, 21, 0)
+VAStatus vaMapBuffer2(VADisplay d, VABufferID b, void **pbuf, uint32_t flags) {
+    if (p_vaMapBuffer2) return p_vaMapBuffer2(d, b, pbuf, flags);
+    (void)flags;
+    return p_vaMapBuffer ? p_vaMapBuffer(d, b, pbuf) : (VAStatus)VA_STATUS_ERROR_UNKNOWN;
+}
+#endif
 int vaMaxNumImageFormats(VADisplay d) {
     return p_vaMaxNumImageFormats ? p_vaMaxNumImageFormats(d) : 0;
 }

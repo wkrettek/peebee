@@ -316,7 +316,7 @@ the picture. The folder is emptied when it holds more than 10,000. `perf/native.
 ### The headless player night
 
 In a dedicated Linux checkout, set up the clients, source the tools environment and run
-`clients/film/build.sh` and `clients/film/build.sh --ubsan`. Run `tools/night-player.sh` for two
+`clients/build.sh native` and `clients/film/build.sh --ubsan`. Run `tools/night-player.sh` for two
 film passes, one with each helper, followed by the full codec zoo, the shared buffer model and
 source tests. The runner uses up to two available CPUs and keeps a log for each suite, including
 after a failure. Each film pass has a 900-second budget followed by top-ups to 5,000 random seeks
