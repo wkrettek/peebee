@@ -19,7 +19,11 @@ dav=1.5.5
 dav_sha=ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
 mkdir -p "$tools/dl" build
 tools=$(cd "$tools" && pwd)
-work=$(mktemp -d "$tools/film.XXXXXXXX")
+# FFmpeg splits pkg-config flags on spaces, including those in the dav1d path.
+case "$tools" in
+    *' '*) work=$(mktemp -d /tmp/peebee-film.XXXXXXXX) ;;
+    *) work=$(mktemp -d "$tools/film.XXXXXXXX") ;;
+esac
 trap 'rm -rf "$work"' EXIT
 jobs=${JOBS:-2}
 atomic=-latomic
