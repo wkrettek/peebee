@@ -1045,7 +1045,7 @@ scenario('APP-17 a poster is shown when there is one', async () => {
 scenario('APP-18 Back and Escape return to the previous screen', async () => {
   await home(); await film('Red Tide'); await app.click('Back', 'button'); await app.see('Deep Trench', { role: 'button' })
   await app.click('Deep Trench', 'button'); await app.see('Play', { role: 'button' }); await app.key('escape'); await app.see('Red Tide', { role: 'button' })
-  await app.key('escape'); await app.see('Shows', { role: 'button' })
+  await app.key('escape'); await app.see('Home', { role: 'heading' }); await app.see('Shows', { role: 'button' })
   await film('Red Tide'); await app.click('Home', 'button'); await app.see('Home', { role: 'heading' })
 })
 
