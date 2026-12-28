@@ -122,7 +122,9 @@ final class PeebeeTests: XCTestCase {
         tap("Play")
         see("Pause", 30)
         try checkSigns()
-        tap("Pause")
+        // Pause is already visible. A second wait can outlast the controls.
+        thing("Pause").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        see("Play")
         see("Speed")
         tap("Full screen")
         see("Leave full screen")

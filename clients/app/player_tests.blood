@@ -257,6 +257,31 @@ test "picture subtitles switch at the current time and only after decoding succe
     assert !a.player.direct && a.player.going && a.player.at == 4.0 && on_now(a) == "Pictures"
 }
 
+test "iOS keeps the current picture, sound and clock while switching streams" {
+    let a = watching(42.0, STREAM)
+    a.host.stages = true
+    a.host.overlays = true
+    a.player.tongue = 1
+    a.hear(.Media { now: .Paused, at: 42.0 })
+    heard(mut a)
+    press(mut a, .Sound(2))
+    let (id, _, _, _, body) = request(mut a)
+    assert body.contains("\"AudioStreamIndex\":2,")
+    assert a.player.started && !a.player.waiting && a.player.tongue == 1
+    a.hear(.Reply { id, status: 200, body: STREAM })
+    assert a.take().any({ d => d is .Stage { hls: true, .. } })
+    a.hear(.Staged { ok: true })
+    assert a.player.tongue == 2 && !a.player.going && a.player.at == 42.0
+    a.hear(.Media { now: .Playing, at: 43.0 })
+    heard(mut a)
+    press(mut a, .Quality(1000000))
+    let (again, _, _, _, query) = request(mut a)
+    assert query.contains("\"MaxStreamingBitrate\":1000000,")
+    a.hear(.Media { now: .Playing, at: 44.0 })
+    a.hear(.Reply { id: again, status: 500, body: "" })
+    assert a.player.at == 44.0 && !a.player.waiting && a.likes.quality == 0 && a.player.tongue == 2
+}
+
 test "simultaneous subtitle layers show each line once and keep their own end times" {
     let a = watching(0.0, FILE)
     let body = "WEBVTT\n\n"

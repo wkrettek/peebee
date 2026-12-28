@@ -49,7 +49,8 @@ fn App.start_alone(mut a: App) {
 
 /// The next film on Home whose start isn't kept yet. One after the other, and only while nothing else goes on.
 fn App.lay_next(mut a: App) {
-    if !a.host.readies || !(a.screen() is .Home) || a.player.open || a.is_old("resume") || a.is_old("next") || !a.ready.is_empty() || a.waiting.any({ w => w.want is .Readied { .. } }) { return }
+    // Mobile prepares the open page without downloading a shelf of video.
+    if !a.host.readies || a.host.overlays || !(a.screen() is .Home) || a.player.open || a.is_old("resume") || a.is_old("next") || !a.ready.is_empty() || a.waiting.any({ w => w.want is .Readied { .. } }) { return }
     let all = a.going_on()
     for n in 0..std.num.min(all.len(), LAID) {
         let i = all[n]

@@ -71,7 +71,7 @@ final class Host {
             "server": "", "client": "Peebee iOS", "device": UIDevice.current.name, "device_id": Keep.device(),
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
             "saved": Keep.saved(), "kept": Keep.kept(), "can": text(Film.abilities()), "overlays": true, "under": true,
-            "windowed": true, "quick": true,
+            "windowed": true, "quick": true, "readies": true, "stages": true,
         ]
         give(app_start, start)
         if let page { safeArea(page.view.safeAreaInsets) }
@@ -157,6 +157,10 @@ final class Host {
         case "Keep": Keep.keep(d["text"] as? String ?? "")
         case "Picture": picture(url, whole: d["whole"] as? Bool ?? false)
         case "Drop": if let id = d["id"] as? NSNumber { pictures[id.uint32Value] = nil }
+        case "Ready": film.prepare(url, at: at, hls: d["hls"] as? Bool ?? false)
+        case "Unready": film.unprepare()
+        case "Stage": film.stage(url)
+        case "Unstage": film.unstage()
         case "Play": film.play(url, at: at, going: d["going"] as? Bool ?? true)
         case "FullScreen": page?.setFullScreen(d["on"] as? Bool ?? false)
         case "Speed": film.setSpeed(d["rate"] as? Float ?? 1)
