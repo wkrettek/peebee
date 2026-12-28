@@ -1,0 +1,62 @@
+namespace peebee.app
+
+/// Keep upper signs separate from dialogue. Converting to WebVTT loses the alignment.
+fn read_ass(body: str) -> Vec<Cue> {
+    let cues: Vec<Cue> = []
+    let high: Vec<str> = []
+    let legacy = false
+    let alignment: u64 = 18
+    let height = 288.0
+    for raw in body.split("\n") {
+        let line = raw.trim()
+        if line == "[V4 Styles]" || line == "[V4+ Styles]" {
+            legacy = line == "[V4 Styles]"
+            alignment = if legacy { 12 } else { 18 }
+        } else if (try line.strip_prefix("PlayResY:")) is .Ok(y) {
+            height = std.num.parse_f64(y.trim()) ?? height
+        } else if (try line.strip_prefix("Format:")) is .Ok(format) {
+            let keys = format.split(",")
+            for i in 0..keys.len() { if keys[i].trim() == "Alignment" { alignment = i } }
+        } else if (try line.strip_prefix("Style:")) is .Ok(style) {
+            let values = style.split(",")
+            if alignment < values.len() && above(values[alignment].trim(), legacy) { high.push(values[0].trim()) }
+        } else if (try line.strip_prefix("Dialogue:")) is .Ok(event) {
+            let fields = event.split(",")
+            if fields.len() < 10 { continue }
+            let from = vtt_time(fields[1].trim()) ?? continue
+            let to = vtt_time(fields[2].trim()) ?? continue
+            if to <= from { continue }
+            let text = std.text.join(fields[9..fields.len()].to_vec(), ",")
+            let (words, top) = ass_words(text, high.contains(fields[3].trim()), height)
+            if !words.is_empty() { cues.push(Cue { from, to, words, top }) }
+        }
+    }
+    cues
+}
+
+fn above(n: str, legacy: bool) -> bool {
+    if legacy { n == "5" || n == "6" || n == "7" } else { n == "7" || n == "8" || n == "9" }
+}
+
+fn ass_words(text: str, upper: bool, height: f64) -> (str, bool) {
+    let top = upper
+    let position: Option<f64> = .None
+    let drawing = false
+    let words = ""
+    for part in text.split("{") {
+        if (try part.find("}")) is .Ok(end) {
+            for tag in part[..end].clone().split("\\") {
+                if (try tag.strip_prefix("an")) is .Ok(n) { top = above(n, false) }
+                else if (try tag.strip_prefix("a")) is .Ok(n) && (try std.num.parse_f64(n)).is_ok() { top = above(n, true) }
+                if (try tag.strip_prefix("pos(")) is .Ok(pair) {
+                    let xy = pair.split(",")
+                    if xy.len() == 2 && (try std.num.parse_f64(xy[1].replace(")", "").trim())) is .Ok(y) { position = .Some(y) }
+                }
+                if (try tag.strip_prefix("p")) is .Ok(n) && (try std.num.parse_f64(n)) is .Ok(scale) { drawing = scale > 0.0 }
+            }
+            if !drawing { words.push(part[end + 1..part.len()]) }
+        } else if !drawing { words.push(part) }
+    }
+    let clean = words.replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ").trim()
+    (clean, if position is .Some(y) { y < height / 2.0 } else { top })
+}
