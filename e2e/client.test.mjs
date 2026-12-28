@@ -880,7 +880,11 @@ scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
     assert.equal((await api.post(`/Items/${Id}`, { ...original, Overview: plot, People: [{ Name: 'Mira Lane', Type: 'Actor', Role: 'Keeper' }], Genres: ['Mystery'], GenreItems: [{ Name: 'Mystery' }] })).status, 204)
     await home(); await film('Long Drift')
     await app.see('Play', { role: 'button' })
-    // Check the first frame with the plot, before another input can correct the line breaks.
+    const more = await app.see('Show more', { role: 'button' })
+    assert.ok(more.y > (await app.see('Long Drift', { role: 'heading' })).y)
+    await app.click('Show more', 'button'); await app.key('end'); await app.see('Show less', { role: 'button' })
+    await app.see('Mira Lane'); await app.see('Keeper')
+    // Check the expanded plot before another input can correct the line breaks.
     const lines = await until('the first lines of the plot', async () => {
       const text = (await app.controls()).filter(c => c.name.length > 20 && c.name !== plot && plot.includes(c.name))
       return text.length && text
@@ -890,6 +894,7 @@ scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
     assert.ok(lines.length > 3); lines.slice(1).forEach((next, n) => { const l = lines[n]; assert.ok(l.w * (1 + (next.name.split(' ')[0].length + 1) / l.name.length) > most - 16, `"${l.name}" ends early`) })
     await until('the plot, genre and cast', async () => { const words = (await app.text()).join(' '); return words.includes(plot) && words.includes('Mystery') && words.includes('Mira Lane') }, 5000)
   } finally { await api.post(`/Items/${Id}`, original) }
+  await app.click('Show less', 'button'); await app.key('home')
   for (const b of ['Play', 'Mark watched', 'Favourite', 'Back']) await app.see(b, { role: 'button' })
   assert.match((await app.text()).join('\n'), /\b2010\b[\s\S]*\b7 min\b/)
   assert.ok(!(await app.buttons()).some(b => b.startsWith('Resume')))
@@ -953,17 +958,23 @@ scenario('APP-16 a show lists its seasons and episodes', async () => {
   assert.equal((await api.post(`/Items/${Id}/Images/Primary`, readFileSync(join(MEDIA, 'movies/Red Tide (2019)/poster.jpg')).toString('base64'), { raw: true, headers: { 'Content-Type': 'image/jpeg' } })).status, 204)
   // High enough for all of them.
   await app.resize(1000, 1060); await home(); await library('Shows'); await app.click('Fin Tales', 'button')
-  const ys = []; for (const [n, role] of [['Season 1', 'heading'], ['Fin Tales S01E01', 'button'], ['Fin Tales S01E02', 'button'], ['Season 2', 'heading'], ['Fin Tales S02E01', 'button']]) ys.push((await app.see(n, { role })).y)
-  assert.deepEqual(ys, ys.toSorted((a, b) => a - b))
-  const watched = await app.see('Watched'), length = (await app.controls()).filter(c => /^\d+ min$/.test(c.name)); assert.ok(watched.y > ys[1] && watched.y < ys[2]); assert.equal(length.length, 3)
+  await app.see('Fin Tales S02E01', { role: 'button' })
+  // Compare the two columns in the same frame, even as the row settles.
+  const controls = await app.controls(), at = name => controls.find(c => c.name === name)
+  const first = at('Fin Tales S01E01'), second = controls.find(c => c.name === 'Fin Tales S01E02' && c.role === 'button')
+  assert.ok(at('Season 1').y < first.y && first.y === second.y && first.x + first.w <= second.x)
+  assert.ok(at('Watched').y > first.y && at('Watched').y < at('Season 2').y)
+  assert.ok(at('Season 2').y < at('Fin Tales S02E01').y)
+  assert.equal(controls.filter(c => /^\d+ min$/.test(c.name)).length, 3)
   await until('its picture', async () => door.log.slice(pictures).some(l => l.includes(`/Items/${Id}/Images/Primary`)), 5000)
   await api.del(`/UserPlayedItems/${Id}?userId=${api.userId}`); await api.del(`/Items/${Id}/Images/Primary`)
   await app.click('Fin Tales S01E02', 'button'); await app.see('Mark watched', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
   const homeIcon = await app.see('Home', { role: 'button' })
   assert.ok(homeIcon.x + homeIcon.w <= (await app.see('Back', { role: 'button' })).x)
-  const show = await app.see('Fin Tales', { role: 'button' })
-  assert.ok(show.y + show.h <= (await app.see('Season 1 · Episode 2')).y)
-  await app.click('Fin Tales', 'button'); await app.see('Season 1', { role: 'heading' })
+  const links = (await app.controls()).filter(c => c.name === 'Fin Tales' && c.role === 'button')
+  const show = links.at(-1)
+  assert.ok(links.length === 2 && show.y + show.h <= (await app.see('Season 1 · Episode 2')).y)
+  await app.clickAt(show.x + show.w / 2, show.y + show.h / 2); await app.see('Season 1', { role: 'heading' })
   await app.click('Back', 'button'); await app.see('Shows', { role: 'heading' })
 })
 scenario('APP-10 APP-12207 going on with a show', async () => {
@@ -2296,7 +2307,13 @@ scenario('APP-33 the Tab key reaches all of a long list, and Back returns to whe
     await app.key('tab'); const c = await until(`the focus on Film ${i}`, async () => { const c = await focused(); return c?.name === `Film ${i}` && c }, 3000), { height } = await app.size()
     assert.ok(c.y + c.h / 2 > 0 && c.y + c.h / 2 < height, `Film ${i} is at ${c.y}, in a window ${height} high`)
   }
-  await app.key('enter'); await app.see('Play', { role: 'button' }); await app.key('escape')
+  const before = await focused()
+  await app.key('enter')
+  await until('the last thumbnail with its play button below it', async () => {
+    const row = await app.controls(), film = row.find(c => c.name === 'Film 45' && c.role === 'button'), play = row.find(c => c.name === 'Play')
+    return film && play && film.y < before.y && film.h >= before.h - 1 && film.y + film.h < play.y && play.h >= 44
+  }, 5000)
+  await app.key('escape')
   await until('the focus back on Film 45', async () => (await focused())?.name === 'Film 45', 5000)
   // Back up again, past what was let go of on the way down.
   for (let i = 44; i >= 1; i--) { await app.key('shift+tab'); await until(`the focus on Film ${i}`, async () => (await focused())?.name === `Film ${i}`, 3000) }

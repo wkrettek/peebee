@@ -225,7 +225,7 @@ final class Host {
                 if let image {
                     lastPicture += 1
                     // The same picture marked &wide is a card on Home.
-                    pictures[lastPicture] = (image, url.contains("/Images/Backdrop/") && !url.contains("&wide"), url.contains("/UserImage?"))
+                    pictures[lastPicture] = (image, url.contains("/Images/Backdrop/") && !url.contains("&wide"), url.contains("/UserImage?") || url.contains("&cast&"))
                 }
                 hear(["Picture": ["url": url, "id": image == nil ? 0 : lastPicture]])
             }
@@ -235,7 +235,8 @@ final class Host {
             let ok = (reply as? HTTPURLResponse)?.statusCode == 200
             // Decoded and made small here, so that scrolling never waits for it.
             let image = ok ? data.flatMap(UIImage.init) : nil
-            answer(whole ? image?.preparingForDisplay() : image?.preparingThumbnail(of: CGSize(width: 480, height: 720)))
+            let size = url.contains("/Images/Backdrop/") || url.contains("&wide") ? CGSize(width: 1920, height: 1080) : CGSize(width: 480, height: 720)
+            answer(whole ? image?.preparingForDisplay() : image?.preparingThumbnail(of: size))
         }.resume()
     }
 

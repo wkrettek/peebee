@@ -17,7 +17,7 @@ fn content(a: App, mut v: ui.View<Msg>) {
     if a.reports() { v.key(.F { n: 8 }, ui.Mods {}, .WriteReport) }
     if a.password.open { return password_form(a, t, page, mut v) }
     if !a.report.open { list_keys(a, mut v) }
-    match a.screen() {
+    match a.browsing() {
         .SignIn => sign_in(a, t, page, mut v)
         .Home => home(a, t, page, mut v)
         .Welcome => welcome(a, t, page, mut v)

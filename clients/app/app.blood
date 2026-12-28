@@ -350,6 +350,8 @@ pub enum Msg {
     Arrive { trip: u64, tries: u64 }
     /// Opens the page of an item.
     Show(str)
+    Card { id: str, grid: ui.Id, index: u64 }
+    MoreDetails, Reveal(u64), Season { first: u64, start: u64, last: u64 }
     /// Takes a film along, tries again, or removes it from this device.
     TakeAlong(str), CarryOn(str), LeaveBehind(str)
     /// How many bits a second films may take from now on that are taken along, or 0 for the files as they are.
@@ -429,6 +431,8 @@ pub struct App {
     music: bool = false
     /// The screens behind the current one, which is last.
     pub screens: Vec<Screen> = []
+    panel: Panel = Panel {}, compact_page: bool = false
+    reveal: u64 = 0, scrolling: bool = false
     password: PasswordForm = PasswordForm {}
     servers: ServerMenu = ServerMenu {}
     pub server: ui.TextField = ui.TextField {}
@@ -870,6 +874,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.invite = Invite {}
     a.report = Complaint {}
     a.ours = false
+    a.panel = Panel {}
     a.resume_from = 0
     a.to_end = false
     a.first = false
@@ -1218,7 +1223,7 @@ fn App.come_back(mut a: App) {
 }
 
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    a.moved = true
+    if !(msg is .Reveal(_)) { a.moved = true }
     a.refocus = ui.Id.none()
     // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
     let touch = if msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Qualities | .Quality(_) | .Mute | .Volume { .. } | .Faster(_) | .Speeds | .FullScreen | .NextEpisode | .Back {
@@ -1228,6 +1233,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         a.player.waking = msg is .Drag { .. } || msg is .Volume { done: false, .. }
         return move cmds
     }
+    if a.inline_open() && msg is .Open(_) | .OpenSettings | .MoreLatest | .Search(_) | .StopSearching | .Choices(_) | .Card { .. } {
+        a.fold_panel()
+    }
+    let opening = msg is .Card { .. } | .Show(_) | .MoreDetails | .Back
     match move msg {
         .SwitchServer => if a.asks_server() { a.open_servers() }
         .Back if a.report.open => a.close_report()
@@ -1270,7 +1279,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .CreateAccount => if a.screen() is .Welcome { a.create_account() }
         .NewLibrary => if a.me.admin && !(a.screen() is .AddLibrary) { a.new_library() }
-        .OpenSettings => if a.screen() is .Home { a.go(.Settings) }
+        .OpenSettings => if a.screen() is .Home | .Library { .. } { a.go(.Settings) }
         .OpenPeople => if a.me.admin && !(a.screen() is .People) { a.go(.People) }
         .OpenPlugins => if a.me.admin && !(a.screen() is .Plugins) { a.go(.Plugins) }
         .ChangePlugin { id, enable } => a.change_plugin(id, enable)
@@ -1424,6 +1433,21 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 cmds.after(std.time.millis(16), .Arrive { trip, tries: tries - 1 })
             }
         }
+        .Card { id, grid, index } => {
+            let depth = a.screens.len()
+            a.open_item(id)
+            if a.screen() is .Page { .. } {
+                a.panel = Panel { grid, index, depth }
+            }
+        }
+        .MoreDetails => a.panel.more = !a.panel.more
+        .Season { first, start, last } => {
+            let _ = a.panel.starts.insert(first, start)
+            let head = a.panel.id().child("season-$first").child("head")
+            if start == first { a.refocus = head.child("next").child("open") }
+            if start == last { a.refocus = head.child("prev").child("open") }
+        }
+        .Reveal(n) => if n == a.reveal { a.scrolling = true }
         .Show(id) => a.open_item(id)
         .PlayAll(id) => a.play_all(id)
         .Lists(id) => a.open_lists(id)
@@ -1511,6 +1535,12 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .FullScreen => a.fill_screen(!a.full)
     }
     if !a.refocus.is_none() { cmds.focus(a.refocus) }
+    if a.inline_open() && opening {
+        a.reveal += 1
+        a.scrolling = true
+        a.panel.last = .None
+        a.panel.steps = REVEAL_STEPS
+    }
     if a.turned_page() { cmds.after(std.time.millis(STAYS_MS), .Stayed { nth: a.pages }) }
     move cmds
 }

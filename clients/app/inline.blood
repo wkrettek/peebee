@@ -1,0 +1,223 @@
+/// A video keeps its own address and playback state while its details sit in the list.
+namespace peebee.app
+
+const REVEAL_STEPS: u64 = 14
+
+struct Panel {
+    grid: ui.Id = ui.Id.none(), index: u64 = 0, zone: u64 = 0, depth: u64 = 0
+    more: bool = false, starts: Map<u64, u64> = Map.new()
+    steps: u64 = 0, last: Option<f32> = .None
+}
+
+fn Panel.id(p: Panel) -> ui.Id { p.grid.child("details") }
+
+fn App.inline_open(a: App) -> bool {
+    !a.compact_page && a.panel.depth > 0 && a.panel.depth < a.screens.len() && a.screen() is .Page { .. }
+}
+
+fn App.browsing(a: App) -> Screen {
+    if a.inline_open() { a.screens[a.panel.depth - 1].clone() } else { a.screen() }
+}
+
+fn App.grid_details(a: App) -> bool {
+    a.browsing() is .Home || a.browsing() is .Library { id, .. } && a.library_root(id) == "home"
+}
+
+fn App.film_grid(a: App) -> ui.Id {
+    if a.browsing() is .Home { all_of_it() } else { a.list().child("films") }
+}
+
+fn App.fold_panel(mut a: App) {
+    while a.inline_open() {
+        let _ = a.screens.pop() ?? return
+        a.come_back()
+    }
+    a.refocus = ui.Id.none()
+    a.panel = Panel {}
+    a.note = ""
+    a.failed = []
+    a.lost = .None
+}
+
+/// Ease only the hidden part into view. Leave the selected row visible and yield to a manual scroll.
+fn App.reveal_panel(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    if !std.mem.take(mut a.scrolling) || !a.inline_open() || a.panel.steps == 0 { return false }
+    // Native can call follow before laying out the new card.
+    let first = a.panel.steps == REVEAL_STEPS
+    a.panel.steps -= 1
+    if a.panel.steps > 0 {
+        scene.later.push(ui.engine.Later<Msg> { due_ns: scene.now_ns + 16_000_000, msg: .Reveal(a.reveal) })
+    }
+    if first { return true }
+    let step = (a.panel.steps + 1).to_f32()
+    let list = a.list()
+    let top = scene.scroll_of(list)
+    if a.scroll_to.is_some() || a.panel.last is .Some(last) && (top - last).abs() > 1.0 { a.panel.steps = 0; return false }
+    let .Some(area) = scene.rect_of(list) else { return false }
+    let .Some(card) = scene.rect_of(a.panel.id()) else { return false }
+    let resume = a.panel.grid == in_rows().child("resume")
+    let row = if resume { a.panel.grid.child("cards") } else { a.panel.grid.index(a.panel.index / poster_grid(scene.vp().w).columns) }
+    let .Some(selected) = scene.rect_of(row) else { return false }
+    let hidden = card.y + card.h - area.y - area.h
+    let keep = selected.y - area.y
+    let by = std.num.max(0.0, std.num.min(hidden, keep))
+    let moved = scroll(mut scene, list, by * (2.0 * step - 1.0) / (step * step))
+    a.panel.last = .Some(scene.scroll_of(list))
+    if !moved { a.panel.steps = 0 }
+    moved
+}
+
+fn inline_details(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    let .Page { id } = a.screen() else { return }
+    let roomy = v.width() >= 720.0
+    let pad: f32 = if roomy { 18.0 } else { 12.0 }
+    let room = v.width() - 2.0 * (EDGE + pad)
+    let face = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: ROUND })
+    v.col("details", ui.Box { gap: 8.0, pad: ui.Insets.xy(pad, 12.0), style: face }) { mut v =>
+        let .Some(i) = a.item(id) else { quiet(mut v, "loading", "Loading…", t); return }
+        let wide = a.pictures.get_cloned(i.banner())
+        let art = !i.wide.is_empty()
+        let cover = if large_cover(v.width(), v.height()) { COVER_W } else { CARD_W }
+        let pic = if !roomy { 0.0 } else if art { std.num.min((room * 0.43).floor(), std.num.clamp(v.height() * 0.56, 360.0, 780.0)) } else if !i.poster.is_empty() || i.links_show() { cover } else { 0.0 }
+        let words = if pic > 0.0 { room - pic - 22.0 } else { room }
+        v.row("film", ui.Box { gap: 22.0 }) { mut v =>
+            v.col("text", ui.Box { w: .Fixed(words) }) { mut v =>
+                about_film(a, i, words, true, t, mut v)
+            }
+            if pic > 0.0 && !art { jacket(a, i, pic, t, mut v) }
+            if art && roomy {
+                let h = pic * 9.0 / 16.0
+                v.stack("banner", ui.Box { w: .Fixed(pic), h: .Fixed(h) }) { mut v =>
+                    if i.links_show() {
+                        let clear = v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()) })
+                        v.button_box("show", "Poster of ${i.series}", .Fill, .Fill, clear, show_link(a, i))
+                    }
+                    if wide is .Some(.Here(p)) { inline_picture(a, p, pic, h, ROUND, mut v) }
+                }
+            }
+        }
+        if i.credits is .Some(boxed) {
+            let c = boxed.view()
+            if !c.cast.is_empty() || !c.director.is_empty() || wrap(mut v, c.plot, ui.Font.sized(17.0, ui.FACE_REGULAR), words, 3).len() > 2 {
+                let words = if a.panel.more { "Show less" } else { "Show more" }
+                v.row("divider", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                    let line = v.style(ui.Style { bg: .Some(t.border) })
+                    v.rect("left", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
+                    action_face(mut v, "more", words, words, "", .Fixed(132.0), TALL, .Quiet, .MoreDetails, if a.panel.more { CHEVRON_UP } else { CHEVRON_DOWN }, a.host.overlays && !a.host.under)
+                    v.rect("right", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
+                }
+                if a.panel.more { cast_row(a, c, room, t, mut v) }
+            }
+        }
+        if i.kind == "Series" { seasons(a, i.id, room, t, mut v) }
+    }
+}
+
+fn inline_picture(a: App, id: u32, w: f32, h: f32, radius: f32, mut v: ui.View<Msg>) {
+    if a.host.overlays { v.surface("image", id, .Fixed(w), .Fixed(h)) }
+    else { v.image_styled("image", ui.Size { w, h }, ui.ImageId { raw: id }, v.style(ui.Style { radius })) }
+    v.decorative()
+}
+
+fn Item.banner(i: Item) -> str { if i.wide.is_empty() { "" } else { "${i.background()}&wide" } }
+
+fn cast_row(a: App, c: Credits, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let across = std.num.max(2u64, std.num.min(6u64, (room / 115.0).to_u64()))
+    let w = (room / across.to_f32()).floor()
+    let size = std.num.min(80.0, w - 12.0)
+    if !c.actors.is_empty() { season_heading(mut v, "cast", "Cast") }
+    for line in 0..(c.actors.len() + across - 1) / across {
+        v.row("cast-$line", ui.Box {}) { mut v =>
+            for n in line * across..std.num.min(c.actors.len(), (line + 1) * across) {
+                let actor = c.actors[n]
+                v.col_ix(n, ui.Box { w: .Fixed(w), align: .Center, gap: 5.0 }) { mut v =>
+                    if a.pictures.get_cloned(actor.picture) is .Some(.Here(id)) {
+                        inline_picture(a, id, size, size, size / 2.0, mut v)
+                    } else {
+                        let face = v.style(ui.Style { corners: .Circle, bg: .Some(paint(PLATE)) })
+                        v.col("initials", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: face }) { mut v =>
+                            let initials = ""
+                            for word in actor.name.split(" ") {
+                                if word.is_empty() { continue }
+                                let end: u64 = 1
+                                while !word.is_char_boundary(end) { end += 1 }
+                                let second = !initials.is_empty()
+                                initials.push(word[..end])
+                                if second { break }
+                            }
+                            say(mut v, "initials", initials, ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+                            v.decorative()
+                        }
+                    }
+                    let font = ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+                    let words = wrap(mut v, actor.name, font, w - 6.0, 2)
+                    for j in 0..words.len() { say(mut v, "name-$j", words[j], ui.Style { font, color: .Some(t.text) }) }
+                    if !actor.role.is_empty() { quiet(mut v, "role", wrap(mut v, actor.role, ui.Font.sized(13.0, ui.FACE_REGULAR), w - 6.0, 1)[0], t) }
+                }
+            }
+        }
+    }
+    if !c.director.is_empty() { quiet(mut v, "director", "Directed by   ${c.director}", t) }
+}
+
+struct SeasonRow { first: u64, start: u64, end: u64, last: u64, across: u64, width: f32 }
+
+fn Panel.seasons(p: Panel, all: Vec<Item>, room: f32) -> Vec<SeasonRow> {
+    let rows: Vec<SeasonRow> = []
+    let across = std.num.max(1u64, ((room + GAP) / (184.0 + GAP)).to_u64())
+    let w = std.num.min(285.0, ((room + GAP) / across.to_f32()).floor() - GAP)
+    let first: u64 = 0
+    while first < all.len() {
+        let stop = first + 1
+        while stop < all.len() && all[stop].season == all[first].season { stop += 1 }
+        let last = std.num.max(first, stop.saturating_sub(across))
+        let start = std.num.clamp(p.starts.get(first) ?? first, first, last)
+        rows.push(SeasonRow { first, start, end: std.num.min(start + across, stop), last, across, width: w })
+        first = stop
+    }
+    rows
+}
+
+fn seasons(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let .Some(s) = a.shelf("show/$id") else { return }
+    for r in a.panel.seasons(s.items, room) {
+        let first = r.first
+        let season = s.items[first].season
+        let name = if season.is_empty() { "Episodes" } else { season }
+        v.col("season-$first", ui.Box { gap: 8.0 }) { mut v =>
+            v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                season_heading(mut v, "title", name)
+                if first < r.last {
+                    v.space()
+                    carousel_button(mut v, "prev", "Previous episodes in $name", "‹", .Season { first, last: r.last, start: std.num.max(first, r.start.saturating_sub(r.across)) }, r.start > first)
+                    carousel_button(mut v, "next", "Next episodes in $name", "›", .Season { first, last: r.last, start: std.num.min(r.last, r.start + r.across) }, r.start < r.last)
+                }
+            }
+            v.row("cards", ui.Box { gap: GAP }) { mut v =>
+                for n in r.start..r.end {
+                    let e = s.items[n]
+                    v.col(e.id, ui.Box { w: .Fixed(r.width), gap: 5.0 }) { mut v =>
+                        v.col("thumbnail", ui.Box { h: .Fixed(r.width * 9.0 / 16.0 + 5.0) }) { mut v =>
+                            still(a, e, r.width, t, mut v)
+                        }
+                        let title = if e.number is .Some(num) { "$num. ${e.title}" } else { e.title.clone() }
+                        let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+                        v.stack("title", ui.Box { h: .Fixed(32.0) }) { mut v =>
+                            let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.border), radius: 5.0 })
+                            v.button_box("open", e.title, .Fill, .Fill, clear, .Show(e.id.clone()))
+                            v.col("label", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+                                say(mut v, "name", wrap(mut v, title, font, r.width, 1)[0], ui.Style { font, color: .Some(t.text) })
+                                v.decorative()
+                            }
+                        }
+                        v.row("facts", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                            if e.ticks > 0 { quiet(mut v, "duration", length(e.ticks), t) }
+                            if e.played { seen_mark(mut v, 16.0); quiet(mut v, "watched", "Watched", t) }
+                            else if e.position > 0 { quiet(mut v, "at", clock(e.position), t) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
