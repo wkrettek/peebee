@@ -23,6 +23,7 @@ fn App.keep_show(mut a: App, move tracks: ShowTracks) {
         let others = a.how.filter { k => !(a.item(k.item) is .Some(i) && i.show == tracks.show) }
         a.how = others
         a.laid.clear()
+        a.player.laid = false
     }
     a.likes.shows.retain { s => s.show != tracks.show }
     if a.likes.shows.len() >= SHOWS { let _ = try a.likes.shows.remove(0) }

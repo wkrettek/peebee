@@ -67,6 +67,17 @@ fn App.lay_next(mut a: App) {
         a.todo.push(.Only { urls })
     }
 }
+/// So long before the end of an episode the next one is got ready, in seconds.
+const COMING: f64 = 180.0
+/// Gets the next episode ready behind the one that is on, once somebody reaches for the controls or the end is near.
+fn App.lay_following(mut a: App) {
+    let next = a.player.next.clone()
+    // Not while a picture is missing, so that nothing slows it down.
+    if !a.host.readies || a.player.song || !a.player.started || a.player.waiting || a.player.laid || next.is_empty() { return }
+    a.player.laid = true
+    a.usual = Usual {}
+    a.ask_how(next)
+}
 fn place_of(i: Item) -> str { "${i.id} ${i.position}" }
 /// The host is done with the film that it was getting ready, or there is nothing to keep of it. One that is left before
 /// that has its turn again.

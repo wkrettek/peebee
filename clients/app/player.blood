@@ -151,6 +151,8 @@ pub struct Player {
     early: bool = false
     /// It plays by the answer from its page, which may be too old.
     prepared: bool = false
+    /// Whether the next episode was asked for, to get it ready.
+    laid: bool = false
     song: bool = false
     fps: f64 = 24.0, configured: bool = false
     /// Set when the server was asked not to send the file as it is.
@@ -336,7 +338,7 @@ fn App.turned_page(mut a: App) -> bool {
 /// The film that the host gets ready isn't wanted once its page is left, except for the film itself.
 fn App.tidy_ready(mut a: App) {
     if a.ready.is_empty() { return }
-    let stays = match a.screen() { .Page { id } => id == a.ready, .Player => a.player.item == a.ready, .Home => a.laying == a.ready, _ => false }
+    let stays = match a.screen() { .Page { id } => id == a.ready, .Player => a.player.item == a.ready || a.player.next == a.ready, .Home => a.laying == a.ready, _ => false }
     if stays { return }
     a.ready = ""
     a.prepared = .None
@@ -356,9 +358,10 @@ fn App.ask_how(mut a: App, id: str) {
     a.ask(.Readied { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":${a.screen() is .Page { .. }}${a.most()},\"DeviceProfile\":$can}")
 }
 fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
-    // On its page, or on Home when it is this one's turn.
+    // On its page, on Home when it is this one's turn, or behind the episode before it.
     let lays = a.screen() is .Home && a.laying == item
-    if !lays && !(a.screen() is .Page { id } && id == item) { return }
+    let follows = a.screen() is .Player && a.player.next == item
+    if !lays && !follows && !(a.screen() is .Page { id } && id == item) { return }
     let .Some(all) = v.get_view("MediaSources") else { return }
     let .Some(s) = all.at_view(0) else { return }
     if !truth(s, "SupportsDirectPlay") { return if lays { a.laid_one() } else { a.prepare(item, s, v) } }
@@ -369,7 +372,7 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     }
     a.remember_how(item, s)
     // The first button goes on from there, if there is such a place.
-    let from = if lays { a.laying_at.to_f64() / 10000000.0 } else if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
+    let from = if follows { 0.0 } else if lays { a.laying_at.to_f64() / 10000000.0 } else if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
     let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), number(s, "DefaultAudioStreamIndex")) } else { -1 }
     a.ready = item.clone()
     a.todo.push(.Ready { url: a.file_of(item, text(s, "Id")), at: from, sound, keep: lays || from > 0.0 })
@@ -443,6 +446,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     a.player.started = true
     a.player.tongue = tongue
     a.player.tongues = if small { [] } else { tongues_in(s) }
+    a.player.laid = false
     a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, sound: if a.player.direct { stream_of(a.player.tongues, a.player.tongue) } else { -1 } })
     a.ready = ""
     // After a film that had to be converted after all, they are here or on their way.
@@ -625,6 +629,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
             // Not before, so that nothing slows down the start.
             a.ask_previews()
             a.ask_next()
+            if a.player.length > 0.0 && at >= a.player.length - COMING { a.lay_following() }
         }
         .Paused => { a.player.stalls = Stalls {}; a.player.going = false }
         .Waiting => a.stalled()
@@ -1063,6 +1068,7 @@ fn App.cancel_change(mut a: App) {
     a.waiting.retain({ w => !(w.want is .Stream) })
     a.held.retain({ w => !(w.want is .Stream) })
     a.todo.push(.Unstage)
+    a.player.laid = false
 }
 
 /// Keep the old stream and its captions until the replacement is ready.
@@ -1081,6 +1087,8 @@ fn App.stage(mut a: App, body: str) {
 }
 
 fn App.staged(mut a: App, ok: bool) {
+    // The next episode had to make room.
+    a.player.laid = false
     let c = std.mem.take(mut a.player.change) ?? return
     if !ok {
         a.player.awake = a.player.at + STAY

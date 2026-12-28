@@ -16,6 +16,13 @@ All three are written in Blood. The two clients share one interface and one set 
 The licence is GPLv3. The server is written from Jellyfin's API description and from how a running
 Jellyfin behaves, not from its source code.
 
+## Time to video
+
+**Time to video (TTV) is a critical metric.** It is the time from a click that should play a video to its
+first moving picture: Play, Resume, a jump or the next episode. The video must play as soon as possible
+after every such click. Whatever can be fetched or decoded before the click is, and nothing that can wait
+comes before the picture. A change that makes TTV longer is a bug.
+
 ## What "passes on both" means
 
 - **Server behaviours** run against real Jellyfin 12.4 and against Peebee. Jellyfin is the
@@ -1089,6 +1096,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3280 | A film that is taken along comes as the file that it is. It goes on after a broken line, a closed app or a power cut from the last byte that is sure to be on the disk, and fetches nothing else twice. If the server has another file by then, it starts anew, so two files are never mixed. It gets its name only when it is whole. It is only fetched if 1 GB stays free on the disk after it, and it stops when others take that room meanwhile. What the server refuses isn't asked for again. It plays from the disk, and the server isn't asked for anything. |
 | APP-3283 | It can be taken along smaller too. The server makes it as for a slow line, and its pieces are put together to one file, each once and in their order. A piece that came only in part is fetched again. After a break it goes on with the first piece that isn't sure to be on the disk, and starts anew if the server makes other pieces by then. |
 | APP-5872 | The starts of films on the disk take up at most 1 GB, and the oldest goes first. Each time Home is up to date, only those stay whose film is still in "Continue watching". So what somebody watched to its end or may no longer see goes from the disk too. Without an answer from the server nothing goes. |
+| APP-34957 | The desktop app gets the next episode ready up to its first picture while the one before it is still on: when the pointer moves over the film, or 3 minutes before its end. "Next episode" and the countdown then start it at once. It is not got ready if the server would have to convert it. |
 | APP-5873 | The Linux app opens with Home as it was when it was last seen: the libraries, what is begun, what is new and the first titles. So does a library that was open before, in the order it had. Both are there at once, also while the server is slow or away, with Jellyfin's server too. The server is asked meanwhile, and its answer takes their place. If somebody goes on with a film before that, and the server knows a newer place, the film goes there as soon as it is known. |
 | APP-5874 | These lists are kept for each server and each person apart, in files that only the computer's user can read. Signing out removes them. The list of a library that somebody may no longer see goes from the disk with the server's next answer. |
 | APP-3497 | When the server goes away while a film plays, our own player plays on, picture by picture, as far as the film is loaded. Then it says "Loading", and goes on by itself from there when the server is back. Meanwhile a jump to a part that is loaded shows it at once, and pause works. |

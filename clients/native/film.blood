@@ -93,7 +93,7 @@ priv fn start_decoder(joint: u64, chip: bool, room: u64, frames: u64) -> i64 nee
 fn Own.decode(mut f: Own, chip: bool) { f.tries = chip }
 
 fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, sound: i64, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>, keep: bool = false) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost } {
-    if f.hidden && url == f.url && hls == f.hls && sound == f.sound {
+    if f.awaits(url, hls, sound) {
         f.hidden = false
         f.supply.keep = false
         f.going = going
@@ -119,11 +119,14 @@ fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, sound: i64, o
     f.wait()
     if hls { f.supply.open_list(url, f.joint, orders, line) } else { f.supply.open(url, f.joint, orders, line, keep) }
 }
+/// Whether just this was got ready here.
+fn Own.awaits(f: Own, url: str, hls: bool, sound: i64) -> bool { f.hidden && url == f.url && hls == f.hls && sound == f.sound }
 /// The film will probably be played from `at`. A [[Own.play]] from elsewhere has the helper and the film's index ready at least.
 fn Own.ready(mut f: Own, url: str, hls: bool, at: f64, sound: i64, keep: bool, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost } {
     if f.on && !f.hidden { return }
     f.stop(line)
     f.play(url, hls, at, false, sound, orders, line, keep)
+    f.staging = false
     f.hidden = true
 }
 fn Own.wait(mut f: Own) needs { std.sys.Clock } {

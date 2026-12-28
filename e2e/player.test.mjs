@@ -255,6 +255,22 @@ test('APP-5871 going on from Home while the server is slow', { timeout: 90000 },
   } finally { door.lag(null); door.always({}); await door.open(); await app.key('Escape'); await app.see('Resume Again', { role: 'button', ms: 1500 }).catch(() => app.key('Escape')); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' }); await api.watched(it.Id, false); await api.post('/System/Configuration', usual) }
 })
 
+test('APP-34957 the next episode is ready before the one that is on has ended', { timeout: 60000 }, async () => {
+  const own = mkdtempSync(join(tmpdir(), 'serial-')), season = join(own, 'Serial (2001)/Season 01'), api = await new Api(server.url).as('serial'); mkdirSync(season, { recursive: true })
+  for (const [n, f] of [[1, 'h264.mp4'], [2, LONG]]) copyFileSync(film(f), join(season, `Serial S01E0${n}.mp4`))
+  try {
+    await addLibrary(api, 'Serials', 'tvshows', own); const all = async () => (await api.items('recursive=true&includeItemTypes=Episode')).Items; await scan(api, 'the episodes', async () => (await all()).filter(i => i.RunTimeTicks > 0).length === 2)
+    const two = (await all()).find(i => i.IndexNumber === 2).Id, plain = id => id.replaceAll('-', '').toLowerCase(), asked = () => door.log.filter(l => plain(l.path).includes(plain(two)))
+    await app.click('Back', 'button'); await app.click('Serials', 'button'); await app.click('Serial', 'button'); await until('Play', async () => (await app.buttons()).some(b => /^Play/.test(b)), 10000); eye.seen.length = 0
+    await app.click((await app.buttons()).find(b => /^Play/.test(b)), 'button'); await until('two seconds of the first', () => eye.seen.some(s => s.top > 48), 10000)
+    await until('the start of the second', () => asked().some(l => l.given > 0), 5000); await sleep(1000) // sleep: its first picture is decoded, and nothing on the screen says so
+    // From now on nothing new comes from the server.
+    door.always({ late: 60000 }); door.lag(/PlaybackInfo/i, 3000); eye.tell('move 640 300', 'move 660 310'); const { x, y, w, h } = await app.see('Next episode', { role: 'button' }); await until('late pictures of the first', () => eye.seen.some(s => s.top > 96), 5000)
+    const at = await eye.press(`move ${Math.round(x + w / 2)} ${Math.round(y + h / 2)}`, 'click'), first = () => eye.seen.find(s => s.t > at && s.top >= 0 && s.top < 24)
+    await until('the second one', first, 3000); assert.ok(first().t - at < 300, `it came ${(first().t - at).toFixed(0)} ms after the click`)
+  } finally { door.lag(null); door.always({}); await api.del('/Library/VirtualFolders?name=Serials'); rmSync(own, { recursive: true, force: true }); for (let i = 0; i < 6 && !await app.find('Films', 'button'); i++) { await app.key('Escape'); await sleep(500) } await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' }) } // sleep: the page before it comes
+})
+
 test('APP-5872 little is kept of films, and only of those that are still there', { timeout: 60000 }, async () => {
   const usual = (await api.get('/System/Configuration')).json, me = (await api.get('/Users/Me')).json, all = (await api.movies()).Items, kept = join(person.home, '.cache/peebee/starts'), three = ['line mp4', 'Again', 'Lips'].map(n => all.find(i => i.Name === n))
   const files = () => { try { return readdirSync(kept).filter(f => !f.endsWith('.new')).map(f => ({ f, size: statSync(join(kept, f)).size, at: statSync(join(kept, f)).mtimeMs })).sort((a, b) => a.at - b.at) } catch { return [] } }
