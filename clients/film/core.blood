@@ -2,12 +2,14 @@
 /// no socket, so every order of events can be tried without a window.
 namespace peebee.film
 
-/// How much of the film is fetched ahead of a reader, in seconds, and at least and at most in blocks.
-const AHEAD_S: u64 = 10
+/// At least so many blocks are fetched ahead of a reader. `Reach` says how many more.
 const LEAST: u64 = 16
+/// The film's blocks and its pictures together, 360 MB, and what stays behind a reader at least, 16 MB.
+const ALL: u64 = 5760
+const BEHIND: u64 = 256
+const NARROW_S: u64 = 30
 /// So many blocks on the way to a place. The rest would take the processor from the decoder.
 const SEEKING: u64 = 24
-const MOST: u64 = 640
 /// A reader is lent the block that it needs and those after it, so many in all. It never waits for the window then, which
 /// may be busy with the screen. See `FILM_LENT` in film.h.
 const LENT: u64 = 32
@@ -211,11 +213,27 @@ fn Core.ahead(c: Core) -> u64 {
     if c.shape.ahead is .Some(n) { room = std.num.min(n, room) }
     if c.state == .Seeking { return std.num.min(SEEKING, room) }
     if c.shape.ahead is .Some(_) { return room }
+    std.num.min(c.wish(), room)
+}
+/// How many blocks may lie here, so that the app takes about 500 MB in all. Without them a Mac needed 140 MB and as much as 47
+/// of the film's pictures, for decoding and showing them.
+fn Core.rest(c: Core) -> u64 { ALL - std.num.min(47 * c.shape.picture_bytes / BLOCK, ALL) }
+/// How many blocks ahead the film's `Reach` comes to. If its pictures take the memory it is less, but not under `NARROW_S`.
+fn Core.wish(c: Core) -> u64 {
+    let far = c.shape.reach.seconds
+    std.num.clamp(c.rest() - std.num.min(c.rest(), BEHIND), c.lasting(std.num.min(far, NARROW_S)), c.lasting(far))
+}
+/// How many blocks `s` seconds of the film are, as far as they are fetched ahead.
+fn Core.lasting(c: Core, s: u64) -> u64 {
     let lasts: i64 = 0
     for t in c.tracks { lasts = std.num.max(lasts, t.lasts_us) }
     let seconds = (lasts / 1000000).to_u64()
-    let wish = if seconds == 0 { LEAST } else { std.num.clamp(c.shape.size / seconds * AHEAD_S / BLOCK + 1, LEAST, MOST) }
-    std.num.min(wish, room)
+    if seconds == 0 { LEAST } else { std.num.clamp(c.shape.size / seconds * s / BLOCK + 1, LEAST, c.shape.reach.most) }
+}
+/// How many slots are used. Behind the reader stays no more than ahead of it, but at least `BEHIND`.
+fn Core.usable(c: Core) -> u64 {
+    let (ahead, most) = if c.shape.ahead is .Some(n) { (n, c.slots.len()) } else { (c.wish(), 2 * c.wish()) }
+    std.num.min(std.num.max(std.num.min(c.rest(), most), ahead + BEHIND), c.slots.len())
 }
 
 fn Core.blocks(c: Core) -> u64 { (c.shape.size + BLOCK - 1) / BLOCK }
@@ -244,14 +262,14 @@ fn Core.sooner(c: Core, block: u64, ahead: u64, i: u64) -> bool {
 pub fn Core.want(mut c: Core) -> Option<(u64, u64)> { c.want_of([]) }
 /// The same, but only one of `these`, if there are any. They are had at once, whatever the others wait for.
 pub fn Core.want_of(mut c: Core, these: [u64]) -> Option<(u64, u64)> {
-    let wanted: Vec<(u64, u64, u64)> = []
-    for ahead in 0..c.ahead() { for i in 0..2 { if c.readers[i] is .Some(r) { if !c.beyond(r.next + ahead) { wanted.push((r.next + ahead, ahead, i)) } } } }
+    let usable = c.usable()
     // Soonest first. What is needed later has to make room for what is needed now, or a small store would stand still.
-    for n in 0..wanted.len() {
-        let (block, ahead, reader) = wanted[n]
-        if c.places.contains(block) || these.len > 0 && !these.any({ n => n == block }) { continue }
+    for ahead in 0..c.ahead() { for reader in 0..2 {
+        let r = c.readers[reader] ?? continue
+        let block = r.next + ahead
+        if c.beyond(block) || c.places.contains(block) || these.len > 0 && !these.any({ n => n == block }) { continue }
         let best: Option<u64> = .None
-        for i in 0..c.slots.len() {
+        for i in 0..usable {
             let s = c.slots[i]
             // One that is lent is being read, and one that is on its way is being written.
             if s.lent > 0 || s.block is .Some(_) && !s.here { continue }
@@ -265,7 +283,7 @@ pub fn Core.want_of(mut c: Core, these: [u64]) -> Option<(u64, u64)> {
         c.slots[i] = Slot { block: .Some(block) }
         c.places.insert(block, i)
         return .Some((block, i))
-    }
+    } }
     .None
 }
 /// Whether the readers wait only for blocks that aren't here and aren't on their way either. One of an older place doesn't

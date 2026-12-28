@@ -25,7 +25,7 @@ const film = (name, rate, more = ['-x264-params', 'nal-hrd=cbr']) => {
   timed(f); return f
 }
 /// Random jumps with the film from this address, and as much memory as in the window. With --blocks 48 it has to ask more often. Ends when all of them are right, or at the first that isn't.
-const jumps = (f, url, args) => { let said = ''; const p = spawn(program, [f, '--helper', helper, '--times', `${f}.times`, '--url', url, '--blocks', '2048', ...args.split(' ')], { stdio: ['ignore', 'ignore', 'pipe'] }), begun = performance.now(); p.stderr.on('data', d => { said += d }); return new Promise(ok => p.on('close', code => ok({ code, said: said.trim(), took: performance.now() - begun }))) }
+const jumps = (f, url, args) => { let said = ''; const p = spawn(program, [f, '--helper', helper, '--times', `${f}.times`, '--url', url, '--blocks', '3584', ...args.split(' ')], { stdio: ['ignore', 'ignore', 'pipe'] }), begun = performance.now(); p.stderr.on('data', d => { said += d }); return new Promise(ok => p.on('close', code => ok({ code, said: said.trim(), took: performance.now() - begun }))) }
 const right = r => assert.equal(r.code, 0, r.said)
 const through = async (target, f) => { const door = await openDoor(target); try { await f(door) } finally { await door.close() } }
 

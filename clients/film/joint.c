@@ -232,7 +232,9 @@ static void drop(Memory *m) {
   *m = (Memory){-1, 0, 0};
 }
 // `mine`: only the app may write, also after the helper opened it anew. Otherwise only the helper needs to.
-static int make(Memory *m, const char *name, size_t size, int mine) {
+// `over`: takes the place of what is mapped there, or 0.
+static int make(Memory *m, const char *name, size_t size, int mine, void *over) {
+  const int how = MAP_SHARED | (over ? MAP_FIXED : 0);
 #ifdef __APPLE__
   char key[32];
   snprintf(key, sizeof key, "/%s-%08x", name, arc4random());
@@ -246,18 +248,20 @@ static int make(Memory *m, const char *name, size_t size, int mine) {
     return -1;
   }
   *m = (Memory){child, 0, size};
-  void *at = mmap(0, size, mine ? PROT_READ | PROT_WRITE : PROT_READ, MAP_SHARED, fd, 0);
+  void *at = mmap(over, size, mine ? PROT_READ | PROT_WRITE : PROT_READ, how, fd, 0);
   if (mine) close(fd);
 #else
   *m = (Memory){memfd_create(name, MFD_CLOEXEC | MFD_ALLOW_SEALING), 0, size};
   if (m->fd < 0 || ftruncate(m->fd, (off_t)size) < 0) return drop(m), -1;
-  void *at = mmap(0, size, mine ? PROT_READ | PROT_WRITE : PROT_READ, MAP_SHARED, m->fd, 0);
+  void *at = mmap(over, size, mine ? PROT_READ | PROT_WRITE : PROT_READ, how, m->fd, 0);
 #endif
   if (at == MAP_FAILED) return drop(m), -1;
-  m->at = at;
+  // What was mapped there before stays in use, so a failure mustn't unmap it.
+  m->at = over ? 0 : at;
 #ifndef __APPLE__
   if (fcntl(m->fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | (mine ? F_SEAL_FUTURE_WRITE : 0) | F_SEAL_SEAL) < 0) return drop(m), -1;
 #endif
+  m->at = at;
   return 0;
 }
 
@@ -266,7 +270,7 @@ uint64_t peebee_joint_new(uint64_t blocks) {
   Joint *j = calloc(1, sizeof *j);
   if (!j) return 0;
   j->sock = j->film.fd = j->pictures.fd = j->sound.fd = -1;
-  if (make(&j->film, "peebee-film", blocks * FILM_BLOCK_BYTES, 1) < 0) return free(j), 0;
+  if (make(&j->film, "peebee-film", blocks * FILM_BLOCK_BYTES, 1, 0) < 0) return free(j), 0;
   return (uint64_t)(uintptr_t)j;
 }
 #define J ((Joint *)(uintptr_t)h)
@@ -282,6 +286,13 @@ void peebee_joint_stop(uint64_t h) {
   J->pid = 0;
   drop(&J->pictures);
   drop(&J->sound);
+}
+// The film's blocks are empty again and take no memory. They stay at their address, because another thread may be writing there.
+void peebee_joint_clear(uint64_t h) {
+  Memory fresh;
+  if (make(&fresh, "peebee-film", J->film.size, 1, J->film.at) < 0) return;
+  close(J->film.fd);
+  J->film = fresh;
 }
 void peebee_joint_free(uint64_t h) {
   peebee_joint_stop(h);
@@ -471,7 +482,7 @@ int64_t peebee_joint_start(uint64_t h, const uint8_t *path, size_t n, uint64_t r
   }
 #endif
   peebee_joint_stop(h);
-  if (make(&J->pictures, "peebee-pictures", room, 0) < 0 || make(&J->sound, "peebee-sound", frames * 8, 0) < 0) return peebee_joint_stop(h), -1;
+  if (make(&J->pictures, "peebee-pictures", room, 0, 0) < 0 || make(&J->sound, "peebee-sound", frames * 8, 0, 0) < 0) return peebee_joint_stop(h), -1;
 #ifdef __APPLE__
   J->taken = 0;
   if (socketpair(AF_UNIX, SOCK_STREAM, 0, both) < 0) return peebee_joint_stop(h), -1;
@@ -501,7 +512,7 @@ int64_t peebee_joint_start_embedded(uint64_t h, int64_t chip, uint64_t room, uin
   int both[2];
   if (room < 1 || room > 1u << 30 || frames < 1 || frames > 48000 * 60) return -1;
   peebee_joint_stop(h);
-  if (make(&J->pictures, "peebee-pictures", room, 0) < 0 || make(&J->sound, "peebee-sound", frames * 8, 0) < 0) return peebee_joint_stop(h), -1;
+  if (make(&J->pictures, "peebee-pictures", room, 0, 0) < 0 || make(&J->sound, "peebee-sound", frames * 8, 0, 0) < 0) return peebee_joint_stop(h), -1;
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, both) < 0) return peebee_joint_stop(h), -1;
   J->sock = both[0];
 

@@ -268,7 +268,21 @@ test('APP-34957 the next episode is ready before the one that is on has ended', 
     door.always({ late: 60000 }); door.lag(/PlaybackInfo/i, 3000); eye.tell('move 640 300', 'move 660 310'); const { x, y, w, h } = await app.see('Next episode', { role: 'button' }); await until('late pictures of the first', () => eye.seen.some(s => s.top > 96), 5000)
     const at = await eye.press(`move ${Math.round(x + w / 2)} ${Math.round(y + h / 2)}`, 'click'), first = () => eye.seen.find(s => s.t > at && s.top >= 0 && s.top < 24)
     await until('the second one', first, 3000); assert.ok(first().t - at < 300, `it came ${(first().t - at).toFixed(0)} ms after the click`)
+    await until('five seconds of it', () => eye.seen.some(s => s.t > first().t && s.top > 5 * 24), 8000)
   } finally { door.lag(null); door.always({}); await api.del('/Library/VirtualFolders?name=Serials'); rmSync(own, { recursive: true, force: true }); for (let i = 0; i < 6 && !await app.find('Films', 'button'); i++) { await app.key('Escape'); await sleep(500) } await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' }) } // sleep: the page before it comes
+})
+
+test('APP-5875 a film goes on for a while without the server, and leaves no memory behind', { timeout: 60000 }, async () => {
+  // How much of the film's blocks the app has in memory, in MB.
+  const held = () => { let mine = false, kb = 0; for (const l of readFileSync(`/proc/${app.proc.pid}/smaps`, 'utf8').split('\n')) { if (/^[0-9a-f]+-[0-9a-f]+ /.test(l)) mine = l.includes('memfd:peebee-film'); else if (mine && l.startsWith('Rss:')) kb += +l.match(/\d+/)[0] } return kb / 1024 }
+  try {
+    await watching(LONG, async () => {
+      // 60 seconds are 15 MB, and all of it is 22 MB.
+      const given = () => door.log.slice(began).reduce((n, l) => n + l.given, 0); await until('a minute of it', () => given() > 14e6, 10000); await sleep(1000); assert.ok(given() < 20e6, `${given()} bytes came`) // sleep: more would come if it wanted more
+      await door.shut(); const at = eye.seen.at(-1).t; await until('it still plays 15 s later', () => eye.seen.at(-1).t > at + 15000, 17000); assert.ok(held() > 14, `${held()} MB while it plays`); await door.open()
+    })
+    await until('its memory is free', () => held() < 5, 5000)
+  } finally { await door.open() }
 })
 
 test('APP-5872 little is kept of films, and only of those that are still there', { timeout: 60000 }, async () => {
