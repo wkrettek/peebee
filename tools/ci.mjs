@@ -9,13 +9,19 @@ function affected() {
     files = execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', 'HEAD^1', 'HEAD'], { encoding: 'utf8' })
   } catch { return all }
   const selected = {}
+  function add(...suites) { for (const suite of suites) selected[suite] = all[suite] }
   for (const file of files.split('\0').filter(Boolean)) {
     if (/\.md$|^(design|packaging|perf)\//.test(file)) continue
-    if (/^e2e\/(server\.test\.mjs|jellyfin-passed|layouts\.json)$/.test(file)) selected.peebee = all.peebee
-    else if (/^e2e\/client\.test\.mjs$|^clients\/web\//.test(file)) selected.clients = all.clients
-    else if (file === 'e2e/player.test.mjs') selected.player = all.player
-    else if (/^e2e\/(source|sound)\.test\.mjs$/.test(file)) selected.source = all.source
-    else if (/^e2e\/fuzz\/(film|loans|zoo)\.mjs$/.test(file)) selected.film = all.film
+    if (/^e2e\/(server\.test\.mjs|jellyfin-passed|layouts\.json)$/.test(file)) add('peebee')
+    else if (/^e2e\/client\.test\.mjs$|^clients\/web\//.test(file)) add('clients')
+    else if (file === 'e2e/player.test.mjs') add('player')
+    else if (/^e2e\/(source|sound)\.test\.mjs$/.test(file)) add('source')
+    else if (/^e2e\/fuzz\/(film|loans|zoo)\.mjs$/.test(file)) add('film')
+    else if (file.startsWith('server/')) add('clients', 'player', 'peebee')
+    else if (/^clients\/(app|font|icon|ios)\//.test(file)) add('clients', 'player')
+    // The standalone media tests use the native decoder without starting the app or server.
+    else if (/^clients\/(native|film|source|sound)\//.test(file)) add('clients', 'player', 'source', 'film')
+    else if (file.startsWith('clients/tryout/')) add('source', 'film')
     else return all
   }
   return selected
