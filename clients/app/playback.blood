@@ -258,7 +258,7 @@ fn player_menu(a: App, captions: bool, mut v: ui.View<Msg>) {
     let face = paint(0x102321)
     v.row("anchor", ui.Box { w: .Fill, align: .End }) { mut v =>
         if !dialogue.is_empty() {
-            v.col("dialogue", ui.Box { w: .Fixed(left), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.col("dialogue", ui.Box { style: v.style(ui.Style { opacity: p.caption_opacity() }), w: .Fixed(left), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 for n in 0..dialogue.len() { on_black(mut v, "line$n", dialogue[n], size) }
             }
         } else { v.spacer("left", .Fixed(left), .Fixed(0.0)) }
