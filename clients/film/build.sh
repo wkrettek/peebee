@@ -62,6 +62,11 @@ if [ ! -d "$prefix" ]; then
     DESTDIR="$dest" ninja -C "$work/dav" -j "$jobs" install
     (
         cd "$work/ffmpeg-$v"
+        # Nobody uses a film's fonts, and there can be 100 MB of them before the first picture.
+        mkv=libavformat/matroskadec.c
+        grep -q '{ MATROSKA_ID_ATTACHMENTS, EBML_LEVEL1,' $mkv
+        sed '/{ MATROSKA_ID_ATTACHMENTS, EBML_LEVEL1,/d' $mkv > $mkv.new
+        mv $mkv.new $mkv
         export PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$dest/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$dest"
         ./configure --prefix=/ --disable-autodetect --disable-network --disable-protocols \
             --disable-programs --disable-doc --disable-debug --disable-shared --enable-static \
