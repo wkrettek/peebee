@@ -37,6 +37,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
         defer { std.hot.box_put<State>(handle, move s) }
         s.surface.window.prefer(if reduced { .Reduced } else { .Full })
+        let before = s.surface.window.eph.scroll_clock
         if kind == ui.engine.EV_COMMIT {
             typed(mut s, text, now_ns)
         } else if kind != ui.engine.EV_PREEDIT {
@@ -48,7 +49,9 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
             s.surface.step_hidden_with(s.app, handle, peebee.app.draw)
         }
         s.surface.show_single_line(handle, 0.0, 0)
-        s.surface.requests(if ui.engine.current_field(s.surface.window, s.surface.window.focused()) is .Some(_) { MOST_TYPED } else { 0 }, false)
+        let requests = s.surface.requests(if ui.engine.current_field(s.surface.window, s.surface.window.focused()) is .Some(_) { MOST_TYPED } else { 0 }, false)
+        // Scrolled in BloodViewController. Stop coasting at either end of the list.
+        if kind == ui.engine.EV_SCROLL && before != s.surface.window.eph.scroll_clock { requests | 32u32 } else { requests }
     }
 }
 

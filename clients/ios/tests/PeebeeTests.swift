@@ -62,6 +62,33 @@ final class PeebeeTests: XCTestCase {
         wait(for: [XCTNSPredicateExpectation(predicate: rotated, object: app)], timeout: 5)
     }
 
+    // APP-56: a hold stops a drag. A flick coasts until a touch stops it.
+    private func checkScrolling() {
+        func heading() -> CGFloat {
+            let title = thing("Everything")
+            XCTAssertTrue(title.exists)
+            return title.frame.minY
+        }
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.75))
+        func drag(_ dy: CGFloat, hold: Double = 0) {
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+                        withVelocity: XCUIGestureVelocity(rawValue: 400), thenHoldForDuration: hold)
+        }
+        let initial = heading()
+        drag(-64, hold: 0.2)
+        let held = heading()
+        XCTAssertEqual(initial - held, 64, accuracy: 3)
+        drag(-64)
+        sleep(2)
+        let coasted = heading()
+        XCTAssertGreaterThan(held - coasted, 120)
+        drag(64)
+        start.tap()
+        let stopped = heading()
+        sleep(1)
+        XCTAssertEqual(heading(), stopped, accuracy: 2)
+    }
+
     func testSignInBrowseAndPlay() throws {
         continueAfterFailure = false
         let env = ProcessInfo.processInfo.environment
@@ -77,6 +104,8 @@ final class PeebeeTests: XCTestCase {
         see("Movies", 20)
         sleep(2)
         picture("2 home")
+
+        checkScrolling()
 
         tap("Movies")
         see("Long Drift")

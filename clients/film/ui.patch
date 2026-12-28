@@ -341,3 +341,95 @@ diff -ru a/package.blood b/package.blood
 +    s.shell.core.clear_submit(flags)
      s.shell.core.restore_auto_loose()
  }
+--- a/ios/BloodViewController.m
++++ b/ios/BloodViewController.m
+@@ -1,3 +1,4 @@
+ #import "BloodViewController.h"
++#import "../../../ios/host/Glide.h"
+ #import "BloodApp.h"
+ #import "../mac/ui_abi.h"
+@@ -9,5 +10,5 @@
+ enum { Select = 256 };
+ // Bit 3 (8) is reserved for host key-handled replies.
+-enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4, Dragging = 16 };
++enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4, Dragging = 16, Scrolled = 32 };
+
+ @interface BloodSurface : UIView <UITextFieldDelegate>
+@@ -24,4 +25,6 @@
+ @property(nonatomic, weak) UITouch *finger;
+ @property(nonatomic) CGPoint origin, previous;
++@property(nonatomic) Glide glide;
++@property(nonatomic) BOOL stopping;
+ @property(nonatomic) BOOL dragging, controlDrag, wantsKeyboard, mirroring, suspended, retry, inFlight;
+ @property(nonatomic) CGSize size;
+@@ -241,4 +244,5 @@
+     (void)notification;
+     _finger = nil;
++    _glide = (Glide){0};
+     _controlDrag = NO;
+     _dragging = NO;
+@@ -261,4 +265,5 @@
+     if (_handle && _renderer && CGSizeEqualToSize(_size, size) && _scale == scale) return;
+     _finger = nil;
++    _glide = (Glide){0};
+     _controlDrag = NO;
+     _dragging = NO;
+@@ -280,5 +285,11 @@
+
+ - (void)tick:(CADisplayLink *)link {
+-    (void)link;
++    if (link && !_retry && _glide.coasting) {
++        int32_t dy = fixed(glideStep(&_glide, link.targetTimestamp, UIScrollViewDecelerationRateNormal));
++        if (dy) {
++            [self send:Scroll mods:0 a:0 b:dy text:nil];
++            return;
++        }
++    }
+     [self send:_retry ? Resize : Tick mods:0 a:fixed(_size.width) b:fixed(_size.height) text:nil];
+ }
+@@ -359,5 +370,6 @@
+     _inFlight = NO;
+     if (blood_last_trap_code()) { NSLog(@"Blood frame failed: %s", blood_last_trap_msg()); _link.paused = YES; return NO; }
+-    _link.paused = !_retry && !(requests & WantsFrame);
++    if (kind == UI_EV_A11Y_ACTION || (kind == Scroll && !(requests & Scrolled))) _glide = (Glide){ .time = _glide.time };
++    _link.paused = !_retry && !_glide.coasting && !(requests & WantsFrame);
+     if (kind == Down && _finger) _controlDrag = (requests & Dragging) != 0;
+     else if (!_finger) _controlDrag = NO;
+@@ -391,5 +403,6 @@
+     _origin = _previous = [_finger locationInView:self];
+     _dragging = _controlDrag = NO;
+-    [self point:Down at:_origin];
++    _stopping = glideBegin(&_glide, _finger.timestamp);
++    [self point:_stopping ? Move : Down at:_origin];
+ }
+ - (void)track:(UITouch *)touch {
+@@ -408,5 +421,8 @@
+     if (_dragging) {
+         // EV_SCROLL uses content-motion sign (+b moves content down, matching AppKit scrollingDeltaY).
+-        [self send:Scroll mods:0 a:0 b:fixed(p.y - _previous.y) text:nil];
++        CGFloat dy = p.y - _previous.y;
++        if (fixed(dy) == 0) return;
++        glideMove(&_glide, dy, touch.timestamp);
++        [self send:Scroll mods:0 a:0 b:fixed(dy) text:nil];
+         _previous = p;
+     }
+@@ -422,8 +438,12 @@
+     [self track:touch];
+     BOOL wasDragging = _dragging;
++    if (wasDragging) {
++        glideRelease(&_glide, touch.timestamp);
++        if (_glide.coasting) _link.paused = NO;
++    }
+     _finger = nil;
+     _controlDrag = NO;
+     _dragging = NO;
+-    if (!wasDragging) [self point:Up at:[touch locationInView:self]];
++    if (!wasDragging) [self point:_stopping ? UI_EV_BLUR : Up at:[touch locationInView:self]];
+     else [self syncKeyboard:NO];
+ }
+@@ -432,4 +452,5 @@
+     if (!_finger || (touches && ![touches containsObject:_finger])) return;
+     _finger = nil;
++    _glide = (Glide){0};
+     _controlDrag = NO;
+     _dragging = NO;
