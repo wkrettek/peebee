@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, talking, until } from './lib.mjs'
-import { Person } from './clients.mjs'
+import { Person, SIZE } from './clients.mjs'
 import { openDoor } from './door.mjs'
 import { Room, film as speaking } from './ear.mjs'
 import { Eye } from './eye.mjs'
@@ -88,7 +88,12 @@ for (const name of FILMS) {
 test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
   const n = door.log.length; door.lists.length = 0
   await app.click('screen recording', 'button')
-  await until('Play to scroll into view', async () => (await app.find('Play', 'button'))?.h >= 44, 5000)
+  let previous
+  await until('Play to settle inside the window', async () => {
+    const play = await app.find('Play', 'button'), settled = play && play.y === previous && play.y + play.h <= SIZE.height
+    previous = play?.y
+    return settled
+  }, 5000)
   eye.seen.length = 0; door.next({}); door.next({ late: 2000 }); await app.click('Play', 'button')
   // The first piece is enough for the first picture.
   await until('a picture', () => eye.seen.some(s => s.top >= 0), 10000); assert.ok(!door.log.slice(n).filter(l => /hls1/.test(l.path))[1]?.status, 'it waited for the second piece')
@@ -356,7 +361,7 @@ test('APP-34950 the sound of a film is heard with its picture, and only then', {
     assert.deepEqual(off.filter(m => !(Math.abs(m.off) < 60)), [], 'the sound is not with its picture')
     const x = room.heard(), most = (from, to) => { let v = 0; for (let i = Math.round((from - room.zero) / 1e9 * 48000); i < (to - room.zero) / 1e9 * 48000; i++) v = Math.max(v, Math.abs(x[i])); return v }
     assert.ok(most(stops + 15e7, goes) < .001, 'it is heard while the film stands still'); assert.ok(most(hushed + 15e7, loud) < .001, 'it is heard while it is muted')
-  } finally { await app.key('Escape'); if (!(await app.find('Play', 'button'))) await app.key('Escape'); await app.click('Back', 'button') }
+  } finally { await leave() }
 })
 
 test('APP-34956 a song plays, stands still, jumps and ends', { timeout: 40000 }, async () => {
