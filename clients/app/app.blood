@@ -1493,15 +1493,16 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Tap if a.player.choosing != .Nothing => a.player.choosing = .Nothing
         .Tap if touch => a.player.awake = -1.0
         .Tap => if a.player.open {
-            if !a.host.windowed { a.toggle() }
-            else if std.mem.take(mut a.player.tapped) { a.fill_screen(!a.full) }
-            else {
+            // The film answers the first click at once. A second one takes that back.
+            a.toggle()
+            if std.mem.take(mut a.player.tapped) { a.fill_screen(!a.full) }
+            else if a.host.windowed {
                 a.player.tapped = true
                 a.player.taps += 1
                 cmds.after(std.time.millis(DOUBLE_MS), .Settle { nth: a.player.taps })
             }
         }
-        .Settle { nth } => if nth == a.player.taps && std.mem.take(mut a.player.tapped) { a.toggle() }
+        .Settle { nth } => if nth == a.player.taps { a.player.tapped = false }
         .Stayed { nth } => if nth == a.pages { a.ask_ready() }
         .FullScreen => a.fill_screen(!a.full)
     }
