@@ -42,7 +42,7 @@ final class PeebeeTests: XCTestCase {
         picture("5 controls", shot)
         let image = try XCTUnwrap(shot.image.cgImage)
         let scale = CGFloat(image.width) / app.frame.width
-        for name in ["Back", "Pause", "Back 10 seconds", "Forward 10 seconds"] {
+        for name in ["Back", "Pause", "Back 10 seconds", "Forward 10 seconds", "Full screen"] {
             let frame = thing(name).frame.applying(CGAffineTransform(scaleX: scale, y: scale))
             let sign = try XCTUnwrap(image.cropping(to: frame), name)
             var gray = [UInt8](repeating: 0, count: 44 * 44)
@@ -55,6 +55,38 @@ final class PeebeeTests: XCTestCase {
             let end = name.contains("10") ? 16 : 22
             XCTAssertTrue(gray.prefix(44 * end).contains { $0 > 210 } || gray.suffix(44 * end).contains { $0 > 210 }, name)
         }
+    }
+
+    private func waitForLandscape(_ landscape: Bool) {
+        let rotated = NSPredicate { _, _ in (self.app.frame.width > self.app.frame.height) == landscape }
+        wait(for: [XCTNSPredicateExpectation(predicate: rotated, object: app)], timeout: 5)
+    }
+
+    // APP-56: a hold stops a drag. A flick coasts until a touch stops it.
+    private func checkScrolling() {
+        func heading() -> CGFloat {
+            let title = thing("Everything")
+            XCTAssertTrue(title.exists)
+            return title.frame.minY
+        }
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.75))
+        func drag(_ dy: CGFloat, hold: Double = 0) {
+            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
+                        withVelocity: XCUIGestureVelocity(rawValue: 400), thenHoldForDuration: hold)
+        }
+        let initial = heading()
+        drag(-64, hold: 0.2)
+        let held = heading()
+        XCTAssertEqual(initial - held, 64, accuracy: 3)
+        drag(-64)
+        sleep(2)
+        let coasted = heading()
+        XCTAssertGreaterThan(held - coasted, 120)
+        drag(64)
+        start.tap()
+        let stopped = heading()
+        sleep(1)
+        XCTAssertEqual(heading(), stopped, accuracy: 2)
     }
 
     func testSignInBrowseAndPlay() throws {
@@ -73,6 +105,8 @@ final class PeebeeTests: XCTestCase {
         sleep(2)
         picture("2 home")
 
+        checkScrolling()
+
         tap("Movies")
         see("Long Drift")
         sleep(2)
@@ -85,8 +119,33 @@ final class PeebeeTests: XCTestCase {
         tap("Play")
         see("Pause", 30)
         try checkSigns()
+        tap("Pause")
+        see("Speed")
+        tap("Full screen")
+        see("Leave full screen")
+        waitForLandscape(true)
+        picture("5 landscape")
+        see("Play")
+        tap("Leave full screen")
+        see("Full screen")
+        waitForLandscape(false)
+        tap("Play")
         sleep(4)
-        picture("5 playing")
+        let shot = XCUIScreen.main.screenshot()
+        picture("5 playing", shot)
+        // Long Drift is solid navy. Measure the picture between the two black margins.
+        let image = try XCTUnwrap(shot.image.cgImage)
+        var column = [UInt8](repeating: 0, count: image.height * 4)
+        try column.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: image.height,
+                bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: image.height))
+        }
+        let navy = (0..<image.height).filter { column[4 * $0 + 2] > 80 && column[4 * $0] < 30 }
+        let top = try XCTUnwrap(navy.first)
+        let bottom = image.height - 1 - (try XCTUnwrap(navy.last))
+        XCTAssertEqual(top, bottom, accuracy: 3)
 
         // The sign-in is remembered.
         app.terminate()
