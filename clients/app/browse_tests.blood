@@ -555,3 +555,31 @@ test "the episode picture plays and its title opens the details" {
         }
     }
 }
+
+test "a late Home reply keeps the open library’s genres on screen" {
+    let a = at_home()
+    press(mut a, .Choices(.Filtering))
+    let home = asked(mut a)[0].0
+    press(mut a, .Open(0))
+    let _ = asked(mut a)
+    press(mut a, .Choices(.Filtering))
+    let movies = asked(mut a)[0].0
+    a.hear(.Reply { id: movies, status: 200, body: r#"{"Genres":["Drama"]}"# })
+    a.hear(.Reply { id: home, status: 200, body: r#"{"Genres":["Comedy"]}"# })
+    assert screen_of(a).contains("button Drama")
+}
+
+test "a landscape search result fits above the phone keyboard" {
+    let a = at_home()
+    type_search(mut a, "Long")
+    let id = asked(mut a)[0].0
+    a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"f2","Name":"Long Drift","Type":"Movie"}]}"# })
+    let w = ui.Scene.open<Msg>(64, 750.0, 222.0)
+    frame(mut a, mut w, 0, [])
+    let r = w.rect_of(a.lines()[0][0]) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    assert r.h >= HIT && r.y + r.h <= 222.0
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    w.input_with(mut a, .Down { x, y }, draw, on)
+    w.input_with(mut a, .Up { x, y }, draw, on)
+    assert a.screen() is .Page { id: film } && film == "f2"
+}

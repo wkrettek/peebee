@@ -780,6 +780,7 @@ fn App.renewed(mut a: App, move w: Waiting) -> Waiting {
 }
 
 fn App.go_home(mut a: App) {
+    a.password = PasswordForm {}
     a.preference = .None
     a.confirming_out = false
     a.screens = [.Home]
@@ -795,15 +796,22 @@ fn App.go_on(mut a: App) {
     if whose.is_empty() || whose == a.me.user { a.follow_trail(trail) }
 }
 
+fn App.form_list(a: App) -> ui.Id {
+    if a.password.open { return screen_key("password-page").child("password-form") }
+    if a.screen() is .SignIn && !a.servers.open { return a.sign_in_list() }
+    if a.screen() is .Welcome { return screen_key("welcome") }
+    ui.Id.none()
+}
+
 /// The first box on this screen that has nothing in it, if it asks who you are.
 fn App.empty_box(a: App) -> Option<ui.Id> {
     let boxes: Vec<(str, bool)> = match a.screen() {
+        _ if a.password.open => [("current", a.password.other.is_empty() && a.password.current.value.is_empty()), ("new", a.password.next.value.is_empty()), ("again", a.password.again.value.is_empty())]
         .SignIn => [("server", a.asks_server() && a.server.value.is_empty()), ("name", a.name.value.is_empty()), ("password", a.pass.value.is_empty())]
         .Welcome => [("name", a.name.value.is_empty()), ("password", a.pass.value.is_empty()), ("again", a.again.value.is_empty())]
         _ => []
     }
-    let page = if a.screen() is .Welcome { screen_key("welcome") } else { a.sign_in_list() }
-    let form = page.child("in").child("form")
+    let form = a.form_list().child("in").child("form")
     for (key, empty) in boxes { if empty { return .Some(form.child(key)) } }
     .None
 }
@@ -1261,6 +1269,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SignIn => if a.screen() is .SignIn { a.sign_in() }
         // On to what is still empty. Enter in an empty box itself has the app say what is missing.
         .Enter => if a.empty_box() is .Some(next) && next != a.here { a.aim = next }
+            else if a.password.open { a.save_password() }
             else if a.screen() is .SignIn { a.sign_in() } else if a.screen() is .Welcome { a.create_account() }
         .Again(c) => { let _ = a.again.apply_change(unmask(a.again.value, c)) }
         .FromJellyfin => if a.screen() is .Welcome { a.go(.Moving) }
@@ -1332,7 +1341,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back if a.password.open => a.password = PasswordForm {}
         .EditPreference(p) => {
             a.preference = .Some(move p)
-            a.refocus = a.list().child("in").child("option-0").child("open")
+            if !a.focus.is_none() { a.refocus = a.list().child("in").child("option-0").child("open") }
         }
         .Prefer(p) => a.prefer(move p)
         .Autoplay => {
@@ -1343,7 +1352,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back if a.confirming_out => a.confirming_out = false
         .SignOut if a.has_downloads() => {
             a.confirming_out = true
-            a.refocus = a.list().child("in").child("confirm-out").child("actions").child("cancel").child("open")
+            if !a.focus.is_none() { a.refocus = a.list().child("in").child("confirm-out").child("actions").child("cancel").child("open") }
         }
         .ConfirmSignOut if !a.confirming_out => {}
         .SignOut | .ConfirmSignOut => {

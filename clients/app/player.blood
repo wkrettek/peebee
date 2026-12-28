@@ -25,6 +25,7 @@ const NEARLY: f64 = 10.0
 @derive(Copy, Eq, Show)
 pub enum Playback {
     Playing
+    NoPicture
     Paused
     /// It should be playing, but has had nothing to show for half a second or more.
     Waiting
@@ -137,6 +138,7 @@ pub struct Player {
     /// Whether it should be moving. What the button offers is the opposite.
     pub going: bool = true
     waiting: bool = false
+    unseen: f64 = -1.0
     stalls: Stalls = Stalls {}
     pub failed: bool = false
     /// Its file isn't on the server any more, or not now.
@@ -265,10 +267,14 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
 
 /// Said to a Jellyfin for "Original". Without a limit it takes 8 Mbit/s for one, and converts whatever is above.
 const NO_LIMIT: i64 = 1_000_000_000
+fn App.selected_quality(a: App) -> i64 {
+    if a.player.change is .Some(c) && c.quality >= 0 { c.quality } else { a.likes.quality }
+}
+
 /// The quality that somebody chose, for the server.
 fn App.most(a: App) -> str {
     // A chosen quality is for films only.
-    let chosen = if a.player.song { 0 } else if a.player.change is .Some(c) && c.quality >= 0 { c.quality } else { a.likes.quality }
+    let chosen = if a.player.song { 0 } else { a.selected_quality() }
     if chosen <= 0 && a.ours { return "" }
     ",\"MaxStreamingBitrate\":${if chosen > 0 { chosen } else { NO_LIMIT }}"
 }
@@ -285,7 +291,7 @@ fn App.ask_stream(mut a: App, changing: bool = false) {
     let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded}${a.most()},\"DeviceProfile\":$can}"
     let drawn: Option<i64> = if a.player.change is .Some(c) { .Some(c.picture) } else { a.player.drawn }
     if drawn is .Some(n) { body = "{\"SubtitleStreamIndex\":$n,${body[1..body.len()]}" }
-    let audio = if a.player.change is .Some(c) && c.audio >= 0 { c.audio } else { a.player.wish }
+    let audio = if changing && a.host.overlays { a.player.selected_sound() } else { a.player.wish }
     if audio >= 0 { body = "{\"AudioStreamIndex\":$audio,${body[1..body.len()]}" }
     if audio >= 0 || drawn is .Some(_) { body = "{\"MediaSourceId\":\"${a.player.source}\",${body[1..body.len()]}" }
     let path = "/Items/${a.player.item}/PlaybackInfo?userId=${a.me.user}"
@@ -602,6 +608,23 @@ fn App.stalled(mut a: App) {
 fn App.media(mut a: App, now: Playback, at: f64) {
     if !a.player.open { return }
     if !a.player.started || a.player.failed { return }
+    if now is .NoPicture && !a.player.song {
+        if a.player.unseen < 0.0 || at < a.player.unseen { a.player.unseen = at }
+        if at - a.player.unseen < 1.0 { return }
+        a.player.unseen = -1.0
+        a.cancel_change()
+        if a.player.encoded { return a.cannot_play() }
+        a.player.prepared = false
+        a.player.encoded = true
+        a.player.converted = true
+        a.player.started = false
+        a.player.waiting = true
+        a.player.buffered = 0.0
+        a.player.alert = -1.0
+        a.todo.push(.Stop)
+        return a.ask_stream()
+    }
+    a.player.unseen = -1.0
     if now is .Failed | .Ended { a.cancel_change() }
     if now is .Failed {
         a.player.buffered = 0.0
@@ -624,7 +647,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
     if a.note.starts_with("Couldn't switch ") && at >= a.player.awake { a.note = "" }
     a.player.waiting = now is .Waiting
     match now {
-        .Playing => {
+        .Playing | .NoPicture => {
             // A few pictures at startup or while refilling the buffer are still part of the same wait.
             if a.player.stalls.count_from < 0.0 { a.player.stalls.count_from = a.player.at + 1.0 }
             a.player.going = true
@@ -871,6 +894,7 @@ fn App.jump_near(mut a: App, to: f64, loose: f64) {
     if !a.player.open { return }
     if a.player.failed { return }
     a.player.stalls = Stalls {}
+    a.player.unseen = -1.0
     a.player.at = a.player.within(to)
     a.player.buffered = 0.0
     a.player.awake = a.player.at + STAY
@@ -1030,12 +1054,13 @@ fn Player.choose(mut p: Player, what: Choosing, touch: bool = false) {
 /// Goes on in another quality, from where the film is. The next films have it too.
 fn App.choose_quality(mut a: App, rate: i64) {
     a.player.choosing = .Nothing
-    a.cancel_change()
-    if !a.player.open || !a.player.started || a.player.failed || rate == a.likes.quality { return }
+    if !a.player.open || !a.player.started || a.player.failed { return }
     if a.host.stages && a.host.overlays {
-        a.player.change = .Some(StreamChange { picture: a.picture(), quality: rate })
-        return a.ask_stream(true)
+        let c = a.requested()
+        c.quality = if rate == a.likes.quality { -1 } else { rate }
+        return a.switch_to(move c)
     }
+    if rate == a.likes.quality { return }
     a.likes.quality = rate
     a.keep_likes()
     a.player.awake = a.player.at + STAY
@@ -1047,13 +1072,16 @@ fn App.choose_quality(mut a: App, rate: i64) {
 /// Goes on with another sound, from where the film is.
 fn App.choose_sound(mut a: App, index: i64) {
     a.player.choosing = .Nothing
-    a.cancel_change()
-    if !a.player.open || !a.player.started || a.player.failed || index == a.player.tongue { return }
+    if !a.player.open || !a.player.started || a.player.failed { return }
     if a.host.stages && a.host.overlays {
-        a.player.change = .Some(StreamChange { picture: a.picture(), audio: index })
-        return a.ask_stream(true)
+        let c = a.requested()
+        c.audio = if index == a.player.tongue { -1 } else { index }
+        return a.switch_to(move c)
     }
+    if index == a.player.tongue { return }
+    a.cancel_change()
     a.apply_sound(index)
+    a.tell_now(.Ignored)
     if a.host.voices && a.player.direct { return a.todo.push(.Sound { stream: stream_of(a.player.tongues, index) }) }
     a.player.started = false
     a.player.waiting = true
@@ -1069,11 +1097,34 @@ fn App.apply_sound(mut a: App, index: i64) {
         a.keep_likes()
     }
     a.player.awake = a.player.at + STAY
-    a.tell_now(.Ignored)
 }
 
 struct StreamChange {
     which: Option<u64> = .None, picture: i64, audio: i64 = -1, quality: i64 = -1, direct: bool = false, session: str = "", repacked: bool = false
+}
+
+fn Player.selected_sound(p: Player) -> i64 {
+    if p.change is .Some(c) && c.audio >= 0 { c.audio } else { p.tongue }
+}
+
+fn Player.selected_subtitle(p: Player) -> Option<u64> {
+    if p.change is .Some(c) { c.which } else { p.track }
+}
+
+fn App.requested(a: App) -> StreamChange {
+    a.player.change.clone() ?? StreamChange { which: a.player.track, picture: a.picture() }
+}
+
+/// Each menu changes just its own choice. A second tap must not restart the same conversion.
+fn App.switch_to(mut a: App, move c: StreamChange) {
+    if a.player.change is .Some(old) && old.audio == c.audio && old.picture == c.picture && old.quality == c.quality {
+        a.player.change = .Some(move c)
+        return
+    }
+    a.cancel_change()
+    if c.audio < 0 && c.quality < 0 && c.picture == a.picture() { return }
+    a.player.change = .Some(move c)
+    a.ask_stream(true)
 }
 
 fn App.cancel_change(mut a: App) {
@@ -1117,26 +1168,30 @@ fn App.staged(mut a: App, ok: bool) {
     a.player.session = c.session.clone()
     a.player.buffered = 0.0
     a.player.alert = -1.0
-    if c.audio >= 0 { return a.apply_sound(c.audio) }
+    if c.audio >= 0 { a.apply_sound(c.audio) }
     if c.quality >= 0 {
         a.likes.quality = c.quality
         a.keep_likes()
-        return
     }
-    a.player.drawn = .Some(c.picture)
-    a.apply_subtitle(c.which)
+    if c.picture != a.picture() {
+        a.player.drawn = .Some(c.picture)
+        a.apply_subtitle(c.which)
+    } else if c.audio >= 0 { a.tell_now(.Ignored) }
 }
 
 fn App.subtitle(mut a: App, which: Option<u64>) {
     a.player.choosing = .Nothing
-    a.cancel_change()
-    if !a.player.open || a.player.track == which || which is .Some(i) && i >= a.player.tracks.len() { return }
+    if !a.player.open || which is .Some(i) && i >= a.player.tracks.len() { return }
     let was = a.picture()
     let picture = if which is .Some(i) && a.player.tracks[i].url.is_empty() { a.player.tracks[i].index } else { -1 }
-    if picture != was && a.host.stages && a.player.started && !a.player.failed {
-        a.player.change = .Some(StreamChange { which, picture })
-        return a.ask_stream(true)
+    if a.host.stages && a.player.started && !a.player.failed {
+        let c = a.requested()
+        c.which = which
+        c.picture = picture
+        a.switch_to(move c)
+        if picture != was { return }
     }
+    if which == a.player.track { return }
     a.apply_subtitle(which)
     if picture == was || a.player.failed { return }
     a.player.drawn = .Some(picture)
@@ -1467,7 +1522,7 @@ fn caption_group(a: App, top: bool, compact: bool, mut v: ui.View<Msg>) -> f32 {
     let room = a.player_room(v.width()) - 20.0
     let preferred = p.caption_points(if compact { 18.0 } else { 24.0 })
     let size = caption_size(mut v, lines, room, preferred)
-    if ios { size = std.num.max(size, std.num.min(preferred, 20.0)) }
+    if ios { size = std.num.max(size, std.num.min(preferred, p.caption_points(20.0))) }
     let group = v.open_col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0 })
     let count = 0u64
     for i in first..last {
@@ -1606,10 +1661,11 @@ fn qualities(a: App, room: f32, mut v: ui.View<Msg>) {
             let upto = from + (rates.len() - from + left - 1) / left
             v.row("from$from", ui.Box { w: .Hug, gap }) { mut v =>
                 for i in from..upto {
-                    let on = rates[i] == a.likes.quality
+                    let on = rates[i] == a.selected_quality()
                     let name = rate_name(rates[i])
                     let tone = if on { ButtonTone.Primary } else { ButtonTone.Quiet }
-                    action_face(mut v, "choice$i", name, name, if on { "On" } else { "" }, .Fixed(wide), height, tone, .Quality(rates[i]))
+                    let state = if !on { "" } else if rates[i] != a.likes.quality { "Switching" } else { "On" }
+                    action_face(mut v, "choice$i", name, name, state, .Fixed(wide), height, tone, .Quality(rates[i]))
                 }
             }
             from = upto

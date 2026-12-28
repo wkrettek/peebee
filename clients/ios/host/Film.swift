@@ -13,10 +13,10 @@ final class Film: UIView {
     private var prepared: AVURLAsset?
     private var pending: AVPlayerLayer?
     private var pendingWatches: [NSKeyValueObservation] = []
-    private var seeking = false
+    private var seeking = false, lead = 0.0
     private var buffering: DispatchWorkItem?
     private var watches: [NSKeyValueObservation] = []
-    private var ended: NSObjectProtocol?, clock: Any?, bell: Any?
+    private var endings: [NSObjectProtocol] = [], clock: Any?, bell: Any?
     private var on = false, over = false, start = 0.0
 
     override func layoutSubviews() {
@@ -118,10 +118,16 @@ final class Film: UIView {
         clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] _ in
             if let self, self.player.timeControlStatus == .playing { self.say() }
         }
-        ended = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
-            self?.over = true
-            self?.say()
-        }
+        endings = [
+            NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
+                self?.over = true
+                self?.say()
+            },
+            // A lost connection stops the player but leaves the item ready to play.
+            NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
+                self?.tell("Failed")
+            }
+        ]
     }
 
     // Decode behind the current picture. Only the visible player owns the audio and playback clock.
@@ -132,6 +138,8 @@ final class Film: UIView {
         let next = AVPlayer(playerItem: item)
         next.allowsExternalPlayback = false
         next.isMuted = true
+        // Before it loads, or the server would start converting from the beginning.
+        next.seek(to: time(now), toleranceBefore: .zero, toleranceAfter: .zero)
         let view = AVPlayerLayer(player: next)
         pending = view
         view.frame = bounds
@@ -142,6 +150,9 @@ final class Film: UIView {
             },
             view.observe(\.isReadyForDisplay) { [weak self] view, _ in
                 DispatchQueue.main.async { self?.catchUp(view) }
+            },
+            item.observe(\.loadedTimeRanges) { [weak self, weak view] _, _ in
+                DispatchQueue.main.async { if let view { self?.catchUp(view) } }
             }
         ]
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak view] in
@@ -156,9 +167,9 @@ final class Film: UIView {
         let position = now
         let drift = position - item.currentTime().seconds
         let playing = player.timeControlStatus == .playing && player.rate > 0
-        if playing && drift < -0.08 && drift >= -0.26 {
+        if playing && drift < -0.08 && -drift <= lead + 0.01 {
             seeking = true
-            DispatchQueue.main.asyncAfter(deadline: .now() - drift / Double(player.rate)) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() - (drift + 0.04) / Double(player.rate)) { [weak self] in
                 guard let self, self.pending === view else { return }
                 self.seeking = false
                 self.catchUp(view)
@@ -166,9 +177,12 @@ final class Film: UIView {
             return
         }
         if abs(drift) > 0.08 {
+            // Let loading reach the clock. A seek past what is loaded makes the server start converting again.
+            let loaded = item.loadedTimeRanges.contains { $0.timeRangeValue.containsTime(time(position + 2)) }
+            if playing && !loaded && drift > 0 && drift < 30 { return }
             seeking = true
-            // Lead a moving clock on slower seeks, then let it catch up.
-            let lead = playing ? min(max(drift, 0), 0.25) : 0
+            // Aim ahead of a moving clock by what the last seek took, then let it catch up.
+            lead = !playing ? 0 : lead > 0 && drift < 5 ? max(lead + drift, 0.25) : 0.25
             next.seek(to: time(position + lead), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
                 DispatchQueue.main.async {
                     guard let self, self.pending === view else { return }
@@ -205,6 +219,7 @@ final class Film: UIView {
         pending?.player = nil
         pending = nil
         seeking = false
+        lead = 0
     }
 
     func setSpeed(_ rate: Float) {
@@ -241,8 +256,8 @@ final class Film: UIView {
         buffering = nil
         drop(&clock)
         drop(&bell)
-        if let ended { NotificationCenter.default.removeObserver(ended) }
-        ended = nil
+        endings.forEach(NotificationCenter.default.removeObserver)
+        endings.removeAll()
         watches.removeAll()
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -283,6 +298,10 @@ final class Film: UIView {
         buffering?.cancel()
         buffering = nil
         if over { return tell("Ended") }
+        if player.timeControlStatus == .playing && !picture.isReadyForDisplay &&
+            !player.isExternalPlaybackActive && UIApplication.shared.applicationState == .active {
+            return tell("NoPicture")
+        }
         tell(player.timeControlStatus == .playing ? "Playing" : "Paused")
     }
 }

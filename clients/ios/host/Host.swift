@@ -39,6 +39,7 @@ final class Host {
         page.loadViewIfNeeded()
         let surface = page.view.subviews[0]
         self.surface = surface
+        surface.subviews.compactMap { $0 as? UITextField }.first?.addTarget(self, action: #selector(typing), for: .editingDidBegin)
         surface.backgroundColor = .clear
         // The library follows the keyboard. The player lays out its own safe controls.
         embedded = page.view.constraints.filter { $0.firstItem === surface }
@@ -123,14 +124,20 @@ final class Host {
 
     /// Blood draws the boxes, and the text goes through one hidden `UITextField`. iOS has to know which
     /// box that stands for: VoiceOver reads out what is typed, and the keyboard mustn't learn a password.
-    private func typing() {
+    @objc private func typing() {
         guard let surface, let box = surface.subviews.compactMap({ $0 as? UITextField }).first else { return }
         if box.autocapitalizationType != .none { box.autocapitalizationType = .none }
         let seen = take(app_typing).first as? [String: Any], secret = seen?["secret"] as? Bool ?? false
-        if box.isSecureTextEntry != secret { box.isSecureTextEntry = secret }
+        let name = seen?["name"] as? String
+        let keyboard: UIKeyboardType = name == "Server" ? .URL : .default
+        if box.isSecureTextEntry != secret || box.keyboardType != keyboard {
+            box.isSecureTextEntry = secret
+            box.keyboardType = keyboard
+            if box.isFirstResponder { box.reloadInputViews() }
+        }
         guard let seen, box.isFirstResponder else { return box.isAccessibilityElement = false }
         func n(_ key: String) -> CGFloat { CGFloat((seen[key] as? NSNumber)?.doubleValue ?? 0) }
-        let place = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h")), name = seen["name"] as? String
+        let place = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
         box.isAccessibilityElement = true
         box.accessibilityLabel = name
         box.accessibilityFrame = UIAccessibility.convertToScreenCoordinates(place, in: surface)

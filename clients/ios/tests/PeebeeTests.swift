@@ -141,7 +141,14 @@ final class PeebeeTests: XCTestCase {
         tap("Leave full screen")
         see("Full screen")
         waitForLandscape(false)
-        tap("Play")
+
+        // A clock can advance without a picture. Check the pixels after a fresh resume.
+        tap("Position")
+        tap("Back")
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from'")).firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        resume.tap()
+        see("Pause", 30)
         sleep(4)
         let shot = XCUIScreen.main.screenshot()
         picture("5 playing", shot)

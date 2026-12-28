@@ -234,11 +234,28 @@ pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         }
         return
     }
-    v.row("note", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-        // Something that is still going on isn't a fault.
-        say(mut v, "words", a.note, ui.Style { color: .Some(if a.note.ends_with("…") { t.muted } else { t.accent }) })
-        v.describe(0, ALERT)
-        if !a.failed.is_empty() { main_button(mut v, "again", "Try again", .Retry) }
+    let plain = ui.Font.sized(14.0, ui.FACE_REGULAR)
+    let ink = if a.note.ends_with("…") { t.muted } else { t.accent }
+    let room = std.num.max(v.width() - 2.0 * EDGE, 120.0)
+    let retry_w = if a.failed.is_empty() { 0.0 } else { button_width(mut v, "Try again") + 12.0 }
+    if width(mut v, a.note, plain) + retry_w <= room {
+        v.row("note", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            // Something that is still going on isn't a fault.
+            say(mut v, "words", a.note, ui.Style { color: .Some(ink) })
+            v.describe(0, ALERT)
+            if !a.failed.is_empty() { main_button(mut v, "again", "Try again", .Retry) }
+        }
+    } else {
+        let wrapped = wrap(mut v, a.note, plain, room, 4)
+        v.col("note", ui.Box { gap: 8.0 }) { mut v =>
+            v.text_box("words", a.note, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+            v.describe(0, ALERT)
+            for n in 0..wrapped.len() {
+                say(mut v, "line-$n", wrapped[n], ui.Style { font: plain, color: .Some(ink) })
+                v.decorative()
+            }
+            if !a.failed.is_empty() { main_button(mut v, "again", "Try again", .Retry) }
+        }
     }
 }
 
@@ -271,18 +288,28 @@ fn App.sign_in_list(a: App) -> ui.Id {
 }
 
 fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
-    if !a.asks_server() { return sign_in_form(a, t, page, mut v) }
-    // The way back to the other servers stays above the form, also while it scrolls.
+    let pad_v: f32 = if v.height() < 320.0 { 8.0 } else if v.height() < 480.0 { 12.0 } else { EDGE }
+    let login_page = if pad_v == EDGE { page } else { v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.xy(EDGE, pad_v) }) }
+    if !a.asks_server() { return sign_in_form(a, t, login_page, pad_v, false, mut v) }
+    // The way back to the other servers stays visible above or beside the form while it scrolls.
     v.key(.Escape, ui.Mods {}, .SwitchServer)
-    v.col("login", ui.Box { h: .Fill, style: page }) { mut v =>
+    if v.height() < 480.0 && v.width() >= FORM_W + 2.0 * (EDGE + HIT + BESIDE) {
+        v.row("login", ui.Box { h: .Fill, gap: BESIDE, style: login_page }) { mut v =>
+            back_button(a, t, mut v, .SwitchServer)
+            sign_in_form(a, t, v.style(ui.Style {}), pad_v, false, mut v)
+            v.spacer("balance", .Fixed(HIT), .Fixed(1.0))
+        }
+        return
+    }
+    v.col("login", ui.Box { h: .Fill, gap: 8.0, style: login_page }) { mut v =>
         back_button(a, t, mut v, .SwitchServer)
-        sign_in_form(a, t, v.style(ui.Style {}), mut v)
+        sign_in_form(a, t, v.style(ui.Style {}), pad_v, true, mut v)
     }
 }
 
-fn sign_in_form(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
-    let high = v.height() - 2.0 * EDGE - (if a.asks_server() { HIT } else { 0.0 })
-    v.scroll("sign-in", ui.Box { h: .Fill, style: page }) { mut v => v.col("in", ui.Box { align: .Center }) { mut v =>
+fn sign_in_form(a: App, t: ui.Theme, page: ui.StyleId, pad_v: f32, stacked: bool, mut v: ui.View<Msg>) {
+    let high = std.num.max(0.0, v.height() - 2.0 * pad_v - (if stacked { HIT + 8.0 } else { 0.0 }))
+    v.scroll("sign-in", ui.Box { w: .Fill, h: .Fill, style: page }) { mut v => v.col("in", ui.Box { align: .Center }) { mut v =>
         v.col("form", ui.Box { w: .Fill, max_w: FORM_W, min_h: high, justify: .Center, gap: 8.0 }) { mut v =>
             let selected = a.servers.index(a.me.server)
             let adding = a.asks_server() && selected.is_none()
@@ -305,7 +332,7 @@ fn sign_in_form(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             v.spacer("before", .Fill, .Fixed(6.0))
             wide_button(mut v, "go", "Sign in", .SignIn)
             // Leave room for an answer, including Try again, so the fields and button stay put.
-            v.col("answer", ui.Box { min_h: TALL }) { mut v =>
+            v.col("answer", ui.Box { min_h: if v.height() < 480.0 { 0.0 } else { TALL } }) { mut v =>
                 if a.note.is_empty() && a.expects(.SignIn) {
                     quiet(mut v, "waiting", "Signing in", t)
                     v.describe(0, ALERT)

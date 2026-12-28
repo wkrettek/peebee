@@ -241,7 +241,7 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         }
     }
     if !roomy { search_box(a, width, t, mut v) }
-    if !fits && !names.is_empty() { libraries(a, names, width, mut v) }
+    if !fits && !names.is_empty() && !compact_search(a, mut v) { libraries(a, names, width, mut v) }
 }
 
 fn libraries(a: App, names: Vec<str>, room: f32, mut v: ui.View<Msg>) {
@@ -303,6 +303,26 @@ fn App.searching(a: App) -> bool {
     a.here == home.child("search-box").child("search") || a.here == home.child("top").child("search-box").child("search")
 }
 
+/// A landscape keyboard can leave only the blank top of each poster visible.
+fn compact_search(a: App, mut v: ui.View<Msg>) -> bool { v.height() < 320.0 && !a.search.value.trim().is_empty() }
+
+fn search_results(a: App, items: Vec<Item>, t: ui.Theme, mut v: ui.View<Msg>) {
+    if !compact_search(a, mut v) { return cards(a, "found", items, 0, std.u64.MAX, 0, t, mut v) }
+    let grid = poster_grid(v.width())
+    v.col("found", ui.Box { gap: 8.0 }) { mut v =>
+        for row in 0..(items.len() + grid.columns - 1) / grid.columns {
+            v.row_ix(row, ui.Box { gap: grid.gap }) { mut v =>
+                for n in row * grid.columns..std.num.min((row + 1) * grid.columns, items.len()) {
+                    let i = items[n]
+                    v.col(i.key(), ui.Box { w: .Fixed(grid.w) }) { mut v =>
+                        action_button(mut v, "card", i.title, .Fixed(grid.w), HIT, .Quiet, .Show(i.id.clone()))
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The rows and the library buttons can arrive in either order.
 fn no_libraries(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     if a.finding || !a.note.is_empty() || a.part(EVERYTHING).count() > 0 { return }
@@ -333,7 +353,7 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 return
             }
             if a.shelf("found") is .Some(s) {
-                if !s.items.is_empty() { cards(a, "found", s.items, 0, std.u64.MAX, 0, t, mut v) }
+                if !s.items.is_empty() { search_results(a, s.items, t, mut v) }
                 else {
                     quiet(mut v, "none", "Nothing found", t)
                     v.describe(0, STATUS)
@@ -363,7 +383,10 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             heading(mut v, "title", "Everything")
             choices(a, EVERYTHING, t, mut v)
             if s.items.is_empty() { quiet(mut v, "none", "No matches", t) }
-            else { cards(a, "films", s.items, a.from, a.upto, a.home_lines().1, t, mut v) }
+            else {
+                let before = if a.in_list { a.home_lines().1 } else { 0 }
+                cards(a, "films", s.items, a.from, a.upto, before, t, mut v)
+            }
         }
     } }
 }

@@ -81,6 +81,37 @@ test "a file that will not play after all is converted, once" {
     assert a.screen() == .Home && !a.player.open
 }
 
+test "an advancing clock without a picture retries once with decoded video at the resume position" {
+    for source in [FILE, STREAM] {
+        let a = watching(233.0, source)
+        let _ = a.take()
+        let .Some(missing) = event_in(r#"{"Media":{"now":"NoPicture","at":233.0}}"#) else { assert false; return }
+        a.hear(move missing)
+        assert a.take().is_empty()
+        a.hear(.Media { now: .NoPicture, at: 234.0 })
+        let (id, _, _, _, body) = request(mut a)
+        assert body.contains("\"EnableDirectPlay\":false") && body.contains("\"AllowVideoStreamCopy\":false")
+        assert body.contains("\"StartTimeTicks\":2330000000")
+        a.hear(.Reply { id, status: 200, body: STREAM })
+        assert a.take().any({ d => d is .Play { at, going: true, .. } && at == 233.0 })
+        a.hear(.Media { now: .NoPicture, at: 233.0 })
+        a.hear(.Media { now: .NoPicture, at: 234.0 })
+        assert a.player.failed && wishes(mut a) == ["stop"]
+    }
+}
+
+test "brief frame delays and songs do not trigger video conversion" {
+    let a = watching(233.0, STREAM)
+    let _ = a.take()
+    a.hear(.Media { now: .NoPicture, at: 233.0 })
+    a.hear(.Media { now: .Playing, at: 233.75 })
+    a.hear(.Media { now: .NoPicture, at: 235.0 })
+    assert a.player.started && a.player.at == 233.75
+    a.player.song = true
+    a.hear(.Media { now: .NoPicture, at: 237.0 })
+    assert a.player.started && a.player.at == 237.0 && !a.player.encoded
+}
+
 test "a film that failed can be tried again, from where it was" {
     let a = watching(5.0, FILE)
     a.hear(.Media { now: .Playing, at: 42.0 })
@@ -280,6 +311,52 @@ test "iOS keeps the current picture, sound and clock while switching streams" {
     a.hear(.Media { now: .Playing, at: 44.0 })
     a.hear(.Reply { id: again, status: 500, body: "" })
     assert a.player.at == 44.0 && !a.player.waiting && a.likes.quality == 0 && a.player.tongue == 2
+}
+
+test "repeat taps keep a pending stream and turning off disc subtitles keeps the new sound" {
+    let a = watching(3986.0, STREAM)
+    a.host.stages = true
+    a.host.overlays = true
+    a.player.tracks = [Track { index: 3, name: "DVD", url: "", language: "eng" }]
+    a.player.track = .Some(0)
+    a.player.tongue = 2
+    a.hear(.Media { now: .Playing, at: 3986.0 })
+    heard(mut a)
+    press(mut a, .Sound(1))
+    let (id, _, _, _, _) = request(mut a)
+    press(mut a, .Sound(1))
+    assert a.take().is_empty()
+    a.hear(.Reply { id, status: 200, body: STREAM })
+    assert a.take().any({ d => d is .Stage { .. } })
+    press(mut a, .Sound(1))
+    assert a.take().is_empty()
+    press(mut a, .Subtitle(.None))
+    let (both, _, _, _, body) = request(mut a)
+    assert body.contains("\"AudioStreamIndex\":1,") && body.contains("\"SubtitleStreamIndex\":-1,")
+    press(mut a, .Subtitle(.None))
+    assert a.take().is_empty()
+    a.hear(.Reply { id: both, status: 200, body: STREAM })
+    assert a.take().any({ d => d is .Stage { .. } })
+    assert a.player.tongue == 2 && a.player.track == .Some(0)
+    a.hear(.Media { now: .Playing, at: 3990.0 })
+    a.hear(.Staged { ok: true })
+    assert a.player.tongue == 1 && a.player.track.is_none() && a.player.at == 3990.0
+    heard(mut a)
+    press(mut a, .Quality(1000000))
+    let (stale, _, _, _, _) = request(mut a)
+    press(mut a, .Sound(2))
+    let (latest, _, _, _, query) = request(mut a)
+    assert query.contains("\"AudioStreamIndex\":2,") && query.contains("\"MaxStreamingBitrate\":1000000,")
+    a.hear(.Reply { id: stale, status: 200, body: STREAM })
+    assert a.take().is_empty()
+    a.hear(.Reply { id: latest, status: 200, body: STREAM })
+    assert a.take().any({ d => d is .Stage { .. } })
+    press(mut a, .Sound(1))
+    let (quality, _, _, _, back) = request(mut a)
+    assert back.contains("\"AudioStreamIndex\":1,") && back.contains("\"MaxStreamingBitrate\":1000000,")
+    a.hear(.Reply { id: quality, status: 200, body: STREAM })
+    a.hear(.Staged { ok: false })
+    assert a.player.change.is_none() && a.likes.quality == 0 && a.player.tongue == 1 && a.player.going
 }
 
 test "simultaneous subtitle layers show each line once and keep their own end times" {
@@ -720,6 +797,16 @@ test "phone playback wraps a long caption above the controls and keeps full scre
         if w < 500.0 { assert lines.len() > 1 }
         assert nodes.any({ n => n.name == "Full screen" && n.x > w / 2.0 && n.x + n.w <= w && n.y + n.h <= h })
         assert nodes.any({ n => n.name == "Speed" })
+    }
+    let last = 0.0f32
+    for size in SIZES {
+        press(mut a, .CaptionSize(size))
+        let scene = ui.Scene.open<Msg>(256, 375.0, 667.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(a, mut shell, ui.OutlineText {}, draw)
+        let .Some(line) = seen(scene).find({ n => n.role == "text" && a.player.line.contains(n.name) }) else { assert false; return }
+        assert line.h > last
+        last = line.h
     }
 }
 

@@ -86,6 +86,7 @@ fn variant(v: std.json.Value) -> Option<str> {
 fn playback(name: str) -> Option<Playback> {
     match name {
         "Playing" => .Some(.Playing)
+        "NoPicture" => .Some(.NoPicture)
         "Paused" => .Some(.Paused)
         "Waiting" => .Some(.Waiting)
         "Ended" => .Some(.Ended)

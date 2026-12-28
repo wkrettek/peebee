@@ -47,6 +47,10 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         if s.app.follow(mut s.surface.window) {
             s.surface.window.invalidate()
             s.surface.step_hidden_with(s.app, handle, peebee.app.draw)
+            if s.app.focus_revealed_field(mut s.surface.window) {
+                s.surface.window.invalidate()
+                s.surface.step_hidden_with(s.app, handle, peebee.app.draw)
+            }
         }
         s.surface.show_single_line(handle, 0.0, 0)
         let requests = s.surface.requests(if ui.engine.current_field(s.surface.window, s.surface.window.focused()) is .Some(_) { MOST_TYPED } else { 0 }, false)

@@ -124,6 +124,11 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     !same || redraw
 }
 
+/// Finish a Return that had to scroll before the next keystroke arrives.
+pub fn App.focus_revealed_field(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    !a.aim.is_none() && !a.form_list().is_none() && a.take_aim(mut scene)
+}
+
 /// Gives the focus to the box that should have it, once that is on the screen.
 fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     // Back sends a focus command through [[on]]. A film ending by itself comes through [[App.hear]]
@@ -150,6 +155,14 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     }
     let aimed = !id.is_none() && !(scene.rect_of(id) is .None)
     if aimed {
+        // Focus rejects fields outside the viewport. Reveal the field first.
+        let list = a.form_list()
+        if !list.is_none() && id == a.aim && scene.rect_of(id) is .Some(field) && scene.rect_of(list) is .Some(area) {
+            let above = field.y - area.y
+            let below = field.y + field.h - area.y - area.h
+            let by = if above < 0.0 { above } else { std.num.max(below, 0.0) }
+            if scroll(mut scene, list, by) { return true }
+        }
         a.aim = ui.Id.none()
         let _ = scene.input_with(mut a, .Focus { id }, draw, on)
     }
@@ -200,8 +213,7 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     // The first forms scroll too, but Home and End still belong to their text fields.
     let list = match a.screen() {
         _ if a.report.open => screen_key("dialog").child("report")
-        .SignIn if !a.servers.open => a.sign_in_list()
-        .Welcome => screen_key("welcome")
+        _ if !a.form_list().is_none() => a.form_list()
         _ => a.list()
     }
     let was = a.focus_y
