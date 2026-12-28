@@ -1,0 +1,79 @@
+namespace peebee.native
+
+shareable extern service Typesetter {
+    fn load(script: [u8]) -> u64 = "peebee_screen_ass_load"
+    fn frame(w: u64, h: u64, ms: i64, size: u64, lift: u64, mut bounds: [u64]) -> u64 = "peebee_screen_ass_frame"
+    fn copy(mut pixels: [u8]) = "peebee_screen_ass_copy"
+}
+
+@derive(Copy, Eq)
+struct Canvas { w: u64 = 0, h: u64 = 0, size: u64 = 0, lift: u64 = 0 }
+struct Render { serial: u64, script: Option<str> = .None, canvas: Canvas = Canvas {}, ms: i64 = 0 }
+struct Rendered { serial: u64, canvas: Canvas, bounds: [u64; 4], pixels: Vec<u8> }
+struct Subtitles { serial: u64 = 0, image: u32 = 0, canvas: Canvas = Canvas {} }
+
+/// A font search or a complicated sign must never hold up the video. Skip superseded frames.
+fn typeset(jobs: std.sync.Channel<Render>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd)
+    needs { Typesetter, std.sys.Net }
+{
+    let ready = false
+    while (try jobs.recv()) is .Ok(job) {
+        let r = move job
+        while jobs.try_recv() is .Ok(next) {
+            if next.script.is_none() { next.script = std.mem.take(mut r.script) }
+            r = move next
+        }
+        if r.script is .Some(text) { ready = Typesetter.load(std.bytes.of_str(text)) != 0 }
+        let c = r.canvas
+        let bounds: [u64; 4] = [0, 0, 0, 0]
+        if !ready { continue }
+        if Typesetter.frame(c.w, c.h, r.ms, c.size, c.lift, mut bounds) == 0 && r.script.is_none() { continue }
+        let pixels: Vec<u8> = Vec.filled(4 * bounds[2] * bounds[3], 0)
+        if !pixels.is_empty() { Typesetter.copy(mut pixels) }
+        std.sync.Shared.with_mutex(desk, { mut d => d.subtitles = .Some(Rendered { serial: r.serial, canvas: c, bounds, pixels: std.mem.take(mut pixels) }) })
+        std.sys.Net.send(ring, b"!") ?? ()
+    }
+    let _ = Typesetter.load([])
+}
+
+fn Subtitles.update(mut s: Subtitles, mut a: peebee.app.App, film: Own, w: f32, h: f32, scale: f32, drawn: bool, jobs: std.sync.Channel<Render>, mut window: ui.Window)
+    needs { std.sys.Clock, ui.WindowHost }
+{
+    let active = a.player.open && !a.player.failed && a.player.script.is_some()
+    let loading = a.player.script is .Some(text) && !text.is_empty()
+    if !active && s.canvas.w == 0 { return }
+    let script: Option<str> = .None
+    if !active || loading {
+        s.serial += 1
+        if s.image != 0 { window.release_image(ui.ImageId { raw: s.image }); s.image = 0 }
+        a.player.overlay = peebee.app.SubtitleImage {}
+        if !active {
+            s.canvas = Canvas {}
+            let _ = jobs.try_send(Render { serial: s.serial, script: .Some("") })
+            return
+        }
+        script = std.mem.replace(mut a.player.script, .Some(""))
+    }
+    let fw = std.num.max(1.0, a.player.film_w)
+    let fh = std.num.max(1.0, a.player.film_h)
+    let by = std.num.min(w / fw, h / fh)
+    let dots = std.num.min(scale, 2560.0 / std.num.max(1.0, by * std.num.max(fw, fh)))
+    let lift = if a.controls_shown() { std.num.max(0.0, a.controls_height(w) - (h - fh * by) / 2.0) } else { 0.0 }
+    let canvas = Canvas { w: std.num.max(1.0, fw * by * dots).to_u64(), h: std.num.max(1.0, fh * by * dots).to_u64(), size: a.player.caption_size.to_u64(), lift: std.num.min(50.0, 100.0 * lift / std.num.max(1.0, fh * by)).to_u64() }
+    if !loading && !drawn && canvas == s.canvas { return }
+    s.canvas = canvas
+    let _ = jobs.try_send(Render { serial: s.serial, script, canvas, ms: film.place(std.sys.Clock.now()) / 1000 })
+}
+
+fn Subtitles.show(mut s: Subtitles, mut p: peebee.app.Player, frame: Rendered, mut window: ui.Window) needs { ui.WindowHost } {
+    let b = frame.bounds
+    if frame.pixels.is_empty() {
+        if s.image != 0 { window.release_image(ui.ImageId { raw: s.image }); s.image = 0 }
+        p.overlay = peebee.app.SubtitleImage { ready: true }
+        return
+    }
+    s.image = window.replace_image(ui.ImageId { raw: s.image }, frame.pixels, b[2], b[3]).raw
+    let w = frame.canvas.w.to_f32()
+    let h = frame.canvas.h.to_f32()
+    p.overlay = peebee.app.SubtitleImage { ready: s.image != 0, id: s.image, rect: ui.Rect { x: b[0].to_f32() / w, y: b[1].to_f32() / h, w: b[2].to_f32() / w, h: b[3].to_f32() / h } }
+}

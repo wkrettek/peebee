@@ -50,6 +50,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
 /// Where the request threads and the window meet.
 struct Desk {
     answers: Vec<peebee.app.Event>, posters: Vec<Poster> = []
+    subtitles: Option<Rendered> = .None
     /// Which kinds of letters have turned up, a bit for each, and the fonts that the window doesn't have yet.
     known: u64 = 0, lettering: Vec<Lettering> = []
 }
@@ -84,7 +85,7 @@ priv fn run_decoder_mode(args: Vec<str>) -> Option<u8> needs { std.sys.Stdio, pe
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, ui.WindowHost, FilmScreen, ScreenMemory, peebee.film.JointHost, peebee.film.JointMemory, peebee.sound.Pulse, peebee.source.Drive } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, ui.WindowHost, FilmScreen, Typesetter, ScreenMemory, peebee.film.JointHost, peebee.film.JointMemory, peebee.sound.Pulse, peebee.source.Drive } {
         let args = std.os.args()
         if std.os.target() is .Linux && run_decoder_mode(args) is .Some(code) { return code }
         let o = read_options(args) catch { BadOption { text } => {
@@ -115,7 +116,7 @@ priv fn our_letters() needs { std.sys.Fs, FilmScreen } {
 }
 
 priv fn run(asked: Options) -> u8
-    needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.sys.Dns, std.os.Libc, std.tasks.Tasks, ui.WindowHost, FilmScreen, ScreenMemory, peebee.film.JointHost, peebee.film.JointMemory, peebee.sound.Pulse, peebee.source.Drive }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.sys.Dns, std.os.Libc, std.tasks.Tasks, ui.WindowHost, FilmScreen, Typesetter, ScreenMemory, peebee.film.JointHost, peebee.film.JointMemory, peebee.sound.Pulse, peebee.source.Drive }
     fails { std.sys.IoError, std.os.Errno }
 {
     let keep = Keep.open()?
@@ -137,13 +138,15 @@ priv fn run(asked: Options) -> u8
     }
     if std.os.target() is .MacOs { FilmScreen.font([]) }
     let _ = window.set_min_size(480.0, 480.0)
-    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true, listens: true, kept: keep.kept(), loud: true, peeks: true, readies: true, recalls: true, quick: true, chips: std.os.target() is .Linux, voices: true, stages: true, scout: true, under: true, along: true, bag: keep.bag(), reports: true, crashed: keep.crashed() })
+    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true, listens: true, kept: keep.kept(), loud: true, peeks: true, readies: true, recalls: true, quick: true, chips: std.os.target() is .Linux, voices: true, stages: true, scout: true, under: true, typesets: true, along: true, bag: keep.bag(), reports: true, crashed: keep.crashed() })
     let desk = std.sync.Shared.new_mutex(Desk { answers: [] })
     defer std.sync.Shared.release_mutex(move desk)
     let line: std.sync.Channel<peebee.app.Do> = std.sync.Channel.new(256)
     defer std.sync.Channel.release(move line)
     let lists: std.sync.Channel<Vec<peebee.app.Do>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move lists)
+    let scripts: std.sync.Channel<Render> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move scripts)
     let calls: std.sync.Channel<(str, str)> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move calls)
     let want: std.sync.Shared<std.sync.Mutex<Ahead>> = std.sync.Shared.new_mutex(Ahead {})
@@ -190,7 +193,8 @@ priv fn run(asked: Options) -> u8
         let places = fork { try_places(lists, desk, ring) }
         let ahead = fork { fetch_ahead(want, nudges, ends, desk, ring) }
         let news = fork { listen(calls, desk, ring) }
-        show(mut window, mut app, o, keep, line, lists, desk, hear, signals, desktop, orders, source, cargo, way, ear, chime, want, nudges, ends, calls)
+        let subtitles = fork { typeset(scripts, desk, ring) }
+        show(mut window, mut app, o, keep, line, lists, desk, hear, signals, desktop, orders, source, cargo, way, ear, chime, want, nudges, ends, calls, scripts)
         for q in orders { q.close() }
         cargo.close()
         peebee.source.close(way)
@@ -199,6 +203,8 @@ priv fn run(asked: Options) -> u8
         lists.close()
         nudges.close()
         calls.close()
+        scripts.close()
+        subtitles.join()
         std.sync.Shared.with_mutex(ending, { mut e => e = true })
         std.sync.Shared.with_mutex(ear, { mut e => e.over = true })
         let _ = try std.sys.Net.send(chime, b"!")
@@ -232,7 +238,7 @@ priv const ORDER_NS: u64 = 500_000_000
 /// What the app says this device can play: the files and pictures that clients/film/build.sh gives the helper, with any
 /// sound, but no H.264 with colours for every dot, as in a screen recording. Without the names, a film of another kind
 /// would be tried first, which takes a third of a second on a phone's line. If the player can't after all, the app asks the server to convert.
-priv const CAN: str = r#"{"Name":"Peebee","DirectPlayProfiles":[{"Type":"Video","Container":"mp4,m4v,mov,3gp,3g2,mj2,mkv,webm,ts,m2ts,mts,mpegts,avi","VideoCodec":"h264,hevc,av1,vp8,vp9,mpeg4,mpeg2video"},{"Type":"Audio","Container":"mp3,flac","AudioCodec":"mp3,flac"}],"TranscodingProfiles":[{"Container":"ts","Type":"Video","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2"}],"CodecProfiles":[{"Type":"Video","Codec":"h264","Conditions":[{"Condition":"EqualsAny","Property":"VideoProfile","Value":"high|main|baseline|constrained baseline|high 10|high 10 intra","IsRequired":false}]}],"SubtitleProfiles":[{"Format":"vtt","Method":"External"},{"Format":"ass","Method":"External"},{"Format":"ssa","Method":"External"}]}"#
+priv const CAN: str = r#"{"Name":"Peebee","DirectPlayProfiles":[{"Type":"Video","Container":"mp4,m4v,mov,3gp,3g2,mj2,mkv,webm,ts,m2ts,mts,mpegts,avi","VideoCodec":"h264,hevc,av1,vp8,vp9,mpeg4,mpeg2video"},{"Type":"Audio","Container":"mp3,flac","AudioCodec":"mp3,flac"}],"TranscodingProfiles":[{"Container":"ts","Type":"Video","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2"}],"CodecProfiles":[{"Type":"Video","Codec":"h264","Conditions":[{"Condition":"EqualsAny","Property":"VideoProfile","Value":"high|main|baseline|constrained baseline|high 10|high 10 intra","IsRequired":false}]}],"SubtitleProfiles":[{"Format":"ass","Method":"External"},{"Format":"ssa","Method":"External"},{"Format":"vtt","Method":"External"}]}"#
 /// 32 random digits, or nothing if the system has none.
 priv fn hex_name() -> str needs { std.sys.Random } {
     let b = std.sys.Random.bytes(16) catch { _ => return "" }
@@ -258,7 +264,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     orders: Vec<std.sync.Channel<peebee.source.Order>>, source: Vec<std.sync.Shared<std.sync.Mutex<peebee.source.Line>>>,
     cargo: std.sync.Channel<peebee.source.Order>, way: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>,
     ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>, chime: std.os.Fd,
-    want: std.sync.Shared<std.sync.Mutex<Ahead>>, nudges: std.sync.Channel<()>, ends: std.sync.Channel<()>, calls: std.sync.Channel<(str, str)>)
+    want: std.sync.Shared<std.sync.Mutex<Ahead>>, nudges: std.sync.Channel<()>, ends: std.sync.Channel<()>, calls: std.sync.Channel<(str, str)>, scripts: std.sync.Channel<Render>)
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Stdio, ui.WindowHost, FilmScreen, ScreenMemory, peebee.film.JointHost, peebee.film.JointMemory }
 {
     let scene = ui.Scene.open<peebee.app.Msg>(256, o.width, o.height)
@@ -269,6 +275,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     let last_call = if std.sys.Signals.poll_fd(signals) is .Some(f) { window.watch_fd(f.raw_fd()) } else { Option<ui.FdWake>.None }
     let film = Own { trace: std.sys.Env.var("PEEBEE_TRACE") == .Some("1") }
     let other = Own { trace: film.trace }
+    let subs = Subtitles {}
     let active: u64 = 0
     let deadline: u64 = 0
     let hold = Hold {}
@@ -287,7 +294,8 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     loop {
         app.at_time(std.time.format_rfc3339(std.sys.Clock.wall()))
         // Another screen may have smaller dots.
-        if window.window_display() is .Some(d) { app.sharpen(d.scale.to_f64()) }
+        let scale = if window.window_display() is .Some(d) { d.scale } else { 1.0 }
+        app.sharpen(scale.to_f64())
         if app.follow(mut scene) { scene.invalidate() }
         // What the app wants done. Places to try go together.
         let places: Vec<peebee.app.Do> = []
@@ -438,6 +446,10 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             again = true
             scene.invalidate()
         }
+        if app.player.script.is_some() || subs.canvas.w != 0 {
+            let vp = scene.vp()
+            subs.update(mut app, film, vp.w, vp.h, scale, drawn, scripts, mut window)
+        }
         // The desktop's media keys, and what it knows of the film.
         for press in keys.step(desktop, app.playing(), std.sys.Clock.now()) {
             app.hear(.Remote { press })
@@ -524,7 +536,11 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             scene.invalidate()
         }
         // Answers that came in.
-        let (answers, posters, lettering) = std.sync.Shared.with_mutex(desk, { mut d => (std.mem.take(mut d.answers), std.mem.take(mut d.posters), std.mem.take(mut d.lettering)) })
+        let (answers, posters, lettering, subtitles) = std.sync.Shared.with_mutex(desk, { mut d => (std.mem.take(mut d.answers), std.mem.take(mut d.posters), std.mem.take(mut d.lettering), std.mem.take(mut d.subtitles)) })
+        if subtitles is .Some(frame) && frame.serial == subs.serial && app.player.script.is_some() {
+            subs.show(mut app.player, frame, mut window)
+            scene.invalidate()
+        }
         learn_letters(mut window, lettering)
         // Pictures and sound ring here too.
         let bin = std.bytes.Bytes.new()

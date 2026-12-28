@@ -183,6 +183,8 @@ pub struct Player {
     /// How many bits a second the film's file takes.
     bitrate: i64 = 0
     cues: Vec<Cue> = []
+    pub script: Option<str> = .None
+    pub overlay: SubtitleImage = SubtitleImage {}
     /// The subtitle on screen now.
     pub line: str = ""
     pub upper: u64 = 0
@@ -190,7 +192,7 @@ pub struct Player {
     /// Where the line next changes, as the host was asked to report.
     alert: f64 = -1.0
     /// The host's picture of the film, and its size, if it draws one.
-    film: u32 = 0, film_w: f32 = 0.0, film_h: f32 = 0.0
+    film: u32 = 0, pub film_w: f32 = 0.0, pub film_h: f32 = 0.0
     /// The controls are shown until the film gets here.
     awake: f64 = 0.0
     /// Whether a finger came down while they were hidden, so that it only brings them back.
@@ -780,7 +782,7 @@ fn App.fill_screen(mut a: App, on: bool) {
     a.todo.push(.FullScreen { on })
 }
 
-fn App.controls_shown(a: App) -> bool {
+pub fn App.controls_shown(a: App) -> bool {
     let p = a.player
     p.song || p.failed || p.countdown > 0 || !p.going && p.awake >= 0.0 || p.choosing != .Nothing || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
 }
@@ -1130,6 +1132,8 @@ fn App.subtitle(mut a: App, which: Option<u64>) {
 fn App.apply_subtitle(mut a: App, which: Option<u64>) {
     a.player.track = which
     a.player.cues = []
+    a.player.script = .None
+    a.player.overlay = SubtitleImage {}
     a.player.line = ""
     a.player.alert = -1.0
     a.player.awake = a.player.at + STAY
@@ -1161,7 +1165,9 @@ fn App.fetch_cues(mut a: App) {
 
 fn App.got_cues(mut a: App, body: str) {
     if !a.player.open { return }
-    a.player.cues = if body.contains("[Events]") && body.contains("Dialogue:") { read_ass(body) } else { read_vtt(body) }
+    let styled = body.contains("[Events]") && body.contains("Dialogue:")
+    a.player.script = if styled && a.host.typesets && body.len() <= 16 * 1024 * 1024 { .Some(body.clone()) } else { .None }
+    a.player.cues = if styled { read_ass(body) } else { read_vtt(body) }
     a.show_line()
 }
 
@@ -1321,6 +1327,15 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     }
     v.stack("player", ui.Box.fill()) { mut v =>
         if a.host.overlays { v.surface("picture", FILM, .Fill, .Fill) } else if !a.host.under || p.film == 0 { screen(p, mut v) }
+        if p.overlay.id != 0 && p.film_w > 0.0 && p.film_h > 0.0 {
+            let by = std.num.min(v.width() / p.film_w, v.height() / p.film_h)
+            let (w, h) = (p.film_w * by, p.film_h * by)
+            let r = p.overlay.rect
+            v.col("typeset", ui.Box { h: .Fill, pad: ui.Insets { left: (v.width() - w) / 2.0 + r.x * w, top: (v.height() - h) / 2.0 + r.y * h, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                v.image("signs", ui.Size { w: r.w * w, h: r.h * h }, ui.ImageId { raw: p.overlay.id })
+                v.decorative()
+            }
+        }
         // Keep the picture before Back in focus order. A disabled button mustn't pass a tap to it.
         v.col("touch", ui.Box { h: .Fill }) { mut v =>
             v.rect("film", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
@@ -1435,6 +1450,11 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
     }
 }
 
+pub struct SubtitleImage { pub ready: bool = false, pub id: u32 = 0, pub rect: ui.Rect = ui.Rect.zero() }
+
+/// Keep the transcript accessible while the host draws the original track.
+fn Player.caption_opacity(p: Player) -> f32 { if p.overlay.ready { 0.001 } else { 1.0 } }
+
 fn caption_group(a: App, top: bool, compact: bool, mut v: ui.View<Msg>) {
     let p = a.player
     let lines = p.line.split("\n")
@@ -1446,7 +1466,7 @@ fn caption_group(a: App, top: bool, compact: bool, mut v: ui.View<Msg>) {
     let preferred = p.caption_points(if compact { 18.0 } else { 24.0 })
     let size = caption_size(mut v, lines, room, preferred)
     if ios { size = std.num.max(size, std.num.min(preferred, 20.0)) }
-    v.col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0 }) { mut v =>
+    v.col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0, style: v.style(ui.Style { opacity: p.caption_opacity() }) }) { mut v =>
         for i in first..last {
             if !ios { on_black(mut v, "line$i", lines[i], size, 0.9); continue }
             let rows = wrap(mut v, lines[i], ui.Font.sized(size, ui.FACE_MEDIUM), room - 6.0, std.u64.MAX)
@@ -1637,7 +1657,7 @@ const BAR_PAD: f32 = 12.0
 const ROW_GAP: f32 = 2.0
 
 /// Time line, transport and, when needed, a separate row of sound controls.
-fn App.controls_height(a: App, wide: f32) -> f32 {
+pub fn App.controls_height(a: App, wide: f32) -> f32 {
     let split = a.split_controls(wide, a.player.tongues.len() > 1, a.rates().len() > 1)
     2.0 * BAR_PAD + HIT + ROW_GAP + TRANSPORT + (if split { ROW_GAP + HIT } else { 0.0 })
 }

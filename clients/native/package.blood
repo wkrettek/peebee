@@ -6,7 +6,8 @@ Package {
     // `film/screen.inc`, which calls `row.blood`, and for asking the whole network at once: `set_option` in `net.blood`.
     ffi: .Some { value: Ffi {
         symbols: ["peebee_screen_*", "peebee_row"]
-        linux: Link { c_sources: ["decoder_embed.c"], include_dirs: ["."], c_flags: ["-std=c17", "-Wall", "-Wextra"] }
+        macos: Link { c_sources: ["ass.c"], c_flags: ["-std=c17", "-Wall", "-Wextra"] }
+        linux: Link { c_sources: ["decoder_embed.c", "ass.c"], include_dirs: ["."], c_flags: ["-std=c17", "-Wall", "-Wextra"] }
     } }
     deps: [
         Dep { name: "ui", allow_ffi: true }

@@ -1360,6 +1360,9 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
       await chooseSubtitle(tracks.find(t => !!t.IsExternal === external).label)
       await app.see(words, { ms: 2500 }); assert.deepEqual((await app.text()).filter(x => /^m |100 0/.test(x)), [])
     }
+    for (const t of tracks) {
+      assert.ok(door.log.some(l => l.includes('/Subtitles/' + t.Index + '/') && /\/Stream\.ass(?:\?|$)/i.test(l)), 'the original styled track reaches the client')
+    }
     const large = await app.see('From the side')
     const { height } = await app.size()
     assert.ok(large.y + large.h < height / 2, 'upper sign')
