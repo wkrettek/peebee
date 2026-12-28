@@ -735,7 +735,10 @@ scenario('APP-10 APP-12208 APP-12209 home shows only rows that have something', 
   await app.resize(480, 640)
   const recent = async () => (await app.see('Recently added', { role: 'heading' })).y
   const y = await recent()
-  await app.click('Next titles', 'button'); await app.see('Play Fin Tales S01E02', { role: 'button' })
+  await tabTo('Resume Long Drift'); await app.key('up')
+  await until('the enabled arrow', async () => (await focused())?.name === 'Next titles', 3000)
+  await app.key('enter'); await app.see('Play Fin Tales S01E02', { role: 'button' })
+  await until('the return arrow', async () => (await focused())?.name === 'Previous titles', 3000)
   assert.equal(await recent(), y)
   await app.click('Previous titles', 'button'); await app.see('Resume Long Drift', { role: 'button' })
   await app.resize(size.width, size.height)
@@ -748,11 +751,13 @@ const FILMS = ['Blue Reef', 'Deep Trench', 'A Green Sea', 'Long Drift', 'Red Tid
 // The grid's button covers the poster and the 42 points for the title and year below it.
 const posterBox = card => ({ ...card, h: card.h - 42 })
 scenario('APP-11 a library lists its films by name', async () => {
-  await home(); await library('Movies'); await app.see('Red Tide', { role: 'button' })
+  await home(); await tabTo('Movies'); await app.key('enter'); await app.see('Movies', { role: 'heading' })
+  await app.see('Red Tide', { role: 'button' })
   const search = await app.see('Search', { role: 'textbox' })
-  await library('Shows'); await app.see('Fin Tales', { role: 'button' })
+  await tabTo('Shows'); await app.key('enter'); await app.see('Fin Tales', { role: 'button' })
+  await until('focus stays on Shows', async () => (await focused())?.name === 'Shows', 3000)
   near((await app.find('Search', 'textbox')).x, search.x, 1, 'Search stays in place')
-  await app.click('Shows', 'button'); await app.see('Everything', { role: 'heading' })
+  await app.key('enter'); await app.see('Everything', { role: 'heading' })
   await library('Movies')
   await until('all the films in order', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === FILMS.join())
   for (const [width, height, columns] of CLIENT === 'web' ? [[390, 844, 2], [320, 568, 2]] : [[480, 640, 3]]) {

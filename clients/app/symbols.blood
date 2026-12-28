@@ -146,7 +146,7 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
                 v.rect("light", ui.Box { w: .Fixed(15.0), h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(paint(PEANUT)), radius: 1.5 }) })
             }
         }
-        if hot { player_hint(a, sign, mut v) }
+        if hot && a.player.choosing == .Nothing { player_hint(a, sign, mut v) }
     }
 }
 
@@ -197,7 +197,7 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
             if offer { offer_quality(p, mut v) }
             if captions {
                 let words = p.line.split("\n")
-                let size = caption_size(mut v, words, room - 12.0, 16.0)
+                let size = caption_size(mut v, words, room - 12.0, p.caption_points(16.0))
                 v.col("captions", ui.Box { w: .Hug, align: .Center, style: v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM)), radius: 4.0, pad: ui.Insets.xy(6.0, 2.0) }) }) { mut v =>
                     for i in 0..words.len() { caption_words(mut v, "line$i", words[i], room - 12.0, size) }
                 }

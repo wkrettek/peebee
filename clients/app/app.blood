@@ -1358,6 +1358,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                     let clear = id == v.id
                     let _ = try a.screens.pop()
                     a.come_back()
+                    a.refocus = ui.Id.none()
                     a.choices = .Closed
                     a.note = ""
                     a.failed = []
@@ -1432,7 +1433,11 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SortBy { by, down } => a.sort_by(by, down)
         .Only(what) => a.show_part(what)
         .MoreGenres(line) => a.more_genres = line
-        .ResumePage(from) => a.resume_from = from
+        .ResumePage(from) => {
+            a.resume_from = from
+            if from == 0 && a.focus == carousel_arrow("prev") { a.refocus = carousel_arrow("next") }
+            if a.focus == carousel_arrow("next") && from + a.wide >= a.going_on().len() { a.refocus = carousel_arrow("prev") }
+        }
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
