@@ -833,3 +833,19 @@ test "landscape audio menu fits the main track and a long commentary label" {
         assert a.player.choosing == .Nothing && !a.controls_shown() && a.player.tongue == selected
     }
 }
+
+test "APP-5876 a button that hears the pointer is one stop for the Tab key" {
+    let a = signed_in()
+    a.host.readies = true
+    a.shelves.push(Shelf { key: "latest", items: [Item { id: "s1", title: "Show", kind: "Series" }] })
+    a.shelves.push(Shelf { key: "show/s1", items: [Item { id: "e1", title: "One", kind: "Episode", show: "s1", ticks: 9000000000 }, Item { id: "e2", title: "Two", kind: "Episode", show: "s1", ticks: 9000000000 }] })
+    a.go(.Page { id: "s1" })
+    let w = ui.Scene.open<Msg>(256, 800.0, 900.0)
+    frame(mut a, mut w, 0, [])
+    let stops: Vec<str> = []
+    for n in 1..30 {
+        frame(mut a, mut w, n, [.Tab])
+        for s in seen(w) { if s.focused { stops.push(s.name.clone()) } }
+    }
+    assert stops.len() == 29 && stops.contains("Play") && stops.contains("Play One")
+}

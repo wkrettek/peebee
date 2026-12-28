@@ -91,13 +91,15 @@ const HOVERS_MS: u64 = 100
 /// Something that plays `item` from `from` at a press, and the screen it is on.
 struct Hover { item: str, from: i64, on: Screen }
 fn App.is_hovered(a: App, id: str) -> bool { a.hover is .Some(h) && h.item == id && h.on == a.screen() }
-/// Hears the pointer on the button that was just drawn, which plays `i`. Only one thing can hear a button, so with `slides`
-/// this also moves "Continue watching" sideways.
-fn hovers(a: App, i: Item, mut v: ui.View<Msg>, slides: bool = false) {
-    let here = a.is_hovered(i.id)
+/// Something that plays at a press, for [[hears]].
+struct Plays { item: str, from: i64, readies: bool, hovered: bool }
+fn App.plays(a: App, i: Item) -> Plays { Plays { item: i.id.clone(), from: i.position, readies: a.host.readies, hovered: a.is_hovered(i.id) } }
+/// Hears the pointer on the button that was just drawn. On nothing around it, or that would be a stop for the Tab key too.
+/// Only one thing can hear a button, so with `slides` this also moves "Continue watching" sideways.
+fn hears(p: Plays, mut v: ui.View<Msg>, slides: bool = false) {
     v.on_input({ move e => match e.kind {
-        .Move if a.host.readies && !here => .Send(Msg.Hover { id: i.id.clone(), from: i.position })
-        .Leave if here => .Send(Msg.Unhover)
+        .Move if p.readies && !p.hovered => .Send(Msg.Hover { id: p.item.clone(), from: p.from })
+        .Leave if p.hovered => .Send(Msg.Unhover)
         _ => if slides { slide(e) } else { .Pass }
     } })
 }
