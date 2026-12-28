@@ -117,35 +117,6 @@ fn saved_option(a: App, f: Found, state: ServerState, room: f32, t: ui.Theme, mu
     }
 }
 
-/// Back on a server screen stays visible, independently of the controls that fade away in the player.
-fn server_back(a: App, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
-    let face = v.style(ui.Style {
-        color: .Some(ui.Color.clear()), bg: .Some(t.surface), corners: .Circle
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.08))
-        pressed_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.15))
-        focus_for: v.scope_id().child("back").child("open")
-    })
-    v.stack("back", ui.Box { w: .Fixed(HIT), h: .Fixed(HIT) }) { mut v =>
-        v.button_box("open", "Back", .Fill, .Fill, face, move msg)
-        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.stack("arrow", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0) }) { mut v =>
-                v.canvas_static("ink", ui.Size { w: 24.0, h: 24.0 }) { mut c =>
-                    for line in player_mark(RETURN) {
-                        let pen = ui.canvas.StrokeStyle { width: line[0], ink: t.text, caps: ui.CAP_ROUND }
-                        let n: u64 = 3
-                        while n + 1 < line.len() {
-                            c.line(ui.canvas.Pt.new(line[n - 2], line[n - 1]), ui.canvas.Pt.new(line[n], line[n + 1]), pen)
-                            n += 2
-                        }
-                    }
-                }
-                v.decorative()
-                if a.host.overlays { v.surface("sign", MARK + RETURN, .Fill, .Fill) }
-            }
-        }
-    }
-}
-
 /// On first launch reserve the space above Add server by the size of the window alone.
 /// A nearby server may turn up while someone is pressing it.
 fn first_server(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
@@ -193,7 +164,7 @@ fn choose_server(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     if back { v.key(.Escape, ui.Mods {}, .Back) }
     list_keys(a, mut v)
     v.col("choose-server", ui.Box { h: .Fill, style: page, gap: BESIDE }) { mut v =>
-        if back && address.is_empty() { server_back(a, t, mut v, .Back) }
+        if back && address.is_empty() { back_button(a, t, mut v, .Back) }
         v.scroll("list", ui.Box { h: .Fill }) { mut v => v.col("in", MIDDLE) { mut v =>
             v.col("menu", ui.Box { w: .Fixed(room), gap: BESIDE }) { mut v =>
                 if !address.is_empty() {

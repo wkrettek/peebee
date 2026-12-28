@@ -161,7 +161,7 @@ let lastPicture = 0
 pictures.set(2_000_000_001, Object.assign(new Image(), { src: 'favicon.svg' }))
 // What home draws over its wide pictures, which would hide it on the canvas: `SIGN_PLAY` and what follows it in app/home.blood.
 const drawn = (size, inside) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" preserveAspectRatio="none">${inside}</svg>`)}`
-const playSign = (face, ink) => drawn(40, `<circle cx="20" cy="20" r="20" fill="${face}"/><path d="M16 12L29 20L16 28Z" fill="${ink}"/>`)
+const playSign = (face, ink) => drawn(40, `<circle cx="20" cy="20" r="20" fill="${face}" fill-opacity=".85"/><path d="M16 12L29 20L16 28Z" fill="${ink}"/>`)
 const watchedSign = drawn(24, `<circle cx="12" cy="12" r="12" fill="#2f7a78"/><path d="M6.5 12.5L10.2 16.2L17.5 8.5" fill="none" stroke="#fbebcb" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`)
 const signs = [playSign('#dd2144', '#fff'), ...['#0f1d1dd1', '#e0506b'].map(c => drawn(1, `<path d="M0 0H1V1H0Z" fill="${c}"/>`)), playSign('#ecb263', '#2b1a16'), watchedSign]
 signs.forEach((src, n) => pictures.set(2_000_000_002 + n, Object.assign(new Image(), { src, className: 'sign' })))

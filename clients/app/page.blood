@@ -103,26 +103,28 @@ fn episode(a: App, e: Item, whole: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let face = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: ROUND, hover_bg: .Some(ui.Color.over_srgb(t.bg, paint(BREAD), 0.08)) })
     let wide = v.width() >= WIDE
     let across = if wide { STILL_W } else { STILL_W * 0.75 }
-    let room = whole - across - 32.0 - (if e.played { 40.0 } else { 0.0 })
+    let room = whole - across - 32.0
     v.row(e.id, ui.Box { h: .Fixed(EPISODE_H - BETWEEN), align: .Center }) { mut v =>
         still(a, e, across, t, mut v)
         v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.button_box("open", e.title, .Fill, .Fill, face, .Show(e.id.clone()))
             enter_opens(a, v.scope_id().child("open"), e.id, mut v)
-            v.row("face", ui.Box { h: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
-                v.col("words", ui.Box { gap: 4.0 }) { mut v =>
-                    let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
-                    let title = if e.number is .Some(n) { "$n. ${e.title}" } else { e.title.clone() }
-                    let lines = wrap(mut v, title, font, std.num.max(room, 60.0), if wide { 1 } else { 2 })
-                    for n in 0..lines.len() {
-                        say(mut v, "title-$n", lines[n], ui.Style { color: .Some(t.text), font: lettered(font, title) })
-                        // The button says it already.
-                        v.decorative()
-                    }
-                    if e.ticks > 0 { quiet(mut v, "long", length(e.ticks), t) }
-                    if e.played { quiet(mut v, "played", "Watched", t) } else if e.position > 0 { quiet(mut v, "at", clock(e.position), t) }
+            v.col("words", ui.Box { h: .Fill, justify: .Center, gap: 4.0, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
+                let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+                let title = if e.number is .Some(n) { "$n. ${e.title}" } else { e.title.clone() }
+                let lines = wrap(mut v, title, font, std.num.max(room, 60.0), if wide { 1 } else { 2 })
+                for n in 0..lines.len() {
+                    say(mut v, "title-$n", lines[n], ui.Style { color: .Some(t.text), font: lettered(font, title) })
+                    // The button says it already.
+                    v.decorative()
                 }
-                if e.played { seen_mark(mut v) }
+                if e.ticks > 0 { quiet(mut v, "long", length(e.ticks), t) }
+                if e.played {
+                    v.row("watched", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                        seen_mark(mut v, 18.0)
+                        quiet(mut v, "played", "Watched", t)
+                    }
+                } else if e.position > 0 { quiet(mut v, "at", clock(e.position), t) }
             }
         }
     }
@@ -146,7 +148,7 @@ fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
                     v.decorative()
                 }
             }
-            if hot { v.col("over", center) { mut v => play_sign(a, 40.0, e.position > 0, mut v) } }
+            if hot { v.col("over", center) { mut v => play_sign(a, 48.0, e.position > 0, mut v) } }
         }
         if e.position > 0 && e.ticks > 0 {
             let far = std.num.min(e.position.to_f32() / e.ticks.to_f32(), 1.0) * w
@@ -158,10 +160,10 @@ fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 /// A tick on a dot. A browser may draw no lines, so it is a letter.
-fn seen_mark(mut v: ui.View<Msg>) {
+fn seen_mark(mut v: ui.View<Msg>, size: f32 = 24.0) {
     let dot = v.style(ui.Style { bg: .Some(paint(PLATE)), corners: .Circle })
-    v.col("tick", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: dot }) { mut v =>
-        say(mut v, "mark", "✓", ui.Style { color: .Some(paint(BREAD)), font: ui.Font.sized(14.0, ui.FACE_BOLD) })
+    v.col("tick", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: dot }) { mut v =>
+        say(mut v, "mark", "✓", ui.Style { color: .Some(paint(BREAD)), font: ui.Font.sized(size * 14.0 / 24.0, ui.FACE_BOLD) })
         v.decorative()
     }
 }
