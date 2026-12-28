@@ -156,7 +156,8 @@ jobs:
           case "$SUITE" in
             clients) e2e/fixtures.sh "$MEDIA" && pair web native ;;
             film) (cd clients && blood pkg fetch) && e2e/run.sh loans && e2e/run.sh film --for 60 ;;
-            source) (cd clients && blood pkg fetch) && pair sound source ;;
+            # Keep real-time audio on a separate runner from video encoding.
+            source) (cd clients && blood pkg fetch) && e2e/run.sh source ;;
             *) e2e/run.sh "$SUITE" ;;
           esac
       - if: failure()
