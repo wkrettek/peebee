@@ -5,9 +5,14 @@ namespace peebee.film
 /// How much of the film is fetched ahead of a reader, in seconds, and at least and at most in blocks.
 const AHEAD_S: u64 = 10
 const LEAST: u64 = 16
+/// So many blocks on the way to a place. The rest would take the processor from the decoder.
+const SEEKING: u64 = 24
 const MOST: u64 = 640
-/// A reader needs one block at a time. A helper that keeps more than this many has lost count.
-const HOLDS: u64 = 8
+/// A reader is lent the block that it needs and those after it, so many in all. It never waits for the window then, which
+/// may be busy with the screen. See `FILM_LENT` in film.h.
+const LENT: u64 = 32
+/// A helper that keeps more than this many has lost count. Those of the last place may still be on their way back.
+const HOLDS: u64 = 2 * LENT + 2
 /// So many helpers may end within so much of the film before it counts as one that can't be played.
 const DEATHS: u64 = 3
 const NEAR_US: i64 = 5_000_000
@@ -24,8 +29,8 @@ struct Slot {
     used: u64 = 0
 }
 @derive(Copy)
-struct Loan { slot: u64, cursor: Cursor }
-/// Where a reader of the helper is. `due`: it waits for this block.
+struct Loan { slot: u64, cursor: Cursor, run: u64, block: u64 }
+/// Where a reader of the helper is. `due`: it waits for this block, and wasn't lent it.
 @derive(Copy)
 struct Reader { run: u64, next: u64, lent: u64 = 0, due: bool = true }
 
@@ -202,14 +207,15 @@ pub fn Core.heard(mut c: Core) {
 /// How many blocks are fetched ahead of each reader. Both together always leave one for a new place and one besides, so
 /// that no reader can take all the room and keep the film from going on.
 fn Core.ahead(c: Core) -> u64 {
-    // On the way to a place only what is needed at once. The rest would take the processor from the decoder.
-    if c.state == .Seeking { return 8 }
-    if c.shape.ahead is .Some(n) { return std.num.min(n, std.num.max((c.shape.blocks - std.num.min(c.shape.blocks, 2)) / 2, 1)) }
+    let room = std.num.max((c.shape.blocks - std.num.min(c.shape.blocks, 2)) / 2, 1)
+    if c.shape.ahead is .Some(n) { room = std.num.min(n, room) }
+    if c.state == .Seeking { return std.num.min(SEEKING, room) }
+    if c.shape.ahead is .Some(_) { return room }
     let lasts: i64 = 0
     for t in c.tracks { lasts = std.num.max(lasts, t.lasts_us) }
     let seconds = (lasts / 1000000).to_u64()
     let wish = if seconds == 0 { LEAST } else { std.num.clamp(c.shape.size / seconds * AHEAD_S / BLOCK + 1, LEAST, MOST) }
-    std.num.min(wish, std.num.max((c.shape.blocks - std.num.min(c.shape.blocks, 2)) / 2, 1))
+    std.num.min(wish, room)
 }
 
 fn Core.blocks(c: Core) -> u64 { (c.shape.size + BLOCK - 1) / BLOCK }
@@ -285,32 +291,47 @@ pub fn Core.fetched(mut c: Core, slot: u64, here: bool) {
     c.lend()
 }
 
-/// Each NEED gets its block, once. Only the next NEED moves a reader on, so a film that stands still asks for nothing.
+/// Each NEED gets its block, once, and those behind it that are here. Only the next NEED moves a reader on, so a film that
+/// stands still asks for nothing.
 fn Core.lend(mut c: Core) {
     for i in 0..2 {
         let r = c.readers[i] ?? continue
-        if !r.due || r.lent >= HOLDS { continue }
         let cursor: Cursor = if i == 0 { .Picture } else { .Sound }
-        if c.beyond(r.next) {
+        if r.due && c.beyond(r.next) {
             c.out.push(say_past_end(r.run, cursor, 0, r.next))
             c.readers[i] = .Some(Reader { due: false, ..r })
             continue
         }
-        let slot = c.places.lookup(r.next) ?? continue
-        if !c.slots[slot].here { continue }
-        c.loan += 1
-        c.clock += 1
-        c.slots[slot].lent += 1
-        c.slots[slot].used = c.clock
-        c.loans.insert(c.loan, Loan { slot, cursor })
-        let last = r.next + 1 == c.blocks()
-        c.out.push(say_have(r.run, c.loan, cursor, 0, r.next, slot, if last { c.shape.size - r.next * BLOCK } else { BLOCK }, last))
-        c.readers[i] = .Some(Reader { due: false, lent: r.lent + 1, ..r })
+        let out: Set<u64> = Set.new()
+        for l in c.loans.values() { if l.cursor == cursor && l.run == r.run { let _ = out.insert(l.block) } }
+        for block in r.next..r.next + c.lends() {
+            if r.lent >= HOLDS || c.beyond(block) || !c.has(block) { break }
+            if block == r.next && !r.due || out.contains(block) { continue }
+            let slot = c.places.lookup(block) ?? break
+            c.loan += 1
+            c.clock += 1
+            c.slots[slot].lent += 1
+            c.slots[slot].used = c.clock
+            c.loans.insert(c.loan, Loan { slot, cursor, run: r.run, block })
+            let last = block + 1 == c.blocks()
+            c.out.push(say_have(r.run, c.loan, cursor, 0, block, slot, if last { c.shape.size - block * BLOCK } else { BLOCK }, last))
+            r = Reader { due: r.due && block != r.next, lent: r.lent + 1, ..r }
+        }
+        c.readers[i] = .Some(r)
     }
 }
+/// How many blocks a reader is lent, as the helper counts them too. A small store has to keep room for new ones.
+fn Core.lends(c: Core) -> u64 { std.num.clamp(c.shape.blocks / 8, 1, LENT) }
 
-/// How many blocks are out. 0 when nothing goes on, or something got lost.
-pub fn Core.owed(c: Core) -> u64 { c.loans.len() }
+/// How many blocks are out that no reader is near. 0 when nothing goes on, or something got lost.
+pub fn Core.owed(c: Core) -> u64 {
+    let n: u64 = 0
+    for l in c.loans.values() {
+        let near = c.readers[index(l.cursor)] is .Some(r) && l.run == r.run && l.block >= r.next && l.block - r.next < c.lends()
+        if !near { n += 1 }
+    }
+    n
+}
 
 /// Takes in a message. Gives what to do, or nothing at all if the helper broke a rule and has to go.
 pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
@@ -352,16 +373,21 @@ fn Core.take_in(mut c: Core, said: Said) -> Option<Vec<Act>> {
         .Need { run, cursor, file: _, byte } => {
             if run > c.run { return .None }
             let i = index(cursor)
-            let lent = if c.readers[i] is .Some(r) { r.lent } else { 0 }
-            c.readers[i] = .Some(Reader { run, next: byte / BLOCK, lent })
+            let (lent, next) = (if c.readers[i] is .Some(r) { r.lent } else { 0 }, byte / BLOCK)
+            // It may have been lent already.
+            c.readers[i] = .Some(Reader { run, next, lent, due: !c.loans.values().any({ l => l.cursor == cursor && l.run == run && l.block == next }) })
             c.lend()
         }
-        .Back { loan } => {
+        .Back { loan, unread } => {
             let l = c.loans.remove(loan) ?? return .None
             c.slots[l.slot].lent -= 1
             let i = index(l.cursor)
-            if c.readers[i] is .Some(r) { c.readers[i] = .Some(Reader { lent: r.lent - 1, ..r }) }
-            c.lend()
+            if c.readers[i] is .Some(r) {
+                // One that crossed with a NEED for it has to go out again.
+                let due = r.due || unread && l.run == r.run && l.block == r.next
+                c.readers[i] = .Some(Reader { lent: r.lent - 1, due, ..r })
+                if due { c.lend() }
+            }
         }
         .Shot { picture } => {
             // Numbers only grow.

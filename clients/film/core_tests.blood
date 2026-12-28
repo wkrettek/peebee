@@ -42,20 +42,31 @@ fn feed(mut c: Core) -> u64 {
     let n: u64 = 0
     for _ in 0..2000 {
         while c.want() is .Some((_, s)) { c.fetched(s, true); n += 1 }
-        for k in c.loans.keys() { let _ = c.hear(.Back { loan: k }) }
+        for k in c.loans.keys() { let _ = c.hear(.Back { loan: k, unread: false }) }
     }
     n
 }
-/// On the way to a place only half a megabyte comes, so that the decoder has the processor. Once the picture is there, some
-/// more are read ahead, and then a paused film asks for nothing.
+/// On the way to a place only a megabyte and a half comes, so that the decoder has the processor. That is enough to begin
+/// with, and then a paused film asks for nothing.
 test "paused" {
     let c = at_rest()
     let _ = c.hear(.Need { run: 1, cursor: .Picture, file: 0, byte: 0 })
-    assert feed(mut c) == 8
+    assert feed(mut c) == 24
     assert c.hear(shot(1, 1, 0, 5_000_000, true)) is .Some(_)
-    assert feed(mut c) == 8
     assert feed(mut c) == 0
-    assert c.buffered() == .Some((0, 16 * BLOCK))
+    assert c.buffered() == .Some((0, 24 * BLOCK))
+}
+
+/// A reader has the blocks that follow before it asks for them. Each question moves that on, and what lies behind it is owed.
+test "lent ahead" {
+    let c = at_rest()
+    let _ = c.hear(.Need { run: 1, cursor: .Picture, file: 0, byte: 0 })
+    while c.want() is .Some((_, slot)) { c.fetched(slot, true) }
+    assert c.loans.len() == 8 && c.owed() == 0
+    let _ = c.hear(.Need { run: 1, cursor: .Picture, file: 0, byte: BLOCK })
+    assert c.loans.len() == 9 && c.owed() == 1
+    let _ = c.hear(.Back { loan: 1, unread: false })
+    assert c.loans.len() == 8 && c.owed() == 0
 }
 
 /// The sound still waits at the place before, and the new one takes a while. In a film that is converted, the two dropped
