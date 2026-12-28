@@ -435,8 +435,6 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
         let usual = if s.get_view("DefaultSubtitleStreamIndex") is .Some(_) { number(s, "DefaultSubtitleStreamIndex") } else { -1 }
         let tracks = a.tracks_here(s)
         a.player.track = a.wanted_track(tracks, usual)
-        // Nobody draws a picture subtitle into a smaller copy that is here.
-        if small && a.picture_in(tracks) >= 0 { a.player.track = .None }
         a.player.tracks = tracks
     }
     if a.host.loud { a.todo.push(.Volume { level: a.volume() }) }
@@ -471,8 +469,8 @@ fn spoken(language: str) -> str { if language.is_empty() { "und" } else { langua
 /// The subtitles that can be had now, the server's own choice first.
 fn App.tracks_here(a: App, source: view std.json.Value) -> Vec<Track> {
     let usual = if source.get_view("DefaultSubtitleStreamIndex") is .Some(_) { number(source, "DefaultSubtitleStreamIndex") } else { -1 }
-    // Only a server can draw a picture subtitle into the film.
-    let alone = !a.known && a.own_file(a.player.item) is .Some(_)
+    // Only a server can draw a picture subtitle into the film, and it doesn't for a smaller copy that is here.
+    let alone = a.own_smaller() || !a.known && a.own_file(a.player.item) is .Some(_)
     let first: Vec<Track> = []
     let others: Vec<Track> = []
     for t in tracks_in(source) { if t.url.is_empty() && alone { continue } else if t.index == usual { first.push(t.clone()) } else { others.push(t.clone()) } }
@@ -1132,8 +1130,7 @@ fn App.apply_subtitle(mut a: App, which: Option<u64>) {
 }
 
 /// The picture subtitle that is on, or -1.
-fn App.picture(a: App) -> i64 { a.picture_in(a.player.tracks) }
-fn App.picture_in(a: App, tracks: Vec<Track>) -> i64 { if a.player.track is .Some(i) && tracks[i].url.is_empty() { tracks[i].index } else { -1 } }
+fn App.picture(a: App) -> i64 { if a.player.track is .Some(i) && a.player.tracks[i].url.is_empty() { a.player.tracks[i].index } else { -1 } }
 
 /// Where the words of a subtitle are, or empty if it has none. One with styles, such as ASS, is asked for without them.
 fn words_of(t: view std.json.Value) -> str {
