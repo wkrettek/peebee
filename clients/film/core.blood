@@ -4,10 +4,10 @@ namespace peebee.film
 
 /// At least so many blocks are fetched ahead of a reader. `Reach` says how many more.
 const LEAST: u64 = 16
-/// The film's blocks and its pictures together, 360 MB, and what stays behind a reader at least, 16 MB.
+/// The film's blocks and its pictures together, 360 MB, and how many seconds of the film are kept ahead of a reader and behind it at least.
 const ALL: u64 = 5760
-const BEHIND: u64 = 256
 const NARROW_S: u64 = 30
+const BEHIND_S: u64 = 15
 /// So many blocks on the way to a place. The rest would take the processor from the decoder.
 const SEEKING: u64 = 24
 /// A reader is lent the block that it needs and those after it, so many in all. It never waits for the window then, which
@@ -221,8 +221,10 @@ fn Core.rest(c: Core) -> u64 { ALL - std.num.min(47 * c.shape.picture_bytes / BL
 /// How many blocks ahead the film's `Reach` comes to. If its pictures take the memory it is less, but not under `NARROW_S`.
 fn Core.wish(c: Core) -> u64 {
     let far = c.shape.reach.seconds
-    std.num.clamp(c.rest() - std.num.min(c.rest(), BEHIND), c.lasting(std.num.min(far, NARROW_S)), c.lasting(far))
+    std.num.clamp(c.rest() - std.num.min(c.rest(), c.behind()), c.lasting(std.num.min(far, NARROW_S)), c.lasting(far))
 }
+/// How many blocks stay behind the reader at least, so that a short jump back finds its place here. The helper holds some of them.
+fn Core.behind(c: Core) -> u64 { c.lasting(BEHIND_S) + HOLDS }
 /// How many blocks `s` seconds of the film are, as far as they are fetched ahead.
 fn Core.lasting(c: Core, s: u64) -> u64 {
     let lasts: i64 = 0
@@ -230,10 +232,10 @@ fn Core.lasting(c: Core, s: u64) -> u64 {
     let seconds = (lasts / 1000000).to_u64()
     if seconds == 0 { LEAST } else { std.num.clamp(c.shape.size / seconds * s / BLOCK + 1, LEAST, c.shape.reach.most) }
 }
-/// How many slots are used. Behind the reader stays no more than ahead of it, but at least `BEHIND`.
+/// How many slots are used. Behind the reader stays no more than ahead of it, but at least [[Core.behind]].
 fn Core.usable(c: Core) -> u64 {
     let (ahead, most) = if c.shape.ahead is .Some(n) { (n, c.slots.len()) } else { (c.wish(), 2 * c.wish()) }
-    std.num.min(std.num.max(std.num.min(c.rest(), most), ahead + BEHIND), c.slots.len())
+    std.num.min(std.num.max(std.num.min(c.rest(), most), ahead + c.behind()), c.slots.len())
 }
 
 fn Core.blocks(c: Core) -> u64 { (c.shape.size + BLOCK - 1) / BLOCK }

@@ -630,7 +630,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
             // Not before, so that nothing slows down the start.
             a.ask_previews()
             a.ask_next()
-            if a.player.length > 0.0 && at >= a.player.length - COMING { a.lay_following() }
+            if a.player.length > 0.0 && at >= a.player.length - COMING { a.lay_following() } else if a.player.laid && at >= a.player.awake + LINGER { a.drop_following() }
         }
         .Paused => { a.player.stalls = Stalls {}; a.player.going = false }
         .Waiting => a.stalled()

@@ -666,6 +666,18 @@ test "APP-34957 the next episode is got ready when somebody reaches for the cont
         assert !a.waiting.any({ w => w.want is .Readied { .. } })
         // It plays without waiting for the server, and nobody takes it away before that.
         assert !a.take().any({ d => d is .Unready })
+        if moved {
+            // Nobody wants it for a while, so it goes, and is there again the next time.
+            a.hear(.Media { now: .Playing, at: 120.0 })
+            assert a.player.laid
+            a.hear(.Media { now: .Playing, at: 150.0 })
+            assert !a.player.laid && a.take().any({ d => d is .Unready })
+            a.hear(.Moved)
+            let again = a.waiting.filter { w => w.want is .Readied { .. } }
+            assert again.len() == 1
+            a.hear(.Reply { id: again[0].id, status: 200, body: how.clone() })
+            assert a.take().any({ d => d is .Ready { .. } })
+        }
         press(mut a, .NextEpisode)
         assert a.take().any({ d => d is .Play { url, .. } && url.contains("/e2/") })
     }
