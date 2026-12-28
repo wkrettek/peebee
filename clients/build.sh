@@ -3,15 +3,30 @@
 set -eu
 cd "$(dirname "$0")"
 [ -f pkg/.commit ] || { echo 'clients: run tools/setup.sh clients first' >&2; exit 1; }
+decoder='' web=''
 if [ "$(uname)" = Darwin ]; then
   [ $# -gt 0 ] || set -- mac
-else
-  [ $# -gt 0 ] || set -- web native
+elif [ $# -eq 0 ]; then
+  set -- web native
+  # Overlap independent work in CI, keeping Blood's writes to the client workspace serial.
+  if [ "${GITHUB_ACTIONS:-}" = true ] && [ -d native ]; then
+    (cd .. && clients/film/build.sh) &
+    decoder=$!
+    trap 'wait' EXIT
+  fi
 fi
 film/patch.sh
 blood pkg fetch
 blood check ios # Only a Mac can build it, but any machine can tell that it still fits.
 out="$(cd .. && pwd)/build"
+finish_web() {
+  # Browsers that take gzip get these, a third of the size.
+  gzip -9kn "$out/web.new/surface.wasm" "$out/web.new"/*.js "$out/web.new/ui.wgsl"
+  # The app itself accounts for most of the first visit. Compress it once, at build time.
+  node -e 'const fs = require("node:fs"), app = process.argv[1]
+    fs.writeFileSync(app + ".br", require("node:zlib").brotliCompressSync(fs.readFileSync(app)))' "$out/web.new/surface.wasm"
+  rm -rf "$out/web"; mv "$out/web.new" "$out/web"
+}
 for what in "$@"; do
   case "$what" in
     web)
@@ -26,19 +41,19 @@ for what in "$@"; do
       cp pkg/ui/linux/shaders.wgsl.inc "$out/web.new/ui.wgsl"
       cp web/index.html web/stopped.js web/hls/* icon/favicon.svg icon/favicon.png icon/apple-touch-icon.png font/figtree.woff2 "$out/web.new/"
       cp pkg/LICENSE "$out/web.new/LICENSE-blood-ui.txt"; cp font/OFL.txt "$out/web.new/LICENSE-figtree.txt"
-      # Browsers that take gzip get these, a third of the size.
-      gzip -9kn "$out/web.new/surface.wasm" "$out/web.new"/*.js "$out/web.new/ui.wgsl"
-      # The app itself accounts for most of the first visit. Compress it once, at build time.
-      node -e 'const fs = require("node:fs"), app = process.argv[1]
-        fs.writeFileSync(app + ".br", require("node:zlib").brotliCompressSync(fs.readFileSync(app)))' "$out/web.new/surface.wasm"
-      rm -rf "$out/web"; mv "$out/web.new" "$out/web" ;;
+      if [ -n "$decoder" ]; then
+        finish_web &
+        web=$!
+      else
+        finish_web
+      fi ;;
     native|mac)
       if [ "$what" = mac ] && [ "$(uname -sm)" != "Darwin arm64" ]; then
         echo 'clients: mac needs an Apple Silicon Mac' >&2; exit 2
       fi
       [ -d native ] || continue
       # Build the sandboxed decoder first so peebee-client embeds it in a single binary.
-      (cd .. && clients/film/build.sh)
+      if [ -n "$decoder" ]; then wait "$decoder"; else (cd .. && clients/film/build.sh); fi
       if [ "$(uname)" = Darwin ]; then
         MACOSX_DEPLOYMENT_TARGET=15.0 blood build peebee.native.main -o "$out/peebee-native"
         mac/bundle.sh "$out"
@@ -69,3 +84,4 @@ for what in "$@"; do
     *) echo "clients: unknown part $what" >&2; exit 2 ;;
   esac
 done
+if [ -n "$web" ]; then wait "$web"; fi
