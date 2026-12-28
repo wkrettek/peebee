@@ -70,10 +70,10 @@ jobs:
             .blood
             clients/.blood
           key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock', 'clients/package.lock') }}-${{ github.sha }}
-          # The second key carries over the same Blood toolchain from before the package split.
+          # Keep Blood's incremental objects across setup scheduling changes.
           restore-keys: |
             compiled-${{ hashFiles('tools/setup.sh', 'package.lock', 'clients/package.lock') }}-
-            compiled-3ed7a44ce04a9972079e0f3b0b3428d08746ae51b75e9c91e470447f2b75a019-
+            compiled-925a2151eac40f3e932b7036c8501f3a0ca0189c1d19b9436aaff2b363f0cdd9-
       # FFmpeg and dav1d for the Linux app's player, which take minutes to build and seldom change.
       - id: film
         if: steps.verified.outputs.cache-hit != 'true'
@@ -156,7 +156,8 @@ jobs:
           case "$SUITE" in
             clients) e2e/fixtures.sh "$MEDIA" && pair web native ;;
             film) (cd clients && blood pkg fetch) && e2e/run.sh loans && e2e/run.sh film --for 60 ;;
-            source) (cd clients && blood pkg fetch) && pair sound source ;;
+            # Keep real-time audio on a separate runner from video encoding.
+            source) (cd clients && blood pkg fetch) && e2e/run.sh source ;;
             *) e2e/run.sh "$SUITE" ;;
           esac
       - if: failure()

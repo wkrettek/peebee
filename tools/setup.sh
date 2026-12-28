@@ -109,7 +109,7 @@ linux_packages() {
       libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev \
       libxcb-render-util0-dev libxcb-sync-dev libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xkb-dev \
       libx11-xcb-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libva-dev libdrm-dev; return ;;
-    packages|clients|player|film|source)
+    packages|clients|player|sound|film|source)
       packages ffmpeg pulseaudio pulseaudio-utils libasound2-plugins xvfb xdotool openbox dbus playerctl \
       libvulkan1 libwayland-client0 mesa-vulkan-drivers libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1-dev \
       libxcb-randr0 libxcb-render-util0 libxcb-xkb1 libxcb-damage0-dev libxcb-shm0-dev libxcb-xtest0-dev \
@@ -132,6 +132,15 @@ linux_packages() {
 }
 clients() {
   fetch https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4 wgpu-29.zip
+  case "${PEEBEE_CI:-}" in clients|player|sound) ;; *) ui_library ;; esac
+  if [ "${PEEBEE_CI:-clients}" = clients ]; then
+    command -v google-chrome >/dev/null || [ -d "$tools/node/node_modules/playwright" ] || echo "note: Chrome is missing. If the client tests can't start a browser, run: cd $tools/node && npx playwright install chrome"
+    node -e "require('playwright')" 2>/dev/null || [ -d "$(npm root -g)/playwright" ] || [ -d "$tools/node/node_modules/playwright" ] || npm install --silent --prefix "$tools/node" playwright
+  fi
+  if [ -n "$packages_pid" ]; then
+    trap - EXIT
+    wait "$packages_pid"
+  fi
   # In /usr/local, because Blood lets a downloaded package use only its own headers and the system's.
   if ! cmp -s "$tools/wgpu/lib/libwgpu_native.so" /usr/local/lib/libwgpu_native.so 2>/dev/null; then
     unzip -qo "$tools/dl/wgpu-29.zip" -d "$tools/wgpu"
@@ -140,10 +149,6 @@ clients() {
     $sudo cp "$tools/wgpu/lib/libwgpu_native.so" /usr/local/lib/
     $sudo ldconfig
   fi
-  case "${PEEBEE_CI:-}" in clients|player) ;; *) ui_library ;; esac
-  [ "${PEEBEE_CI:-clients}" = clients ] || return 0
-  command -v google-chrome >/dev/null || [ -d "$tools/node/node_modules/playwright" ] || echo "note: Chrome is missing. If the client tests can't start a browser, run: cd $tools/node && npx playwright install chrome"
-  node -e "require('playwright')" 2>/dev/null || [ -d "$(npm root -g)/playwright" ] || [ -d "$tools/node/node_modules/playwright" ] || npm install --silent --prefix "$tools/node" playwright
 }
 
 firefox() {
@@ -171,10 +176,18 @@ if [ "$(uname)" = Darwin ]; then
   echo "ready. Now run:  . $tools/env && clients/build.sh $target"
   exit 0
 fi
-linux_packages "$@"
-[ "${PEEBEE_CI:-}" != packages ] || exit 0
+if [ "${PEEBEE_CI:-}" = packages ]; then linux_packages "$@"; exit 0; fi
+packages_pid=''
+# Hosted runners can fetch the tools during apt. Wait for apt before installing wgpu and running ldconfig.
+if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ -n "${PEEBEE_CI:-}" ] && [ "$#" = 1 ] && [ "$1" = clients ]; then
+  linux_packages "$@" &
+  packages_pid=$!
+  trap 'wait "$packages_pid" || :' EXIT
+else
+  linux_packages "$@"
+fi
 command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
-case "${PEEBEE_CI:-}" in peebee|clients|player) ;; *) blood; "$HOME/.blood/bin/blood" --version ;; esac
+case "${PEEBEE_CI:-}" in peebee|clients|player|sound) ;; *) blood; "$HOME/.blood/bin/blood" --version ;; esac
 for what in "$@"; do
   case "$what" in blood) ;; reference) reference ;; clients) clients ;; firefox) firefox ;; *) echo "setup: unknown part $what" >&2; exit 2 ;; esac
 done
