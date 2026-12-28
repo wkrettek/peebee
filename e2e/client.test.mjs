@@ -743,6 +743,25 @@ scenario('APP-10 APP-12208 APP-12209 home shows only rows that have something', 
   await app.resize(480, 640)
   const recent = async () => (await app.see('Recently added', { role: 'heading' })).y
   const y = await recent()
+  if (CLIENT === 'web') {
+    const card = await app.see('Resume Long Drift', { role: 'button' })
+    const x = card.x + card.w / 2, middle = card.y + card.h / 2
+    await app.page.mouse.move(x, middle)
+    await app.page.mouse.wheel(120, 4)
+    await app.see('Play Fin Tales S01E02', { role: 'button' })
+    assert.equal(await recent(), y)
+    await app.page.mouse.wheel(-120, 0)
+    await app.see('Resume Long Drift', { role: 'button' })
+    await app.touch([{ x, y: middle }, { x: x - 120, y: middle }], 150)
+    await app.see('Play Fin Tales S01E02', { role: 'button' })
+    await app.click('Previous titles', 'button')
+    await app.see('Resume Long Drift', { role: 'button' })
+    await app.page.mouse.move(x, middle)
+    await app.page.mouse.wheel(3, 80)
+    await until('Home to scroll vertically', async () => await recent() < y, 3000)
+    await app.key('home')
+    await until('Home to return to the top', async () => await recent() === y, 3000)
+  }
   await tabTo('Resume Long Drift'); await app.key('up')
   await until('the enabled arrow', async () => (await focused())?.name === 'Next titles', 3000)
   await app.key('enter'); await app.see('Play Fin Tales S01E02', { role: 'button' })

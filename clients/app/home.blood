@@ -96,6 +96,38 @@ fn App.resume_start(a: App, count: u64, across: u64) -> u64 {
 
 fn carousel_arrow(key: str) -> ui.Id { in_rows().child("resume").child("head").child(key).child("open") }
 
+fn App.resume_page(mut a: App, from: u64) {
+    a.resume_from = from
+    if from == 0 && a.focus == carousel_arrow("prev") { a.refocus = carousel_arrow("next") }
+    if a.focus == carousel_arrow("next") && from + a.wide >= a.going_on().len() { a.refocus = carousel_arrow("prev") }
+}
+
+/// A short swipe advances once. A longer gesture travels another card at a time.
+fn resume_steps(dx: f32) -> u64 { ((dx.abs() + WIDE_MIN - 24.0) / WIDE_MIN).to_u64() }
+
+fn App.resume_scroll(mut a: App, dx: f32, at: u64) {
+    if at.saturating_sub(a.resume_at) > 160_000_000 || dx * a.resume_dx < 0.0 { a.resume_dx = 0.0 }
+    a.resume_at = at
+    let before = resume_steps(a.resume_dx)
+    a.resume_dx += dx
+    let steps = resume_steps(a.resume_dx) - before
+    if steps == 0 { return }
+    let count = a.going_on().len()
+    let start = a.resume_start(count, a.wide)
+    let to = if dx > 0.0 { std.num.min(start + steps, count.saturating_sub(a.wide)) } else { start.saturating_sub(steps) }
+    if to != start { a.resume_page(to) }
+}
+
+fn carousel_wheel(mut v: ui.View<Msg>) {
+    v.on_input({ move e =>
+        match e.kind {
+            .Wheel { dx, dy, .. } if dx == 0.0 && e.mods.shift => .Send(Msg.ResumeScroll { dx: dy, at: e.time_ns })
+            .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(Msg.ResumeScroll { dx, at: e.time_ns }) } else { .Pass }
+            _ => .Pass
+        }
+    })
+}
+
 /// The lines of controls in home's list, and how many come before those of everything.
 fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
     let out: Vec<Vec<ui.Id>> = []
@@ -384,8 +416,8 @@ fn going_on(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             if all.len() > across {
                 v.space()
                 let last = all.len() - across
-                carousel_button(mut v, "prev", "Previous titles", "‹", start.saturating_sub(across), start > 0)
-                carousel_button(mut v, "next", "Next titles", "›", std.num.min(last, start + across), start < last)
+                carousel_button(mut v, "prev", "Previous titles", "‹", start.saturating_sub(1) / across * across, start > 0)
+                carousel_button(mut v, "next", "Next titles", "›", std.num.min(last, (start / across + 1) * across), start < last)
             }
         }
         v.row("cards", ui.Box { gap: GAP }) { mut v =>
@@ -413,13 +445,14 @@ fn carousel_button(mut v: ui.View<Msg>, key: str, label: str, mark: str, to: u64
 fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let h = (w * 9.0 / 16.0).floor()
     let name = if i.series.is_empty() { i.title.clone() } else { i.series.clone() }
-    v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
+    v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
         v.stack("play", ui.Box { h: .Fixed(h) }) { mut v =>
             let open = v.scope_id().child("open")
             let here = a.focus == open
             let hot = v.is_hovered(open)
             let face = card_face(here, hot, t, mut v)
             v.button_box("open", "${if i.position > 0 { "Resume" } else { "Play" }} ${i.title}", .Fill, .Fill, face, .Play { id: i.id.clone(), from: i.position })
+            carousel_wheel(mut v)
             let inset: f32 = if here { FRAME } else if hot { 2.0 } else { 0.0 }
             wide_picture(a, i, w - 2.0 * inset, h - 2.0 * inset, hot || here, t, mut v)
             if hot || here {
@@ -436,6 +469,7 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             let here = !a.host.overlays && a.focus == v.scope_id().child("open")
             let target = if is_id(i.show) && !i.series.is_empty() { i.show.clone() } else { i.id.clone() }
             v.button_box("open", name, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), border: .Some(if here { t.text } else { ui.Color.clear() }), border_w: 2.0, radius: 6.0 }), .Show(target))
+            carousel_wheel(mut v)
             v.col("words", ui.Box { h: .Fill, gap: 3.0, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
                 let (big, small) = (ui.Font.sized(15.0, ui.FACE_SEMIBOLD), ui.Font.sized(13.0, ui.FACE_REGULAR))
                 say(mut v, "title", wrap(mut v, name, big, w - 8.0, 1)[0], ui.Style { color: .Some(t.text), font: lettered(big, name) })

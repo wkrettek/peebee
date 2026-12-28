@@ -376,7 +376,7 @@ pub enum Msg {
     /// Shows the genres from this line on.
     MoreGenres(u64)
     /// First title in Continue watching.
-    ResumePage(u64)
+    ResumePage(u64), ResumeScroll { dx: f32, at: u64 }
     /// Turns a flag of an item over.
     Flip { id: str, what: Flag }
     /// Brings back the place in a film that the last press lost.
@@ -502,6 +502,7 @@ pub struct App {
     across: u64 = 1, card_w: f32 = CARD_W
     /// The same for the wide pictures on home, and the first one shown.
     wide: u64 = 1, resume_from: u64 = 0
+    resume_dx: f32 = 0.0, resume_at: u64 = 0
     /// Set while the list has to go to its end once all films are in.
     to_end: bool = false
     pub player: Player = Player {}
@@ -1436,11 +1437,8 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SortBy { by, down } => a.sort_by(by, down)
         .Only(what) => a.show_part(what)
         .MoreGenres(line) => a.more_genres = line
-        .ResumePage(from) => {
-            a.resume_from = from
-            if from == 0 && a.focus == carousel_arrow("prev") { a.refocus = carousel_arrow("next") }
-            if a.focus == carousel_arrow("next") && from + a.wide >= a.going_on().len() { a.refocus = carousel_arrow("prev") }
-        }
+        .ResumePage(from) => a.resume_page(from)
+        .ResumeScroll { dx, at } => a.resume_scroll(dx, at)
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
