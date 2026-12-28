@@ -140,6 +140,37 @@ fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     }
 }
 
+fn avatar_path(user: str) -> str {
+    let path = "/UserImage?userId="
+    std.url.encode_component(mut path, user)
+    "$path&fillWidth=108&fillHeight=108"
+}
+
+fn settings_button(a: App, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style {
+        color: .Some(ui.Color.clear()), bg: .Some(paint(PLATE)), corners: .Circle
+        hover_bg: .Some(paint(BREAD)), pressed_bg: .Some(paint(PEANUT))
+        focus_for: v.scope_id().child("settings").child("open")
+    })
+    v.stack("settings", ui.Box { w: .Fixed(HIT), h: .Fixed(HIT) }) { mut v =>
+        v.button_box("open", "Settings", .Fill, .Fill, style, .OpenSettings)
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let size = HIT - 4.0
+            if a.pictures.get_cloned(a.avatar) is .Some(.Here(id)) {
+                if a.host.overlays { v.surface("avatar", id, .Fixed(size), .Fixed(size)) }
+                else { v.image_styled("avatar", ui.Size { w: size, h: size }, ui.ImageId { raw: id }, v.style(ui.Style { radius: size / 2.0 })) }
+                v.decorative()
+            } else {
+                let face = v.style(ui.Style { bg: .Some(paint(PLATE)), corners: .Circle })
+                v.col("profile", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, gap: 3.0, style: face }) { mut v =>
+                    v.rect("head", ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: v.style(ui.Style { bg: .Some(paint(BREAD)), corners: .Circle }) })
+                    v.rect("shoulders", ui.Box { w: .Fixed(20.0), h: .Fixed(9.0), style: v.style(ui.Style { bg: .Some(paint(BREAD)), radius: 4.5 }) })
+                }
+            }
+        }
+    }
+}
+
 /// The logo, the libraries, the search box and Settings: in one line, or where that is too narrow in up to three.
 fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let names: Vec<str> = []
@@ -148,7 +179,7 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let tell = a.reports()
     // While the server decides, leave room for the button. It would appear under a press on Search.
     let waiting = !tell && a.expects(.Reports)
-    let right = button_width(mut v, "Settings") + (if tell || waiting { button_width(mut v, BUTTON) + BESIDE } else { 0.0 })
+    let right = HIT + (if tell || waiting { button_width(mut v, BUTTON) + BESIDE } else { 0.0 })
     // Search sits beside the logo whenever it has at least 150 points. Only wrap whole buttons.
     let room = width - LOGO - 1.0 - right - 4.0 * BESIDE
     let roomy = room >= 150.0
@@ -176,7 +207,7 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             let w = button_width(mut v, label)
             v.spacer("waiting", .Fixed(w), .Fixed(TALL))
         }
-        button(mut v, "settings", "Settings", .OpenSettings)
+        settings_button(a, mut v)
     }
     if !roomy { search_box(a, width, t, mut v) }
     if !fits && !names.is_empty() { libraries(a, names, width, mut v) }

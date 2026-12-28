@@ -351,7 +351,7 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
     let tells = a.reports() && !a.player.failed
     let gap: f32 = if v.width() < 360.0 { 8.0 } else { BESIDE }
     let room = v.width() - 2.0 * EDGE
-    let beside = room - 2.0 * gap - button_width(mut v, if first { "Settings" } else { "Back" })
+    let beside = room - 2.0 * gap - (if first { HIT } else { button_width(mut v, "Back") })
     if deep { beside -= button_width(mut v, "Home") + gap }
     if tells { beside -= button_width(mut v, if v.width() < NARROW { FEEDBACK } else { BUTTON }) + gap }
     if fills { beside -= button_width(mut v, if v.width() < NARROW { full_short } else { full }) + gap }
@@ -366,7 +366,7 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
         v.space()
         if tells { short_button(mut v, "tell", BUTTON, FEEDBACK, .WriteReport) }
         if fills { short_button(mut v, "full", full, full_short, .FullScreen) }
-        if first { button(mut v, "settings", "Settings", .OpenSettings) }
+        if first { settings_button(a, mut v) }
     }
     if below {
         // A long name gets the full width instead of breaking between the two buttons.

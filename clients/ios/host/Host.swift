@@ -10,7 +10,7 @@ final class Host {
     private let backdrop = UIImageView()
     private let fade = CAGradientLayer()
     private let posters = UIView()
-    private var pictures: [UInt32: (image: UIImage, behind: Bool)] = [:]
+    private var pictures: [UInt32: (image: UIImage, behind: Bool, avatar: Bool)] = [:]
     private var hung: [UIImageView] = []
     private var lastPicture: UInt32 = 0
     private var waking = false
@@ -225,7 +225,7 @@ final class Host {
                 if let image {
                     lastPicture += 1
                     // The same picture marked &wide is a card on Home.
-                    pictures[lastPicture] = (image, url.contains("/Images/Backdrop/") && !url.contains("&wide"))
+                    pictures[lastPicture] = (image, url.contains("/Images/Backdrop/") && !url.contains("&wide"), url.contains("/UserImage?"))
                 }
                 hear(["Picture": ["url": url, "id": image == nil ? 0 : lastPicture]])
             }
@@ -270,7 +270,7 @@ final class Host {
             used += 1
             v.isHidden = false
             if v.image !== image { v.image = image }
-            v.layer.cornerRadius = Self.signs[id] == nil ? 8 : 2.5
+            v.layer.cornerRadius = pictures[id]?.avatar == true ? rect.width / 2 : (Self.signs[id] == nil ? 8 : 2.5)
             v.frame = rect
             // An empty clip means none.
             let clip = CGRect(x: n("clip_x"), y: n("clip_y"), width: n("clip_w"), height: n("clip_h"))

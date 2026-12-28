@@ -531,6 +531,7 @@ pub struct App {
     whose: str = ""
     /// Whether the window has room for a larger poster on a film's page.
     large_cover: bool = false
+    avatar: str = ""
     /// Each poster that was asked for, by its path including the size.
     pictures: Map<str, Picture> = Map.new()
     /// Whether something happened since [[App.follow]] last looked at which posters are needed.
@@ -820,6 +821,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.unsaved = []
     a.people_again = false
     a.me.user = ""
+    a.avatar = ""
     a.views = []
     a.lists = Map.new()
     a.whole = ""
@@ -1083,6 +1085,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 a.me.token = text(v, "AccessToken")
                 a.me.user = text(user, "Id")
                 a.me.name = text(user, "Name")
+                a.avatar = if text(user, "PrimaryImageTag").is_empty() { "" } else { avatar_path(a.me.user) }
                 a.me.id = text(v, "ServerId")
                 a.known = true
                 a.me.admin = user.get_view("Policy") is .Some(p) && p.get_view("IsAdministrator") is .Some(.Bool(true))

@@ -361,17 +361,18 @@ fn App.look_for(mut a: App, term: str, episodes: bool) {
     a.ask(.Found { term: term.clone(), episodes }, "GET", path, "")
 }
 
-/// Episodes come after the films and shows, and are asked for by themselves. All in one list, a long show would push a film
-/// out of it, and servers don't agree on how to sort by kind. Both show together, or episodes would come and go with each
-/// letter: until then the first half waits on the shelf `finding`.
+/// Show titles as soon as they arrive. A matching series already contains its episodes.
 fn App.found(mut a: App, term: str, episodes: bool, move items: Vec<Item>, asked: u64) {
     if !episodes {
-        a.stock("finding", move items, asked)
-        if a.search.value.trim() == term { a.look_for(term, true) } else { a.look() }
-        return
+        if a.search.value.trim() != term { return a.look() }
+        a.found_for = if items.is_empty() { "" } else { term.clone() }
+        a.stock("found", move items, asked)
+        return a.look_for(term, true)
     }
-    let all: Vec<Item> = if a.shelf("finding") is .Some(s) { s.items.clone() } else { [] }
-    for i in items { all.push(i.clone()) }
+    let all: Vec<Item> = if a.shelf("found") is .Some(s) { s.items.clone() } else { [] }
+    for i in items {
+        if !all.any({ parent => parent.kind == "Series" && parent.id == i.show }) { all.push(i.clone()) }
+    }
     a.stock("found", move all, asked)
     a.found_for = term.clone()
     a.look()

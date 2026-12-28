@@ -462,6 +462,7 @@ fn App.want_posters(mut a: App, across: u64) {
     let end = a.poster_size(size)
     for path in mut need { path.push(if path.contains(WIDE_MARK) { a.wide_size() } else { end }) }
     if !background.is_empty() { need.push(background) }
+    if a.screen() is .Home && a.trusts() && !a.avatar.is_empty() { need.push(a.avatar.clone()) }
     for path in need {
         if a.pictures.contains(path) { continue }
         a.pictures.insert(path.clone(), .Coming)
@@ -503,6 +504,7 @@ fn App.poster_size(a: App, width: f32) -> str {
 fn App.framed(mut a: App, url: str, id: u32) {
     if a.got_sheet(url, id) { return }
     let path = if url.starts_with(a.me.server) { url[a.me.server.len()..url.len()].clone() } else { "" }
+    if id == 0 && path == a.avatar { a.avatar = "" }
     if a.pictures.get_cloned(path) == .Some(.Coming) { a.pictures.insert(path, if id > 0 { .Here(id) } else { .Failed }) }
     else if id > 0 { a.todo.push(.Drop { id }) }
 }

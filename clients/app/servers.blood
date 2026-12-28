@@ -160,6 +160,7 @@ fn App.use_server(mut a: App, move p: Saved) {
     a.picked = a.me.server.clone()
     a.name.set(a.me.name)
     if a.signed_in() {
+        a.avatar = avatar_path(a.me.user)
         a.go_home()
         a.go_on()
     } else {
