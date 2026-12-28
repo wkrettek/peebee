@@ -80,16 +80,25 @@ fn library_skeleton(t: ui.Theme, mut v: ui.View<Msg>) {
 ///
 /// It also asks for the posters that are needed, so call it before taking what the app wants done.
 pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    let compact = scene.vp().w < 520.0 || scene.vp().h < 480.0
+    if compact != a.compact_page {
+        a.compact_page = compact
+        if a.panel.depth > 0 { a.moved = true; return true }
+    }
+    if a.inline_open() { a.panel.room = panel_room(scene.vp().w) }
     let aimed = a.take_aim(mut scene)
     if a.report.open { return a.keep_in_view(mut scene) || aimed }
     let was = a.focus
-    let scrolled = a.reveal_choice(mut scene) || a.keep_in_view(mut scene) || a.show_target(mut scene) || a.go_far(mut scene)
+    let scrolled = a.reveal_panel(mut scene) || a.reveal_choice(mut scene) || a.keep_in_view(mut scene) || a.show_target(mut scene) || a.go_far(mut scene)
     let bar = a.measure_bar(scene)
     let bar_changed = bar != a.bar
     a.bar = bar
     let listed = a.in_list
     let grid = poster_grid(scene.vp().w)
     let wide = wide_across(scene.vp().w).0
+    if a.inline_open() && a.panel.grid == in_rows().child("latest").child("cards") && a.panel.index >= grid.columns {
+        a.more_latest = true
+    }
     let changed = grid.columns != a.across || grid.w != a.card_w || wide != a.wide
     if a.focus != was || changed {
         a.across = grid.columns
@@ -100,26 +109,34 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let drifted = a.adrift
     a.adrift = a.in_list && a.going.is_none() && a.out_of_sight(scene)
     let redraw = aimed || scrolled || bar_changed || a.in_list != listed || a.adrift != drifted || a.focus != was
-    let (at, tall): (f32, f32) = match a.screen() {
+    let (at, tall): (f32, f32) = match a.browsing() {
         .Library { id, name: _ } => (scene.scroll_of(screen_key(a.library_root(id)).child(id)), grid.step)
         .Page { .. } => (scene.scroll_of(page_list()) - ABOVE, EPISODE_H)
         .Home => (scene.scroll_of(a.list()) - (films_top(scene) ?? 0.0), grid.step)
         _ => (0.0, grid.step)
     }
     // Keep two lines above, moving the start only every other line.
+    let bottom = at + (if scene.rect_of(a.list()) is .Some(area) { area.h } else { scene.vp().h })
+    if a.inline_open() && a.panel.grid == a.film_grid() && scene.rect_of(a.panel.id()) is .Some(panel) {
+        let start = (a.panel.index / grid.columns + 1).to_f32() * grid.step
+        at -= std.num.clamp(at - start, 0.0, panel.h + GAP)
+        bottom -= std.num.clamp(bottom - start, 0.0, panel.h + GAP)
+    }
     let line = (std.num.max(at, 0.0) / tall).to_u64() / 2 * 2
     let from = line - std.num.min(line, 2)
     // Posters through the bottom edge of the list and one more row for the first scroll.
-    let upto = if a.screen() is .Home | .Library { .. } && scene.rect_of(a.list()) is .Some(area) {
-        (std.num.max(at + area.h, 0.0) / tall).to_u64() + 2
+    let upto = if a.browsing() is .Home | .Library { .. } {
+        (std.num.max(bottom, 0.0) / tall).to_u64() + 2
     } else { line + (scene.vp().h / tall).to_u64() + 6 }
     let same = !changed && from == a.from && upto == a.upto && a.large_cover == large_cover(scene.vp().w, scene.vp().h)
-    if same && !a.moved { return redraw }
+    let zone = if a.inline_open() { (scene.scroll_of(a.list()) / 150.0).to_u64() } else { 0 }
+    if same && !a.moved && zone == a.panel.zone { return redraw }
+    a.panel.zone = zone
     a.moved = false
     a.large_cover = large_cover(scene.vp().w, scene.vp().h)
     a.from = from
     a.upto = upto
-    a.want_posters(a.across)
+    a.want_posters(a.across, scene)
     a.need_more()
     !same || redraw
 }
@@ -141,7 +158,8 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         id = previous
         // Play can replace Resume, and on a narrow screen the second Play moves up a row.
         if a.screen() is .Page { .. } && scene.rect_of(id) is .None {
-            let actions = page_list().child("film").child("about").child("actions")
+            let film = if a.inline_open() { a.panel.id().child("film").child("text") } else { page_list().child("film") }
+            let actions = film.child("about").child("actions")
             let watch = actions.child("watch")
             if id == watch.child("resume").child("open") || id == actions.child("play").child("open") {
                 id = watch.child("play").child("open")
@@ -174,7 +192,7 @@ const PEEK: f32 = 110.0
 /// The part of this screen that scrolls.
 fn App.list(a: App) -> ui.Id {
     if a.servers.open { return screen_key("choose-server").child("list") }
-    match a.screen() {
+    match a.browsing() {
         .Home => screen_key("home").child("rows")
         .Library { id, name: _ } => screen_key(a.library_root(id)).child(id)
         .Page { .. } => page_list()
@@ -198,7 +216,7 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     if now == a.going { a.going = ui.Id.none() }
     if now == a.focus || !a.going.is_none() && now.is_none() { return false }
     // The first forms scroll too, but Home and End still belong to their text fields.
-    let list = match a.screen() {
+    let list = match a.browsing() {
         _ if a.report.open => screen_key("dialog").child("report")
         .SignIn if !a.servers.open => a.sign_in_list()
         .Welcome => screen_key("welcome")
@@ -213,6 +231,7 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     if it.y + it.h <= area.y { return false }
     let y = it.y - area.y + scene.scroll_of(list)
     a.focus_y = y
+    if a.scroll_to.is_some() { return false }
     let over = area.y - it.y
     let under = it.y + it.h - area.y - area.h
     // The way that the person is going comes first, if both don't fit.
@@ -261,8 +280,8 @@ fn App.typing(a: App) -> bool {
 
 /// Has Enter open the item whose button is `button`, if that has the focus but is out of the window,
 /// because `ui` presses only what is in it.
-fn enter_opens(a: App, button: ui.Id, item: str, mut v: ui.View<Msg>) {
-    if a.adrift && button == a.focus { v.key(.Enter, ui.Mods {}, .Show(item.clone())) }
+fn enter_opens(a: App, button: ui.Id, click: Msg, mut v: ui.View<Msg>) {
+    if a.adrift && button == a.focus { v.key(.Enter, ui.Mods {}, click.clone()) }
 }
 
 /// The lines of the lists on this screen, drawn or not, each with the controls on it.
@@ -281,7 +300,7 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
         for f in a.other_servers() { out.push([menu.child(f.address).child("choice").child("open")]) }
         return out
     }
-    match a.screen() {
+    match a.browsing() {
         .Player => {
             let count = match a.player.choosing { .Subtitles => a.player.tracks.len() + 1, .Sound => a.player.tongues.len(), .Speed => 7u64, _ => 0 }
             let list = a.player.menu_id()
@@ -338,6 +357,19 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
             }
         }
     }
+    if a.inline_open() && a.screen() is .Page { id } && a.shelf("show/$id") is .Some(s) {
+        for row in a.panel.seasons(s.items, a.panel.room) {
+            let cards = a.panel.id().child("season-${row.first}").child("cards")
+            let (plays, titles): (Vec<ui.Id>, Vec<ui.Id>) = ([], [])
+            for n in row.start..row.end {
+                let episode = cards.child(s.items[n].id)
+                plays.push(episode.child("thumbnail").child("still").child("picture").child("play"))
+                titles.push(episode.child("title").child("open"))
+            }
+            out.push(plays)
+            out.push(titles)
+        }
+    }
     out
 }
 
@@ -359,7 +391,7 @@ fn App.step(mut a: App, way: Way) -> bool {
     let from = if a.going.is_none() { a.focus } else { a.going }
     let .Some(line) = lines.find_index({ l => l.contains(from) }) else { return false }
     let at = lines[line].find_index({ id => id == from }) ?? return false
-    if a.screen() is .Home && a.search.value.trim().is_empty() && (line == 1 || line == 2) {
+    if a.browsing() is .Home && a.search.value.trim().is_empty() && (line == 1 || line == 2) {
         let count = a.going_on().len()
         if count > a.wide {
             let start = a.resume_start(count, a.wide)
@@ -421,12 +453,13 @@ fn App.show_target(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let at = scene.scroll_of(list)
     // A line of a library that isn't drawn has no place yet, but they are all as high.
     let grid = poster_grid(scene.vp().w)
-    let (y, h) = if a.screen() is .Library { .. } { (a.going_line.to_f32() * grid.step, grid.h) }
-        else if scene.rect_of(a.going) is .Some(it) { (it.y - area.y + at, it.h) }
-        else if a.screen() is .Home && films_top(scene) is .Some(top) {
-            let before = a.home_lines().1
-            (top + (a.going_line - std.num.min(before, a.going_line)).to_f32() * grid.step, grid.h)
-        } else { return false }
+    let (y, h) = if scene.rect_of(a.going) is .Some(it) { (it.y - area.y + at, it.h) } else {
+        let (top, line): (f32, u64) = if a.browsing() is .Library { .. } { (0.0, a.going_line) }
+            else if a.browsing() is .Home && films_top(scene) is .Some(start) { (start, a.going_line.saturating_sub(a.home_lines().1)) }
+            else { return false }
+        let extra = if a.inline_open() && a.panel.grid == a.film_grid() && line > a.panel.index / grid.columns && scene.rect_of(a.panel.id()) is .Some(card) { card.h + GAP } else { 0.0 }
+        (top + line.to_f32() * grid.step + extra, grid.h)
+    }
     let spare = std.num.min(std.num.max((area.h - h) / 2.0, 0.0), PEEK)
     let by = if y - spare < at { y - spare - at } else { std.num.max(y + h + spare - area.h - at, 0.0) }
     a.focus_y = y
@@ -486,13 +519,13 @@ enum Picture { Coming, Failed, Here(u32) }
 const KEPT: u64 = 150
 
 /// Asks for the posters in or near the window that aren't here yet, and lets others go when there are many.
-fn App.want_posters(mut a: App, across: u64) {
+fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
     let need: Vec<str> = []
     // The full backdrop already has a size.
     let background = ""
     let size = a.card_w
     let other = ""
-    match a.screen() {
+    match a.browsing() {
         .SignIn | .Welcome | .Moving | .AddLibrary | .Settings | .People | .Plugins | .Person { .. } | .InLists { .. } => {}
         .Player => if a.player.song {
             let cover = a.song_poster()
@@ -535,8 +568,27 @@ fn App.want_posters(mut a: App, across: u64) {
     need.retain { p => !p.is_empty() }
     let end = a.poster_size(size)
     for path in mut need { path.push(if path.contains(WIDE_MARK) { a.wide_size() } else { end }) }
+    if a.inline_open() && a.screen() is .Page { id } && a.item(id) is .Some(i) {
+        let width = scene.vp().w
+        if width >= 720.0 {
+            if !i.wide.is_empty() { need.push(i.banner()) }
+            else if !i.poster.is_empty() { need.push("${i.poster}${a.poster_size(if a.large_cover { COVER_W } else { CARD_W })}") }
+        }
+        if a.panel.more && i.credits is .Some(c) {
+            for actor in c.view().actors { if !actor.picture.is_empty() { need.push(actor.picture.clone()) } }
+        }
+        if a.shelf("show/$id") is .Some(s) {
+            for row in a.panel.seasons(s.items, a.panel.room) {
+                if scene.rect_of(a.panel.id().child("season-${row.first}")) is .Some(r) && (r.y + r.h < -200.0 || r.y > scene.vp().h + 200.0) { continue }
+                for n in row.start..row.end {
+                    let path = s.items[n].still
+                    if !path.is_empty() { need.push("$path${a.wide_size()}") }
+                }
+            }
+        }
+    }
     if !background.is_empty() { need.push(background) }
-    if a.screen() is .Home && a.trusts() && !a.avatar.is_empty() { need.push(a.avatar.clone()) }
+    if a.browsing() is .Home && a.trusts() && !a.avatar.is_empty() { need.push(a.avatar.clone()) }
     for path in need {
         if a.pictures.contains(path) { continue }
         a.pictures.insert(path.clone(), .Coming)
@@ -585,7 +637,7 @@ fn App.framed(mut a: App, url: str, id: u32) {
 /// The poster at `path`, if it is here. It is drawn over its place, so a title there shows until then.
 fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
     if path.is_empty() { return false }
-    let detail = a.screen() is .Page { .. }
+    let detail = a.screen() is .Page { .. } && (!a.inline_open() || w > CARD_W && w != a.card_w)
     let size = if !detail { a.card_w } else if w > CARD_W { COVER_W } else { CARD_W }
     let picture = a.pictures.get_cloned("$path${if path.contains(WIDE_MARK) { a.wide_size() } else { a.poster_size(size) }}")
     // Keep showing the poster while the other size arrives, including after a resize.
@@ -625,11 +677,14 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
     let last = std.num.min(upto, lines)
     let first = std.num.min(from, last)
     let drawn: Vec<u64> = []
+    let expanded = a.inline_open() && v.scope_id().child(key) == a.panel.grid
+    let at = std.num.min(a.panel.index / across, lines.saturating_sub(1))
     let held = a.focus_line - std.num.min(before, a.focus_line)
     let apart = a.in_list && a.focus_line >= before && held < lines && (held < first || held >= last)
     if apart && held < first { drawn.push(held) }
     for line in first..last { drawn.push(line) }
     if apart && held >= last { drawn.push(held) }
+    if expanded && !drawn.contains(at) { drawn.push(at); drawn.sort() }
     // One button under both the picture and the words. A second one would be another Tab stop.
     let clear = v.style(ui.Style {
         bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: ROUND
@@ -637,6 +692,7 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
         pressed_bg: .Some(ui.Color.over_srgb(t.bg, paint(BREAD), 0.11))
     })
     let faces = [card_face(false, false, t, mut v), card_face(true, false, t, mut v), card_face(false, true, t, mut v)]
+    let group = v.scope_id().child(key)
     v.col(key, ui.Box { gap: GAP }) { mut v =>
         let next: u64 = 0
         for line in drawn {
@@ -648,10 +704,13 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
                     v.col(i.key(), ui.Box { w: .Fixed(grid.w) }) { mut v =>
                         v.stack("card", ui.Box { h: .Fixed(grid.h) }) { mut v =>
                             let open = v.scope_id().child("open")
-                            let here = a.focus == open
+                            let here = a.focus == open || expanded && a.screen() is .Page { id } && i.id == id
                             let hot = v.is_hovered(open)
-                            v.button_box("open", i.title, .Fill, .Fill, clear, .Show(i.id.clone()))
-                            enter_opens(a, open, i.id, mut v)
+                            let click: Msg = if i.kind is "Movie" | "Series" | "Episode" && a.grid_details() {
+                                .Card { id: i.id.clone(), grid: group, index: n }
+                            } else { .Show(i.id.clone()) }
+                            enter_opens(a, open, click, mut v)
+                            v.button_box("open", i.title, .Fill, .Fill, clear, move click)
                             v.col("over", ui.Box { gap: 4.0 }) { mut v =>
                                 face_of(a, i, grid, if here { faces[1] } else if hot { faces[2] } else { faces[0] }, t, mut v)
                             }
@@ -659,6 +718,7 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
                     }
                 }
             }
+            if expanded && line == at { inline_details(a, t, mut v) }
         }
         if next < lines { v.spacer("below", .Fill, .Fixed((lines - next).to_f32() * grid.step - GAP)) }
     }

@@ -108,7 +108,7 @@ fn episode(a: App, e: Item, whole: f32, t: ui.Theme, mut v: ui.View<Msg>) {
         still(a, e, across, t, mut v)
         v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.button_box("open", e.title, .Fill, .Fill, face, .Show(e.id.clone()))
-            enter_opens(a, v.scope_id().child("open"), e.id, mut v)
+            enter_opens(a, v.scope_id().child("open"), .Show(e.id.clone()), mut v)
             v.col("words", ui.Box { h: .Fill, justify: .Center, gap: 4.0, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
                 let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
                 let title = if e.number is .Some(n) { "$n. ${e.title}" } else { e.title.clone() }
@@ -132,7 +132,7 @@ fn episode(a: App, e: Item, whole: f32, t: ui.Theme, mut v: ui.View<Msg>) {
 
 fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let h = w * 9.0 / 16.0
-    let box = v.style(ui.Style { bg: .Some(t.surface), radius: 6.0 })
+    let box = v.style(ui.Style { bg: .Some(if a.inline_open() { t.bg } else { t.surface }), radius: 6.0 })
     v.col("still", ui.Box { w: .Fixed(w), gap: 0.0 }) { mut v =>
         v.stack("picture", ui.Box { w: .Fixed(w), h: .Fixed(h), style: box }) { mut v =>
             let play = v.scope_id().child("play")

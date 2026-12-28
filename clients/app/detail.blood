@@ -4,7 +4,10 @@ namespace peebee.app
 /// The extra information in the answer for just one film. No extra call for this, or copying
 /// a plot for every film when the library opens.
 @derive(Eq, Show)
-struct Credits { plot: str = "", genres: str = "", cast: str = "", director: str = "" }
+struct Actor { name: str, role: str, picture: str }
+
+@derive(Eq, Show)
+struct Credits { actors: Vec<Actor> = [], plot: str = "", genres: str = "", cast: str = "", director: str = "" }
 
 fn credits(v: std.json.Value) -> Credits {
     let out = Credits {}
@@ -26,8 +29,14 @@ fn credits(v: std.json.Value) -> Credits {
             let .Some(p) = list.at_view(n) else { continue }
             let kind = text(p, "Type")
             if kind == "Director" && out.director.is_empty() { out.director = text(p, "Name") }
-            if kind == "Actor" && names.len() < 4 && !text(p, "Name").is_empty() { names.push(text(p, "Name")) }
-            if names.len() == 4 && !out.director.is_empty() { break }
+            if kind == "Actor" && out.actors.len() < 6 && !text(p, "Name").is_empty() {
+                let name = text(p, "Name")
+                if names.len() < 4 { names.push(name.clone()) }
+                let (id, tag) = (text(p, "Id"), text(p, "PrimaryImageTag"))
+                let picture = if is_id(id) && !tag.is_empty() { "/Items/$id/Images/Primary?tag=$tag&cast&fillWidth=180&fillHeight=180&quality=92" } else { "" }
+                out.actors.push(Actor { name, role: text(p, "Role"), picture })
+            }
+            if out.actors.len() == 6 && !out.director.is_empty() { break }
         }
         out.cast = std.text.join(names, ", ")
     }
@@ -132,8 +141,8 @@ fn jacket(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 /// A heading may take several lines. A screen reader gets the whole title, even if it is cut short.
-fn film_title(title: str, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.View<Msg>) {
-    let font = ui.Font.sized(if large_cover(v.width(), v.height()) { 46.0 } else { 32.0 }, ui.FACE_BOLD)
+fn film_title(title: str, room: f32, inline: bool, align: ui.Align, t: ui.Theme, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(if !inline && large_cover(v.width(), v.height()) { 46.0 } else { 32.0 }, ui.FACE_BOLD)
     let lines = wrap(mut v, title, font, room, 3)
     v.col("title", ui.Box { align }) { mut v =>
         if lines.len() > 1 {
@@ -153,7 +162,7 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
     // as wide as the progress line, without stretching them all the way across the screen.
     let landscape = wide && v.height() < 480.0
     let controls = if landscape { std.num.min(room, 400.0) } else { room }
-    let gap: f32 = if v.height() < 620.0 { 10.0 } else { 18.0 }
+    let gap: f32 = if a.inline_open() { 8.0 } else if v.height() < 620.0 { 10.0 } else { 18.0 }
     let facts: Vec<str> = []
     let source: Vec<str> = []
     if !i.series.is_empty() && !i.links_show() { source.push(i.series.clone()) }
@@ -197,8 +206,8 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
             }
             let label = ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
             let words = wrap(mut v, kind, label, room, 1)[0]
-            say(mut v, "kind", words, ui.Style { font: label, color: .Some(t.muted) })
-            film_title(i.title, room, align, t, mut v)
+            if !a.inline_open() || !source.is_empty() { say(mut v, "kind", words, ui.Style { font: label, color: .Some(t.muted) }) }
+            film_title(i.title, room, a.inline_open(), align, t, mut v)
             if !facts.is_empty() {
                 let small = ui.Font.sized(15.0, ui.FACE_MEDIUM)
                 let words = wrap(mut v, std.text.join(facts, " · "), small, room, 2)
@@ -221,7 +230,7 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
         } else { v.spacer("before", .Fill, .Fixed(gap)) }
         if i.kind == "Series" { next(a, i.id, room, t, mut v) }
         else if buttons is .Some(b) { actions(a, i, controls, b, t, mut v) }
-        if i.credits is .Some(c) { description(c.view(), room, gap, align, t, mut v) }
+        if i.credits is .Some(c) { description(c.view(), room, gap, align, t, a.inline_open(), a.panel.more, mut v) }
     }
 }
 
@@ -241,21 +250,22 @@ fn lost_place(words: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-fn description(c: Credits, room: f32, gap: f32, align: ui.Align, t: ui.Theme, mut v: ui.View<Msg>) {
+priv fn description(c: Credits, room: f32, gap: f32, align: ui.Align, t: ui.Theme, inline: bool, more: bool, mut v: ui.View<Msg>) {
     if !c.plot.is_empty() {
         v.spacer("before-plot", .Fill, .Fixed(gap))
         let font = ui.Font.sized(17.0, ui.FACE_REGULAR)
-        let words = wrap(mut v, c.plot, font, room, 80)
+        let words = wrap(mut v, c.plot, font, room, if inline && !more { 2 } else { 80 })
         v.col("plot", ui.Box { gap: 3.0, align }) { mut v =>
             for n in 0..words.len() { say(mut v, "line-$n", words[n], ui.Style { font, color: .Some(t.text) }) }
         }
     }
+    if inline && more { return }
     if !c.cast.is_empty() || !c.director.is_empty() {
         v.spacer("before-credits", .Fill, .Fixed(gap))
         let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
         v.col("credits", ui.Box { gap: 5.0, align }) { mut v =>
             for (who, names) in [("Starring", c.cast.clone()), ("Directed by", c.director.clone())] {
-                if names.is_empty() { continue }
+                if names.is_empty() || inline && who == "Directed by" { continue }
                 let words = wrap(mut v, "$who   $names", font, room, 12)
                 for n in 0..words.len() { say(mut v, "$who-$n", words[n], ui.Style { font, color: .Some(t.muted) }) }
             }
@@ -305,10 +315,14 @@ fn film_buttons(place: i64, room: f32, wide: bool, mut v: ui.View<Msg>) -> FilmB
 
 fn actions(a: App, i: Item, room: f32, b: FilmButtons, t: ui.Theme, mut v: ui.View<Msg>) {
     let resume = i.position > 0
+    let need = b.first + (if b.pair { b.gap + PLAY_W } else { 0.0 })
+    if b.rows.len() == 1 { for w in b.rows[0].widths { need += w + b.gap } }
+    let together = a.inline_open() && b.wide && !b.split && b.rows.len() == 1 && need <= room
     v.col("actions", ui.Box { gap: ACTION_GAP }) { mut v =>
-        v.row("watch", ui.Box { gap: b.gap }) { mut v =>
+        v.row("watch", ui.Box { gap: b.gap, align: .Center }) { mut v =>
             action_button(mut v, if resume { "resume" } else { "play" }, if resume { b.title } else { "Play" }, .Fixed(b.first), FIELD_H, if resume { .Resume } else { .Play }, .Play { id: i.id.clone(), from: i.position })
             if b.pair && !b.split { second_action(i, .Fixed(PLAY_W), mut v) }
+            if together { library_buttons(i, b.rows, true, mut v) }
         }
         if b.split { second_action(i, .Fill, mut v) }
         if resume && a.lost is .Some(l) && l.id == i.id {
@@ -316,7 +330,7 @@ fn actions(a: App, i: Item, room: f32, b: FilmButtons, t: ui.Theme, mut v: ui.Vi
             else { v.row("lost", ui.Box { gap: BESIDE, align: .Center }) { mut v => way_back(l, t, mut v) } }
         }
         if a.shelf("parts/${i.id}") is .Some(s) { further_parts(s.items, room, mut v) }
-        library_buttons(i, b.rows, b.wide, mut v)
+        if !together { library_buttons(i, b.rows, b.wide, mut v) }
     }
 }
 
