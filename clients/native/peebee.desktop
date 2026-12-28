@@ -2,7 +2,7 @@
 Type=Application
 Name=Peebee
 Comment=Watch the films on your own server
-Exec=sh -c "PATH=\\$PATH:\\$HOME/.local/bin; peebee-native || notify-send Peebee 'It could not start, or ended with a fault. Start ~/.local/bin/peebee-native in a terminal to see why.'"
+Exec=sh -c "PATH=\\$PATH:\\$HOME/.local/bin; peebee-client || notify-send Peebee 'It could not start, or ended with a fault. Start ~/.local/bin/peebee-client in a terminal to see why.'"
 Icon=peebee
 Categories=AudioVideo;Video;Player;
-StartupWMClass=Peebee-native
+StartupWMClass=Peebee-client

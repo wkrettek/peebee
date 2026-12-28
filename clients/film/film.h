@@ -39,7 +39,7 @@
 #error "film messages require little endian"
 #endif
 
-/* Inherited by peebee-film. Descriptors 0 to 2 are /dev/null. The app
+/* Inherited by the embedded decoder. Descriptors 0 to 2 are /dev/null. The app
  * starts the helper with an empty environment and no extra arguments. */
 enum { FILM_SOCKET_FD = 3, FILM_BLOCKS_FD = 4, FILM_PICTURES_FD = 5, FILM_SOUND_FD = 6 };
 enum { FILM_VERSION = 3, FILM_BYTES = 128, FILM_BLOCK_BYTES = 64 * 1024,

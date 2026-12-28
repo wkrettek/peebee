@@ -768,7 +768,7 @@ describe('the sound of our own player', { concurrency: false }, () => {
       chirps(f, 60); room = await new Room(kind).open()
       try { await room.listen(); await room.further(200); const p = play(room, f, [...what, `${at + 100}:go`, `${at + 200}:at=30.5`, `${at + 5200}:end`]); await p.done; await room.further(200); near(room.marks(), p, at + 200) } finally { room.close() }
     })
-  test('APP-3230 the quality goes up again when the line is better, and not too early', { skip: !existsSync(join(import.meta.dirname, '../build/peebee-film')) && 'run clients/film/build.sh first' }, async t => {
+  test('APP-3230 the quality goes up again when the line is better, and not too early', { skip: !existsSync(join(import.meta.dirname, '../build/peebee-client')) && 'run clients/build.sh native first' }, async t => {
     const { Eye } = await import('./eye.mjs'), films = join(dir, 'follows'), room = await new Room().open(); let server, door, person, eye
     // One that our player can't decode, so that the server converts it.
     mkdirSync(join(films, 'Line'), { recursive: true }); chirps(f, 240); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', numbered('long.mp4'), '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', f, '-map', '0:v', '-map', '1:a', '-c:v', 'wmv2', '-b:v', '3M', '-g', '120', '-c:a', 'libopus', '-b:a', '192k', join(films, 'Line/Line.mkv')])
@@ -786,7 +786,7 @@ describe('the sound of our own player', { concurrency: false }, () => {
       const heard = room.marks().map(m => m.second); assert.ok(heard.length > 70, `${heard}`); assert.ok(heard.slice(1).every((n, i) => n === heard[i] + 1), `${heard}`)
     } finally { eye?.close(); await person?.leave(); await door?.close(); await server?.close(); room.close() }
   })
-  test('HARD-34943 random keys while a film plays in the app', { skip: !existsSync(join(import.meta.dirname, '../build/peebee-film')) && 'run clients/film/build.sh first' }, async t => {
+  test('HARD-34943 random keys while a film plays in the app', { skip: !existsSync(join(import.meta.dirname, '../build/peebee-client')) && 'run clients/build.sh native first' }, async t => {
     // eye.mjs builds the eye when it is loaded, and needs more of the system than the other tests here.
     const { Eye } = await import('./eye.mjs')
     let seed = Math.floor(Date.now() / 86400000); t.diagnostic(`seed ${seed}`); const any = n => (seed = (seed * 1103515245 + 12345) % 2147483648, Math.floor(seed / 2147483648 * n))

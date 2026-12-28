@@ -1,9 +1,9 @@
-/* The helper with the graphics chip, through VA-API. Only peebee-film-chip has this (-DFILM_CHIP).
+/* Hardware decoding through VA-API, enabled only when the decoder is started with --chip.
  *
  * The chip decodes, and each picture that is shown is copied into its slot as NV12 or P010. Whatever the chip can't do or gets
  * wrong is done by the processor instead, in this same helper, from the same goal on and for the rest of the film: the app
  * notices nothing. Only a driver that crashes or hangs takes the helper along. A helper with a chip that died must not be
- * started again for this film. The app takes the plain peebee-film then.
+ * started again for this film. The app respawns the CPU-only decoder then.
  *
  * No driver is trusted. It is loaded before the sandbox closes, and then can't start programs, reach the network, or change
  * files. It has more freedom than the plain helper's decoders all the same, because nobody knows what each driver calls. */
@@ -17,6 +17,15 @@
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <libavutil/hwcontext.h>
+#include "../va_shim.h"
+
+#if defined(__x86_64__) && !defined(__ILP32__)
+#define CHIP_AUDIT_ARCH AUDIT_ARCH_X86_64
+#elif defined(__aarch64__)
+#define CHIP_AUDIT_ARCH AUDIT_ARCH_AARCH64
+#else
+#error "The chip sandbox needs an audited native syscall ABI"
+#endif
 
 /* Nothing that a chip does for one picture takes this long. */
 enum { CHIP_PATIENCE_MS = 1500 };
@@ -154,7 +163,7 @@ static unsigned chip_fetch(const AVFrame *from, uint8_t *to, unsigned size, unsi
 static int confine_chip(void) {
     const struct sock_filter rules[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, CHIP_AUDIT_ARCH, 1, 0), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
         /* The other numbers for the same calls. */
         BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 0, 1), CHIP_DENY,

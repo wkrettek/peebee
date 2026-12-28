@@ -30,9 +30,9 @@ for what in "$@"; do
       rm -rf "$out/web"; mv "$out/web.new" "$out/web" ;;
     native)
       [ -d native ] || continue
-      blood build peebee.native.main -o "$out/peebee-native"
-      # It decodes the films, and the app looks for it beside itself.
+      # Build the sandboxed decoder first so peebee-client embeds it in a single binary.
       (cd .. && clients/film/build.sh)
+      blood build peebee.native.main -o "$out/peebee-client"
       # Only for the tests: the app's sound without the app.
       blood build peebee.sound.main -o "$out/peebee-sound"
       # A Linux window has no icon of its own. The desktop finds it through these.

@@ -8,12 +8,12 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 
 const root = join(import.meta.dirname, '../..'), program = join(root, 'build/peebee-try')
-const REAL = resolve(root, process.env.PEEBEE_FILM ?? 'build/peebee-film')
+const REAL = resolve(root, process.env.PEEBEE_DECODER ?? process.env.PEEBEE_FILM ?? 'build/peebee-client')
 const option = (name, usual) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? usual : process.argv[i + 1] }
 const minimumArg = option('min-jumps-per-film', '0'), minimum = +minimumArg
 const strictHelper = process.argv.includes('--strict-helper')
 if (!/^\d+$/.test(minimumArg) || !Number.isSafeInteger(minimum)) throw Error('--min-jumps-per-film needs a nonnegative integer')
-if ((minimum || process.env.PEEBEE_FILM !== undefined) && !existsSync(REAL)) throw Error(`missing helper ${REAL}`)
+if ((minimum || process.env.PEEBEE_DECODER !== undefined || process.env.PEEBEE_FILM !== undefined) && !existsSync(REAL)) throw Error(`missing helper ${REAL}`)
 const dir = mkdtempSync(join(tmpdir(), 'film-')), film = join(dir, 'numbers.film'), helper = join(dir, 'numbers')
 const seconds = +option('for', '60'); let seed = +option('seed', `${Date.now() % 1e9}`)
 if (!existsSync(join(root, 'clients/pkg/.commit'))) { console.error('run tools/setup.sh clients first'); process.exit(2) }

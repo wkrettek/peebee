@@ -33,7 +33,7 @@ const NATIVE = process.env.PEEBEE_NATIVE
 class App {
   static async open(url, api, who) {
     // The bar is libmpv in the window of our app (branch issue-349-mpv-best), which has a build of its own.
-    const a = new App(), own = who === 'ours', bar = { best: 'exact', first: 'quick' }[who], env = { PEEBEE_BAR: process.env.BAR, PEEBEE_BAR_WAY: bar, PEEBEE_NATIVE: process.env.BAR_APP }; a.want = bar ? 'libmpv.so' : own ? 'peebee-film' : ''; a.own = own
+    const a = new App(), own = who === 'ours', bar = { best: 'exact', first: 'quick' }[who], env = { PEEBEE_BAR: process.env.BAR, PEEBEE_BAR_WAY: bar, PEEBEE_NATIVE: process.env.BAR_APP }; a.want = bar ? 'libmpv.so' : own ? 'peebee-decode' : ''; a.own = own
     if (bar && !(env.PEEBEE_BAR && env.PEEBEE_NATIVE)) throw Error(`${who} needs BAR=…/libmpv.so.2 and BAR_APP=…/peebee-native`)
     for (const [k, v] of Object.entries(env)) if (bar) process.env[k] = v; else if (k !== 'PEEBEE_NATIVE') delete process.env[k]
     a.person = new Person(url); const usual = NATIVE; try { a.app = await a.person.open() } finally { if (usual) process.env.PEEBEE_NATIVE = usual; else delete process.env.PEEBEE_NATIVE }

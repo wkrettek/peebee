@@ -21,9 +21,9 @@
 #include <libavutil/intreadwrite.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
-#ifdef FILM_CHIP
 #include "chip/chip.h"
-#endif
+
+int peebee_check_chip(int argc, char **argv);
 
 enum { MAX_SLOTS = 64, MAX_BLOCKS = 2048, RETURN_LIMIT = 2 * MAX_BLOCKS };
 static FilmMessage limits;
@@ -384,16 +384,12 @@ static int open_decoder(Film *f, const AVCodec *decoder, int threads) {
      * and exact slot capacity are checked separately before copying out. */
     f->codec->max_pixels = (int64_t)(limits.open.max_width + 128) * (limits.open.max_height + 128);
     f->codec->thread_count = threads;
-#ifdef FILM_CHIP
     if (chip) f->codec->thread_count = 1;
-#endif
     // H.264 can otherwise conceal broken references and return an
     // unmarked duplicate. Let decode_to recover at a clean keyframe.
     if (p->codec_id == AV_CODEC_ID_H264) f->codec->err_recognition |= AV_EF_EXPLODE;
     f->codec->pkt_timebase = f->video->time_base;
-#ifdef FILM_CHIP
     if (!chip_use(f->codec)) return 0;
-#endif
     return avcodec_open2(f->codec, decoder, NULL) >= 0;
 }
 
@@ -464,9 +460,7 @@ static int discover(Film *f, int announce, int threads) {
     const AVPacketSideData *transform =
         av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
     f->rotation = transform ? rotation(transform->data, transform->size, 0) : 0;
-#ifdef FILM_CHIP
     decoder = chip_decoder(decoder);
-#endif
     if (!open_decoder(f, decoder, threads)) return 0;
     f->packet = av_packet_alloc();
     f->frame = av_frame_alloc();
@@ -613,10 +607,8 @@ static void preview_key(Film *f, int64_t target);
 /* Keep the last whole frame at or before the goal. If deciding which
  * one required reading another, that is the first picture of playback. */
 static int decode_to(Film *f, int64_t target, int before_first, int preview, SeekDiscard *discard) {
-#ifdef FILM_CHIP
     /* It failed on the way here. Nobody asks the driver for more. */
     if (chip_broken) return NOT_FOUND;
-#endif
     f->draining = 0;
     f->ahead = AV_NOPTS_VALUE;
     avcodec_flush_buffers(f->codec);
@@ -651,10 +643,8 @@ static int decode_to(Film *f, int64_t target, int before_first, int preview, See
         av_frame_move_ref(f->best, f->frame);
         f->time = us;
         if (preview && (f->best->flags & AV_FRAME_FLAG_KEY)) preview_key(f, target);
-#ifdef FILM_CHIP
         // It couldn't give that picture.
         if (chip_broken) return NOT_FOUND;
-#endif
         if (us >= target) {
             if (us > target) f->flags |= FILM_NEAREST;
             return FOUND;
@@ -688,9 +678,7 @@ static int decode_seek(Film *f, int64_t target, int before_first, int64_t ts,
                        int64_t start, int flags, int may_discard) {
     int can_discard = may_discard && !before_first && f->codec->has_b_frames &&
         (f->codec->codec_id == AV_CODEC_ID_H264 || f->hevc_nal_width);
-#ifdef FILM_CHIP
     if (chip) can_discard = 0;
-#endif
     SeekDiscard discard = { .goal = ts, .last = AV_NOPTS_VALUE };
     int result = decode_to(f, target, before_first, 1, can_discard ? &discard : NULL);
     /* Don't settle on a different picture across a gap, or start SHOW
@@ -925,16 +913,13 @@ static int announce(Film *f, unsigned slot, uint64_t number, int layout, int bit
 static int picture(Film *f, unsigned slot, uint64_t number) {
     uint8_t *dst = pixels + (size_t)slot * limits.open.picture_bytes;
     AVFrame *p = f->best;
-#ifdef FILM_CHIP
     if (p->format == AV_PIX_FMT_VAAPI) {
         unsigned stride, colours;
         int bits;
         if (p->width <= 0 || p->height <= 0 || (unsigned)p->width > limits.open.max_width || (unsigned)p->height > limits.open.max_height ||
             !chip_fetch(p, dst, limits.open.picture_bytes, &stride, &colours, &bits)) return 0;
-        announce(f, slot, number, bits == 10 ? FILM_P010 : FILM_NV12, bits, (unsigned[3]){0, colours}, (unsigned[3]){stride, stride});
-        return 1;
+        return announce(f, slot, number, bits == 10 ? FILM_P010 : FILM_NV12, bits, (unsigned[3]){0, colours}, (unsigned[3]){stride, stride});
     }
-#endif
     unsigned sample = 1, layout;
     switch (p->format) {
     case AV_PIX_FMT_YUV420P10LE:
@@ -1014,10 +999,8 @@ static _Noreturn void stop_film(unsigned code) {
 
 static void reopen(Film *f) {
     int threads = f->codec->thread_count;
-#ifdef FILM_CHIP
     if (chip_broken) threads = video_threads;
     chip_broken = 0;
-#endif
     av_packet_free(&f->packet);
     av_frame_free(&f->frame);
     av_frame_free(&f->best);
@@ -1050,7 +1033,6 @@ static int fits(unsigned count, unsigned bytes) {
     return count && count <= MAX_SLOTS && bytes && bytes <= FILM_POOL_BYTES / count;
 }
 
-#ifdef FILM_CHIP
 /* The chip failed while the film played. The processor goes on with the picture after the one at `shown`. */
 static int go_on(Film *f, uint64_t run, int64_t shown) {
     reopen(f);
@@ -1061,7 +1043,6 @@ static int go_on(Film *f, uint64_t run, int64_t shown) {
     f->flags = FILM_FOLLOWING;
     return found;
 }
-#endif
 
 /* Gives 0 when the chip failed at the first picture, and the jump has to be done over.
  * A paused app returns even pictures it does not draw. Wait for SHOW
@@ -1069,9 +1050,7 @@ static int go_on(Film *f, uint64_t run, int64_t shown) {
  * this thread takes slots, so a free one stays free during decoding. */
 static int deliver(Film *f, uint64_t *number, int past_end) {
     uint64_t run = f->reader.run;
-#ifdef FILM_CHIP
     int64_t shown = f->time;
-#endif
     if (past_end) f->flags |= FILM_NEAREST;
     for (;;) {
         pthread_mutex_lock(&lock);
@@ -1097,7 +1076,6 @@ static int deliver(Film *f, uint64_t *number, int past_end) {
         pthread_mutex_unlock(&lock);
         if (!current) return 1;
         if (result == DRAINED || result == BROKEN_TAIL) break;
-#ifdef FILM_CHIP
         if (chip_broken) {
             if (go_on(f, run, shown)) continue;
             pthread_mutex_lock(&lock);
@@ -1105,7 +1083,6 @@ static int deliver(Film *f, uint64_t *number, int past_end) {
             pthread_mutex_unlock(&lock);
             if (!current) return 1;
         }
-#endif
         if (result == NOT_FOUND) stop_film(FILM_CORRUPT);
         if (following) {
             av_frame_unref(f->best);
@@ -1116,7 +1093,6 @@ static int deliver(Film *f, uint64_t *number, int past_end) {
             pthread_mutex_lock(&lock);
             outstanding[slot] = 0;
             pthread_mutex_unlock(&lock);
-#ifdef FILM_CHIP
             if (chip_broken) {
                 if (!following) return 0;
                 if (go_on(f, run, shown)) continue;
@@ -1125,13 +1101,10 @@ static int deliver(Film *f, uint64_t *number, int past_end) {
                 pthread_mutex_unlock(&lock);
                 if (!current) return 1;
             }
-#endif
             // No other place would do better. The app has the film converted.
             stop_film(FILM_UNSUPPORTED);
         }
-#ifdef FILM_CHIP
         shown = f->time;
-#endif
         if (past_end) break;
         f->flags = FILM_FOLLOWING;
     }
@@ -1170,11 +1143,8 @@ static void *decode(void *unused) {
         pthread_mutex_unlock(&lock);
         f.reader.run = next.run;
         int found;
-#ifdef FILM_CHIP
 again:
-#endif
         found = seek_picture(&f, next);
-#ifdef FILM_CHIP
         if (chip_broken) {
 broken:
             /* The processor takes over, with the same goal. */
@@ -1182,7 +1152,6 @@ broken:
             f.reader.run = next.run;
             goto again;
         }
-#endif
         if (f.reader.expired) {
             // The partial index is unusable. Reopen without a second READY
             // and retry at most once, only if this goal is still wanted.
@@ -1205,11 +1174,7 @@ broken:
             // Reordered AVI pictures can outlast the duration in the header.
             if (past_end && f.avi && (f.frame->buf[0] || covers(&f, next.goal.at_us))) past_end = 0;
             int done = deliver(&f, &picture_number, past_end);
-#ifdef FILM_CHIP
             if (!done) goto broken;
-#else
-            (void)done;
-#endif
         } else {
             pthread_mutex_lock(&lock);
             int current = goal.run == next.run;
@@ -1260,7 +1225,11 @@ static int kinds(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--kinds")) return kinds();
-    if (argc != 1) return 1;
+    if (argc >= 2 && !strcmp(argv[1], "--check-chip")) return peebee_check_chip(argc - 1, argv + 1);
+    int use_chip = 0;
+    if (argc == 2 && !strcmp(argv[1], "--chip")) use_chip = 1;
+    else if (argc != 1) return 1;
+    prctl(PR_SET_NAME, "peebee-decode", 0L, 0L, 0L);
     cpu_set_t cpus;
     if (sched_getaffinity(0, sizeof cpus, &cpus) == 0)
         video_threads = FFMAX(1, FFMIN(4, CPU_COUNT(&cpus)));
@@ -1289,18 +1258,15 @@ int main(int argc, char **argv) {
     close(FILM_PICTURES_FD);
     if (limits.open.sound_frames) ring = (float *)pool(FILM_SOUND_FD, (size_t)limits.open.sound_frames * 8, PROT_WRITE);
     close(FILM_SOUND_FD);
-#ifdef FILM_CHIP
-    chip_find();
-#endif
+    if (use_chip) {
+        if (!peebee_va_load()) _exit(127);
+        chip_find();
+    }
     pthread_t worker, singer;
     pthread_mutex_lock(&lock);
     if (pthread_create(&worker, NULL, decode, NULL) || pthread_create(&singer, NULL, sing, NULL)) _exit(1);
     while (workers_ready < 2) pthread_cond_wait(&changed, &lock);
-#ifdef FILM_CHIP
     if (chip ? confine_chip() : confine_film()) _exit(1);
-#else
-    if (confine_film()) _exit(1);
-#endif
     confined = 1;
     pthread_cond_broadcast(&changed);
     pthread_mutex_unlock(&lock);

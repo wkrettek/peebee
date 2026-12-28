@@ -7,7 +7,7 @@
 // the computer sleeps for a while, or the server starts again. All is good again when the hands rest, and then everything has to be as said, without a reload.
 // With --visits somebody only opens and leaves films, N times, some of them before the first picture. Afterwards the app
 // needs no more memory, files and threads than after the fiftieth.
-// Needs build/peebee-film (clients/film/build.sh). Without it the app would have every film converted, and play none.
+// Needs build/peebee-client (clients/build.sh native).
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -21,7 +21,7 @@ const option = (name, usual) => { const i = process.argv.indexOf(`--${name}`); r
 const seed = option('seed', Date.now() % 1e9), seconds = option('for', 60), visits = option('visits', 0); let state = seed
 const next = () => { state = state + 0x6d2b79f5 | 0; let t = Math.imul(state ^ state >>> 15, 1 | state); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
 const below = n => Math.floor(next() * n), pick = a => a[below(a.length)]
-if (!existsSync(join(import.meta.dirname, '../../build/peebee-film'))) { console.log('hasty: run clients/film/build.sh first'); process.exit(2) }
+if (!existsSync(join(import.meta.dirname, '../../build/peebee-client'))) { console.log('hasty: run clients/build.sh native first'); process.exit(2) }
 
 // The last one is converted by the server, and then a place that nobody asked for before may take seconds. Eight minutes each: a film under five isn't offered to be resumed. The numbers begin anew after four.
 const TITLES = { Swift: 'mp4', Heron: 'mkv', Tern: 'ts', Finch: 'webm', Wren: 'wmv' }, LONG = 480, ROUND = 240, dir = mkdtempSync(join(tmpdir(), 'hasty-'))
@@ -46,7 +46,7 @@ const picture = async () => {
   const n = read(.18); return n < 0 ? -1 : n / 24
 }
 const apart = (a, b) => { const d = Math.abs(a - b) % ROUND; return Math.min(d, ROUND - d) }
-const helpers = () => { try { return execFileSync('pgrep', ['-P', `${app.proc.pid}`, '-f', 'peebee-film'], { encoding: 'utf8' }).trim().split('\n').length } catch { return 0 } }
+const helpers = () => { try { return execFileSync('pgrep', ['-P', `${app.proc.pid}`, '-f', 'peebee-decode'], { encoding: 'utf8' }).trim().split('\n').length } catch { return 0 } }
 let again = 0, faults = 0, presses = 0, looks = 0, aims = 0, returns = 0, ends = 0, slowest = 0
 const fault = (what, more = {}) => { faults++; console.log(`✖ ${showing}: ${what} ${JSON.stringify(more)}\n  after ${did.slice(-20).join(', ')}`) }
 /// Where the film was when the app last showed it. A film gives its page back at its end, and nowhere else.

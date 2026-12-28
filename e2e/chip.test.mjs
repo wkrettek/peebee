@@ -16,7 +16,7 @@ const KINDS = ['H.264 1080p', 'H.264 1080i, as on television', 'HEVC 1080p', 'HE
 /// What it says of each film, by its name, and the last line, with the driver in this mood. Without one there is no chip.
 const check = (mood, { folder = films, patience = 700 } = {}) => {
   const env = { PATH: process.env.PATH, PEEBEE_CHIP_PATIENCE: `${patience}`, ...mood ? { LD_PRELOAD: driver, LIBVA_DRIVERS_PATH: build, LIBVA_DRIVER_NAME: 'false', FALSE_RAW: films, FALSE_CHIP: mood } : {} }
-  const begun = performance.now(), r = spawnSync(join(build, 'peebee-chip'), [folder, '/dev/null'], { env, encoding: 'utf8', timeout: 30000 }), chip = {}, processor = {}; let film
+  const begun = performance.now(), r = spawnSync(join(build, 'peebee-client'), ['--check-chip', folder, '/dev/null'], { env, encoding: 'utf8', timeout: 30000 }), chip = {}, processor = {}; let film
   for (const l of r.stdout.split('\n')) { if (KINDS.includes(l)) film = l; else if (/^ {2}chip/.test(l)) chip[film] = l.slice(12); else if (/^ {2}processor/.test(l)) processor[film] = l.slice(12) }
   return { code: r.status, out: r.stdout, err: r.stderr, chip: KINDS.map(k => chip[k]), processor: KINDS.map(k => processor[k]), last: r.stdout.trim().split('\n').at(-1), took: performance.now() - begun }
 }
@@ -57,7 +57,7 @@ describe('the check of the graphics chip', { concurrency: false }, () => {
 
 // Through the app's own core, which looks at each picture (clients/tryout). Picture N shows N in 32 cells.
 describe('the player with a graphics chip', { concurrency: false }, () => {
-  const N = 240, W = 512, H = 64, program = join(build, 'peebee-try'), plain = join(build, 'peebee-film'), kinds = { 'h264.mp4': ['-c:v', 'libx264', '-qp', '18', '-bf', '3', '-g', '48'], 'open.mkv': ['-c:v', 'libx264', '-qp', '18', '-bf', '3', '-g', '48', '-x264-params', 'open-gop=1'], 'hevc.mkv': ['-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'pools=none:frame-threads=1:log-level=error', '-g', '48'], 'av1.mkv': ['-c:v', 'libaom-av1', '-cpu-used', '8', '-crf', '20', '-g', '48'] }
+  const N = 240, W = 512, H = 64, program = join(build, 'peebee-try'), client = join(build, 'peebee-client'), kinds = { 'h264.mp4': ['-c:v', 'libx264', '-qp', '18', '-bf', '3', '-g', '48'], 'open.mkv': ['-c:v', 'libx264', '-qp', '18', '-bf', '3', '-g', '48', '-x264-params', 'open-gop=1'], 'hevc.mkv': ['-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'pools=none:frame-threads=1:log-level=error', '-g', '48'], 'av1.mkv': ['-c:v', 'libaom-av1', '-cpu-used', '8', '-crf', '20', '-g', '48'] }
   let dir, helper
   before(() => {
     dir = mkdtempSync(join(tmpdir(), 'chip-film-')); helper = join(dir, 'helper'); const raw = Buffer.alloc(N * W * H * 3 / 2, 128), one = W * H * 3 / 2
@@ -75,7 +75,7 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
       // The false driver has one file for each decoder and width, so each film has its turn.
       mkdirSync(join(dir, `of-${name}`)); run('ffmpeg', ['-v', 'error', '-y', '-i', f, '-fps_mode', 'passthrough', '-pix_fmt', 'nv12', '-f', 'rawvideo', join(dir, `of-${name}`, `${name.startsWith('open') ? 'h264' : name.split('.')[0]}-${W}.raw`)])
       writeFileSync(join(dir, 'films.txt'), `film|${name}|${name}|${W}|${H}|8|${N}\n${sums.join('\n')}\n`)
-      const said = spawnSync(join(build, 'peebee-chip'), [dir, '/dev/null'], { encoding: 'utf8', env: { PATH: process.env.PATH, LD_PRELOAD: driver, LIBVA_DRIVERS_PATH: build, LIBVA_DRIVER_NAME: 'false', FALSE_RAW: join(dir, `of-${name}`), FALSE_KNOWN: join(dir, `of-${name}`, 'known'), FALSE_CHIP: 'right' } }).stdout; assert.match(said, /Chip 1: 1 of 1 kinds of film right/, said)
+      const said = spawnSync(join(build, 'peebee-client'), ['--check-chip', dir, '/dev/null'], { encoding: 'utf8', env: { PATH: process.env.PATH, LD_PRELOAD: driver, LIBVA_DRIVERS_PATH: build, LIBVA_DRIVER_NAME: 'false', FALSE_RAW: join(dir, `of-${name}`), FALSE_KNOWN: join(dir, `of-${name}`, 'known'), FALSE_CHIP: 'right' } }).stdout; assert.match(said, /Chip 1: 1 of 1 kinds of film right/, said)
     }
   })
   before(() => {
@@ -88,7 +88,7 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
   // As the app does it: the chip gets one try for each film, and after that it is the plain helper.
   const start = (name, mood) => {
     const at = join(dir, `of-${name}`), used = join(at, 'used'); rmSync(used, { force: true })
-    writeFileSync(helper, `#!/bin/sh\n[ ! -e '${at}/started' ] || exec '${plain}'\n: > '${at}/started'\nLD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${build}/peebee-film-chip'\n`, { mode: 0o755 }); rmSync(join(at, 'started'), { force: true })
+    writeFileSync(helper, `#!/bin/sh\n[ ! -e '${at}/started' ] || exec '${client}' --decode\n: > '${at}/started'\nLD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${client}' --decode --chip\n`, { mode: 0o755 }); rmSync(join(at, 'started'), { force: true })
     return () => existsSync(used) ? readFileSync(used, 'latin1') : ''
   }
   const jumps = (name, mood, args = '') => {
@@ -116,10 +116,9 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
   })
   // The whole app, with the false driver beside it.
   test('APP-1360 APP-1361 APP-1362 the app takes the chip by itself, and the processor if somebody wants that or the driver fails', { timeout: 120000 }, async () => {
-    const own = join(dir, 'app'), at = join(dir, 'of-h264.mp4'), used = join(at, 'used'), films = join(dir, 'films'); mkdirSync(own); mkdirSync(join(films, 'Chip'), { recursive: true }); copyFileSync(join(dir, 'h264.mp4'), join(films, 'Chip/Chip.mp4'))
-    for (const f of ['peebee-native', 'peebee-film', 'peebee-sound']) copyFileSync(join(build, f), join(own, f))
-    const driven = mood => { rmSync(used, { force: true }); writeFileSync(join(own, 'peebee-film-chip'), mood === 'missing' ? '#!/bin/sh\nexit 127\n' : `#!/bin/sh\nLD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${build}/peebee-film-chip'\n`); chmodSync(join(own, 'peebee-film-chip'), 0o755) }
-    const from = () => existsSync(used) ? readFileSync(used).length : 0, was = process.env.PEEBEE_NATIVE; process.env.PEEBEE_NATIVE = join(own, 'peebee-native'); driven('right')
+    const own = join(dir, 'app'), at = join(dir, 'of-h264.mp4'), used = join(at, 'used'), films = join(dir, 'films'), chipWrap = join(own, 'chip-decoder'); mkdirSync(own); mkdirSync(join(films, 'Chip'), { recursive: true }); copyFileSync(join(dir, 'h264.mp4'), join(films, 'Chip/Chip.mp4'))
+    const driven = mood => { rmSync(used, { force: true }); writeFileSync(chipWrap, mood === 'missing' ? '#!/bin/sh\nexit 127\n' : `#!/bin/sh\nLD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${client}' --decode --chip\n`); chmodSync(chipWrap, 0o755) }
+    const from = () => existsSync(used) ? readFileSync(used).length : 0, was = process.env.PEEBEE_DECODER_CHIP; process.env.PEEBEE_DECODER_CHIP = chipWrap; driven('right')
     const server = await Server.fresh(), person = new Person(server.url); let app
     try {
       await finishSetup(server.url); const api = await new Api(server.url).as('chip'); await addLibrary(api, 'Films', 'movies', films); await scan(api, 'the film', async () => (await api.movies()).Items.some(i => i.RunTimeTicks))
@@ -142,7 +141,7 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
       // A driver that failed isn't asked again before the app starts anew, whatever somebody chooses.
       driven('right'); await choose('Processor'); await choose('Graphics chip'); assert.match(await says(), /^Decoded by: processor, the driver/); assert.equal(from(), 0)
       driven('nothing'); app = await person.reopen(); assert.match(await says(), /^Decoded by: processor, no graphics chip here can/)
-    } finally { process.env.PEEBEE_NATIVE = was ?? ''; if (was === undefined) delete process.env.PEEBEE_NATIVE; await person.leave(); await server.close() }
+    } finally { process.env.PEEBEE_DECODER_CHIP = was ?? ''; if (was === undefined) delete process.env.PEEBEE_DECODER_CHIP; await person.leave(); await server.close() }
   })
   test('APP-3508 a driver can start nothing, reach nothing and change no file', () => { const r = jumps('h264.mp4', 'escape:50'); assert.equal(r.code, 0, r.said); assert.equal(r.fetched.replaceAll('.', ''), '!'); assert.ok(!existsSync(join(dir, 'of-h264.mp4/escaped'))) })
 })

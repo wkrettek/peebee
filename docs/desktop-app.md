@@ -28,9 +28,9 @@ cp -r bin lib share ~/.local/
 ```
 
 It is in the menu as Peebee. From a terminal, it is
-`~/.local/bin/peebee-native`.
+`~/.local/bin/peebee-client`.
 
-**Update:** the same again with the new archive. **Remove:** delete `~/.local/bin/peebee-native`, `~/.local/bin/peebee-film`, `~/.local/bin/peebee-film-chip`, `~/.local/lib/peebee`, `~/.local/share/doc/peebee`,
+**Update:** the same again with the new archive. **Remove:** delete `~/.local/bin/peebee-client`, `~/.local/lib/peebee`, `~/.local/share/doc/peebee`,
 `~/.local/share/applications/peebee.desktop` and `~/.local/share/icons/hicolor/scalable/apps/peebee.svg`.
 
 If it doesn't open from the menu, start it in a terminal to see why. If it says `could not open a window`, the Vulkan driver is missing. `vulkaninfo --summary` shows which ones there are.
@@ -71,7 +71,7 @@ The easiest way is "Give feedback" in the app, or F8. If the app doesn't open, o
 For a slow start, a stalled jump or a wrong picture, close the app and use this command to open it with playback tracing.
 
 ```sh
-PEEBEE_TRACE=1 ~/.local/bin/peebee-native
+PEEBEE_TRACE=1 ~/.local/bin/peebee-client
 ```
 
 Repeat the steps and include a short excerpt of the terminal output around the problem. Remove any sign-in keys,

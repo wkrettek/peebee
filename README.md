@@ -37,7 +37,7 @@ again to keep using the trial library.
 `./build.sh` builds the server. `build/peebee --help` says how to run it.
 
 [The desktop app on Linux](docs/desktop-app.md) says how to install it. For one that you built yourself, with its icon and in
-the menu, put `build/peebee-native` on your `PATH` and run `cp -r build/share ~/.local/`.
+the menu, put `build/peebee-client` on your `PATH` and run `cp -r build/share ~/.local/`.
 [Report a playback problem](docs/desktop-app.md#report-a-playback-problem) has steps for collecting useful details.
 
 | Command | Checks |
