@@ -20,10 +20,15 @@ const REPORT: u32 = 13
 const RATE: u32 = 14
 const PREVIOUS: u32 = 15
 const NEXT: u32 = 16
+const CHEVRON_UP: u32 = 17
+const CHEVRON_DOWN: u32 = 18
 
 pub fn player_mark(n: u32) -> Vec<Vec<f32>> {
     let out: Vec<Vec<f32>> = []
-    if n == GO {
+    if n == CHEVRON_UP || n == CHEVRON_DOWN {
+        let y: f32 = if n == CHEVRON_UP { 15.0 } else { 9.0 }
+        out.push([2.6, 5.0, y, 12.0, 24.0 - y, 19.0, y])
+    } else if n == GO {
         for i in 0..13 {
             let x = i.to_f32()
             out.push([2.8, 7.0 + x, 5.0 + x * 7.0 / 12.0, 7.0 + x, 19.0 - x * 7.0 / 12.0])
@@ -88,6 +93,26 @@ struct Sign {
     on: bool = false, disabled: bool = false
 }
 
+fn draw_mark(mut v: ui.View<Msg>, icon: u32, size: f32, ink: ui.Color, web: bool, disabled: bool) {
+    // On iOS posters lie on top, but the film is under the canvas. It can draw the same signs as Linux.
+    if web {
+        v.surface("sign", (if disabled { DIM_MARK } else { MARK }) + icon, .Fill, .Fill)
+    } else {
+        v.canvas_static("sign", ui.Size { w: size, h: size }) { mut c =>
+            let k = size / 24.0
+            for line in player_mark(icon) {
+                let pen = ui.canvas.StrokeStyle { width: line[0] * k, ink, caps: ui.CAP_ROUND }
+                let n: u64 = 3
+                while n + 1 < line.len() {
+                    c.line(ui.canvas.Pt.new(line[n - 2] * k, line[n - 1] * k), ui.canvas.Pt.new(line[n] * k, line[n + 1] * k), pen)
+                    n += 2
+                }
+            }
+        }
+    }
+    v.decorative()
+}
+
 fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Msg) {
     let primary = sign.mark == HOLD || sign.mark == GO
     let side = if primary { TRANSPORT } else { HIT }
@@ -115,24 +140,7 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
             }
             let size: f32 = if primary || icon == REWIND || icon == FORWARD { 26.0 } else { 22.0 }
             v.stack("picture", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
-                // On iOS posters lie on top, but the film is under the canvas. It can draw the same signs as Linux.
-                if a.host.overlays && !a.host.under {
-                    v.surface("sign", (if sign.disabled { DIM_MARK } else { MARK }) + icon, .Fill, .Fill)
-                } else {
-                    v.canvas_static("sign", ui.Size { w: size, h: size }) { mut c =>
-                        let k = size / 24.0
-                        let ink = if primary { paint(0x000000) } else { white }
-                        for line in player_mark(icon) {
-                            let pen = ui.canvas.StrokeStyle { width: line[0] * k, ink, caps: ui.CAP_ROUND }
-                            let n: u64 = 3
-                            while n + 1 < line.len() {
-                                c.line(ui.canvas.Pt.new(line[n - 2] * k, line[n - 1] * k), ui.canvas.Pt.new(line[n] * k, line[n + 1] * k), pen)
-                                n += 2
-                            }
-                        }
-                    }
-                }
-                v.decorative()
+                draw_mark(mut v, icon, size, if primary { paint(0x000000) } else { white }, a.host.overlays && !a.host.under, sign.disabled)
                 if icon == REWIND || icon == FORWARD {
                     v.col("by", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
                         say(mut v, "seconds", "${a.likes.skip}", ui.Style { font: ui.Font.sized(10.0, ui.FACE_BOLD), color: .Some(white) })

@@ -965,7 +965,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | ID | Behaviour |
 |---|---|
 | APP-20 | "Play" fills the window with the film. The picture is really the film's, and the time moves forward. |
-| APP-1113 | "Sort" above a library orders it by name, date added, release date, length, when it was last watched, or at random, and either way round. The client keeps that for each library, also after it was closed. A choice closes Sort. |
+| APP-1113 | "Sort" above a library orders it by name, date added, release date, length, when it was last watched, or at random, and either way round. The client keeps that for each library, also after it was closed. A chevron shows whether Sort is open. Changing the order keeps the choices open until the viewer presses Sort, Filter or Escape. |
 | APP-1114 | "Filter" above a library shows only what is unwatched or watched, favourites, or some genres. With several genres, one of them is enough. While any of it is on, the button says how many there are, and "Show all" ends it. Changing the order keeps "Filter" in place. On Home and in a library, "Show all" moves below the choices if there is no room for it beside the longest sort name and "Filter" with its count. An empty result says "No matches". It is forgotten when the client closes, because films would seem lost. |
 | APP-21 | A file the client can't decode itself plays all the same, transcoded by the server. The Linux app names what its player decodes, so such a file isn't tried first. |
 | APP-22 | "Pause" stops the picture and the time. "Play" continues from the same place. The space bar does both. The player shows a black play or pause symbol in a white circle. |
@@ -1015,7 +1015,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-33 | However long a list is, the Tab key reaches all of it, and the list moves along so that the focused control is in view. "Back" returns the focus to the control that was used to leave. |
 | APP-34 | Keep the whole label on a button. Move buttons that do not fit to the next row. If one label is wider than the window, wrap it inside the button and keep its full name for screen readers. A page title that cannot fit beside Back moves below the controls. |
 | APP-35 | A screen reader is told when something goes wrong or a search finds nothing, without having to look for it. |
-| APP-36 | In a list, the arrow keys move the focus to the film above, below or beside it, across the headings between rows, as in Jellyfin's TV layout. End and Home scroll to the end and the start and leave the focus where it is, as in both its layouts. The next arrow or Tab goes on from there and brings it back into view. In the search box these keys move the caret. |
+| APP-36 | A slim scrollbar lets the viewer drag through a long list. In a list, the arrow keys move the focus to the film above, below or beside it, across the headings between rows, as in Jellyfin's TV layout. End and Home scroll to the end and the start and leave the focus where it is, as in both its layouts. The next arrow or Tab goes on from there and brings it back into view. In the search box these keys move the caret. |
 
 ### The sound of our own Linux player
 

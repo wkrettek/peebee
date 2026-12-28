@@ -342,8 +342,8 @@ pub enum Msg {
     Search(ui.FieldChange)
     /// Empties the search box.
     StopSearching
-    /// Scrolls the list on this screen to its end, or its start, and leaves the focus where it is.
-    Far { end: bool }
+    /// Scroll from 0 (Home) to 1 (End) without moving the focus.
+    ScrollTo(f32)
     /// Moves the focus within a list.
     Step(Way)
     /// The list has moved along, so the control can have the focus. Only the last `trip` counts.
@@ -520,8 +520,8 @@ pub struct App {
     focus_line: u64 = 0
     /// Whether that line is out of the window.
     adrift: bool = false
-    /// Set when the list has to scroll to its end or its start.
-    far: Option<bool> = .None
+    bar: Scrollbar = Scrollbar {}
+    scroll_to: Option<f32> = .None
     /// Where a key is moving the focus to, and the line that is on.
     going: ui.Id = ui.Id.none(), going_line: u64 = 0, trip: u64 = 0
     /// What should have the focus next, after going back or moving through a list.
@@ -1407,7 +1407,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if a.screen() is .Library { .. } { a.home_shortcut(true) } else { a.look() }
         }
         .StopSearching => a.search.set("")
-        .Far { end } => a.far = .Some(end)
+        .ScrollTo(part) => a.scroll_to = .Some(part)
         .Step(way) => if a.step(way) {
             a.trip += 1
             cmds.after(std.time.millis(1), .Arrive { trip: a.trip, tries: 8 })
