@@ -42,7 +42,14 @@ struct Track { index: i64, name: str, url: str, language: str }
 
 /// A sound track. `stream` is its number in the file. The server's, `index`, counts the files beside the film too.
 @derive(Eq, Show)
-struct Tongue { index: i64, stream: i64, name: str }
+struct Tongue { index: i64, stream: i64, name: str, language: str = "" }
+
+/// The tracks that somebody chose for a show, by language, as in [[Likes]], and by name, because one language can have a good
+/// and a bad one. What is empty was never chosen.
+@derive(std.Json)
+pub struct ShowTracks { pub show: str, pub audio: str = "", pub audio_name: str = "", pub subtitles: str = "", pub subtitles_name: str = "" }
+/// So many shows are remembered.
+const SHOWS: u64 = 500
 
 /// What stays the same from one film to the next, and after closing the client.
 @derive(std.Json)
@@ -54,6 +61,8 @@ pub struct Likes {
     pub audio: str = ""
     pub subtitles: str = ""
     pub caption_size: i64 = 100
+    /// What was chosen while a show played. It goes before the two above, for that show alone. The newest is last.
+    pub shows: Vec<ShowTracks> = []
     pub skip: i64 = 10
     pub autoplay: bool = true
     /// How many bits a second a film may take, or 0 for any number.
@@ -290,7 +299,7 @@ fn tongues_in(source: view std.json.Value) -> Vec<Tongue> {
             // Files beside the film come before what is in it.
             if truth(t, "IsExternal") { beside += 1 }
             let index = number(t, "Index")
-            if text(t, "Type") == "Audio" { all.push(Tongue { index, stream: index - beside, name: track_name(t) }) }
+            if text(t, "Type") == "Audio" { all.push(Tongue { index, stream: index - beside, name: track_name(t), language: text(t, "Language") }) }
         }
     }
     all
@@ -352,8 +361,9 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     let .Some(all) = v.get_view("MediaSources") else { return }
     let .Some(s) = all.at_view(0) else { return }
     if !truth(s, "SupportsDirectPlay") { return if lays { a.laid_one() } else { a.prepare(item, s, v) } }
-    if !a.ours && a.usual.item != item && unsure_of_sound(s) {
-        a.usual = Usual { item: item.clone(), source: text(s, "Id"), sound: number(s, "DefaultAudioStreamIndex") }
+    let (usual, liked) = (number(s, "DefaultAudioStreamIndex"), a.liked_sound(item, s))
+    if a.usual.item != item && (!a.ours && unsure_of_sound(s) || liked >= 0 && liked != usual) {
+        a.usual = Usual { item: item.clone(), source: text(s, "Id"), sound: if liked >= 0 { liked } else { usual } }
         return a.ask_how(item)
     }
     a.remember_how(item, s)
@@ -429,8 +439,11 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
         for t in tracks_in(s) { if t.url.is_empty() && alone { continue } else if t.index == usual { first.push(t.clone()) } else { others.push(t.clone()) } }
         let default_on = !first.is_empty()
         for t in others { first.push(t.clone()) }
-        let preferred = first.find_index({ t => !t.url.is_empty() && !a.likes.subtitles.is_empty() && likes_of(t) == a.likes.subtitles })
-        let on: Option<u64> = if a.likes.subtitles == "off" { .None } else if preferred.is_some() { preferred } else if default_on { .Some(0) } else { .None }
+        let chosen = a.show_tracks(a.player.item)
+        let same = first.find_index({ t => !t.url.is_empty() && !chosen.subtitles.is_empty() && likes_of(t) == chosen.subtitles && t.name == chosen.subtitles_name })
+        let near = if same.is_some() { same } else { text_in(first, chosen.subtitles) }
+        let preferred = if near.is_some() { near } else { text_in(first, a.likes.subtitles) }
+        let on: Option<u64> = if chosen.subtitles == "off" || near.is_none() && a.likes.subtitles == "off" { .None } else if preferred.is_some() { preferred } else if default_on { .Some(0) } else { .None }
         a.player.tracks = first
         a.player.track = on
     }
@@ -461,7 +474,10 @@ fn tracks_in(source: view std.json.Value) -> Vec<Track> {
 }
 
 /// How [[Likes.subtitles]] calls the language of `t`.
-fn likes_of(t: Track) -> str { if t.language.is_empty() { "und" } else { language_code(t.language) } }
+fn likes_of(t: Track) -> str { spoken(t.language) }
+fn spoken(language: str) -> str { if language.is_empty() { "und" } else { language_code(language) } }
+/// The first subtitle in `language` that comes as text.
+fn text_in(tracks: Vec<Track>, language: str) -> Option<u64> { tracks.find_index({ t => !t.url.is_empty() && !language.is_empty() && likes_of(t) == language }) }
 
 /// How loud a film is now.
 fn App.volume(a: App) -> f64 { if a.muted { 0.0 } else { a.likes.volume } }
@@ -1003,6 +1019,11 @@ fn App.choose_sound(mut a: App, index: i64) {
     a.cancel_change()
     a.player.tongue = index
     a.player.wish = index
+    let chosen = a.show_tracks(a.player.item)
+    if !chosen.show.is_empty() && a.player.tongues.find({ t => t.index == index }) is .Some(t) {
+        a.keep_show(ShowTracks { audio: spoken(t.language), audio_name: t.name.clone(), ..chosen })
+        a.keep_likes()
+    }
     a.player.awake = a.player.at + STAY
     a.tell_now(.Ignored)
     if a.host.voices && a.player.direct { return a.todo.push(.Sound { stream: stream_of(a.player.tongues, index) }) }
@@ -1082,7 +1103,9 @@ fn App.apply_subtitle(mut a: App, which: Option<u64>) {
     a.player.line = ""
     a.player.alert = -1.0
     a.player.awake = a.player.at + STAY
-    a.likes.subtitles = if a.player.track is .Some(i) { likes_of(a.player.tracks[i]) } else { "off" }
+    let (language, name) = if a.player.track is .Some(i) { (likes_of(a.player.tracks[i]), a.player.tracks[i].name.clone()) } else { ("off", "") }
+    let chosen = a.show_tracks(a.player.item)
+    if chosen.show.is_empty() { a.likes.subtitles = language } else { a.keep_show(ShowTracks { subtitles: language, subtitles_name: name, ..chosen }) }
     a.keep_likes()
     a.fetch_cues()
     a.tell_now(.Ignored)

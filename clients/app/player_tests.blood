@@ -504,3 +504,60 @@ test "nothing opens in front of a film" {
     press(mut a, .Show("f2"))
     assert a.screen() is .Player && a.screens.len() == 2
 }
+
+test "a show keeps the sound and the subtitles that were chosen for it, by name, and no other show has them" {
+    let sounds = r#"{"PlaySessionId":"p1","MediaSources":[{"Id":"x","SupportsDirectPlay":true,"DefaultAudioStreamIndex":1,"MediaStreams":[{"Type":"Audio","Index":1,"IsDefault":true,"Language":"jpn","DisplayTitle":"Japanese"},{"Type":"Audio","Index":2,"Language":"eng","DisplayTitle":"Commentary"},{"Type":"Audio","Index":3,"Language":"eng","DisplayTitle":"Dub"},{"Type":"Subtitle","Index":4,"Language":"eng","DisplayTitle":"Signs","DeliveryUrl":"/signs.vtt"},{"Type":"Subtitle","Index":5,"Language":"eng","DisplayTitle":"Full","DeliveryUrl":"/full.vtt"}]}]}"#
+    // The next episode has the same tracks in another order.
+    let turned = sounds.replace("\"DisplayTitle\":\"Commentary\"", "\"DisplayTitle\":\"-\"").replace("\"DisplayTitle\":\"Dub\"", "\"DisplayTitle\":\"Commentary\"").replace("\"DisplayTitle\":\"-\"", "\"DisplayTitle\":\"Dub\"")
+    let a = signed_in()
+    a.host.voices = true
+    a.shelves.push(Shelf { key: "latest", items: [Item { id: "e1", title: "One", kind: "Episode", show: "s1" }, Item { id: "e2", title: "Two", kind: "Episode", show: "s1" }, Item { id: "o1", title: "Other", kind: "Episode", show: "s2" }] })
+    let _ = a.take()
+    press(mut a, .Play { id: "e1", from: 0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: sounds.clone() })
+    assert a.player.started && a.player.tracks.len() == 2 && a.player.tongue == 1
+    press(mut a, .Sound(3))
+    assert a.player.tongue == 3
+    press(mut a, .Subtitle(.Some(1)))
+    assert on_now(a) == "Full" && a.likes.subtitles == ""
+    let kept = ""
+    for d in a.take() { if d is .Keep { text } { kept = text.clone() } }
+    // After closing the app too.
+    a.likes = likes_in(kept)
+    press(mut a, .Back)
+    let _ = a.take()
+    press(mut a, .Play { id: "e2", from: 0 })
+    let (next, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: next, status: 200, body: turned.clone() })
+    let (again, _, _, _, body) = request(mut a)
+    assert body.contains("\"AudioStreamIndex\":2,")
+    a.hear(.Reply { id: again, status: 200, body: turned.replace("\"DefaultAudioStreamIndex\":1", "\"DefaultAudioStreamIndex\":2") })
+    assert a.player.started && a.player.tongue == 2 && on_now(a) == "Full"
+    press(mut a, .Back)
+    let _ = a.take()
+    press(mut a, .Play { id: "o1", from: 0 })
+    let (other, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: other, status: 200, body: sounds })
+    assert a.player.started && a.player.tongue == 1 && on_now(a) == ""
+}
+
+test "what is got ready for an episode has the sound that was chosen for its show" {
+    let answer = r#"{"MediaSources":[{"Id":"x","SupportsDirectPlay":true,"DefaultAudioStreamIndex":1,"MediaStreams":[{"Type":"Audio","Index":1,"IsDefault":true,"Language":"jpn","DisplayTitle":"Japanese"},{"Type":"Audio","Index":2,"Language":"eng","DisplayTitle":"Dub"}]}]}"#
+    let a = signed_in()
+    a.host.readies = true
+    a.likes.shows = [ShowTracks { show: "s1", audio: "eng", audio_name: "Dub" }]
+    a.shelves.push(Shelf { key: "latest", items: [Item { id: "e1", title: "One", kind: "Episode", show: "s1", ticks: 1 }] })
+    a.laying = "e1"
+    a.ask_how("e1")
+    let id: u64 = 0
+    for w in a.waiting.clone() { if w.want is .Readied { .. } { id = w.id } }
+    let _ = a.take()
+    a.hear(.Reply { id, status: 200, body: answer.clone() })
+    let (again, _, _, _, body) = request(mut a)
+    assert body.contains("\"AudioStreamIndex\":2,")
+    a.hear(.Reply { id: again, status: 200, body: answer.replace("\"DefaultAudioStreamIndex\":1", "\"DefaultAudioStreamIndex\":2") })
+    let sound: i64 = -1
+    for d in a.take() { if d is .Ready { sound: which, .. } { sound = which } }
+    assert sound == 2
+}

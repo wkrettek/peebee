@@ -11,14 +11,51 @@ fn language_code(code: str) -> str {
     }
 }
 
+/// What was chosen for the show that `item` is from. Without a show, `show` is empty.
+fn App.show_tracks(a: App, item: str) -> ShowTracks {
+    let show = if a.item(item) is .Some(i) { i.show.clone() } else { "" }
+    a.likes.shows.find({ s => !show.is_empty() && s.show == show }) ?? ShowTracks { show }
+}
+fn App.keep_show(mut a: App, move tracks: ShowTracks) {
+    // How its episodes would be played is asked again.
+    let others = a.how.filter { k => !(a.item(k.item) is .Some(i) && i.show == tracks.show) }
+    a.how = others
+    a.laid.clear()
+    a.likes.shows.retain { s => s.show != tracks.show }
+    if a.likes.shows.len() >= SHOWS { let _ = try a.likes.shows.remove(0) }
+    a.likes.shows.push(tracks)
+}
+
+/// The sound that was chosen for the show, or else the one in the language from the settings, or -1.
+fn App.liked_sound(a: App, item: str, source: view std.json.Value) -> i64 {
+    let chosen = a.show_tracks(item)
+    let of_show = sound_like(source, chosen.audio, chosen.audio_name)
+    if of_show >= 0 { of_show } else { sound_like(source, a.likes.audio, "") }
+}
+/// The one with this name goes first, then the server's own choice, then the first in `language`.
+fn sound_like(source: view std.json.Value, language: str, name: str) -> i64 {
+    let .Some(streams) = source.get_view("MediaStreams") else { return -1 }
+    if language.is_empty() { return -1 }
+    let (best, rank) = (-1i64, 0u64)
+    for i in 0..streams.len() {
+        let .Some(t) = streams.at_view(i) else { continue }
+        if text(t, "Type") != "Audio" || spoken(text(t, "Language")) != language { continue }
+        let fits = if track_name(t) == name { 3 } else if source.get_view("DefaultAudioStreamIndex").is_some() && number(t, "Index") == number(source, "DefaultAudioStreamIndex") { 2 } else { 1 }
+        if fits > rank { best = number(t, "Index"); rank = fits }
+    }
+    best
+}
+
 /// Ask for another stream only if the sound changes or the server has to change the picture.
 fn App.preferences(mut a: App, source: view std.json.Value) -> bool {
     let .Some(streams) = source.get_view("MediaStreams") else { return false }
     let sound = if source.get_view("DefaultAudioStreamIndex").is_some() { number(source, "DefaultAudioStreamIndex") } else { -1 }
     let usual = if source.get_view("DefaultSubtitleStreamIndex").is_some() { number(source, "DefaultSubtitleStreamIndex") } else { -1 }
-    let wanted = if a.likes.subtitles == "off" { -1i64 } else { usual }
+    let chosen = a.show_tracks(a.player.item).subtitles
+    let language = if chosen.is_empty() { a.likes.subtitles.clone() } else { chosen }
+    let wanted = if language == "off" { -1i64 } else { usual }
     let picture = false
-    let audio = -1i64
+    let audio = a.liked_sound(a.player.item, source)
     for i in 0..streams.len() {
         let .Some(t) = streams.at_view(i) else { continue }
         let index = number(t, "Index")
@@ -28,17 +65,16 @@ fn App.preferences(mut a: App, source: view std.json.Value) -> bool {
                 if rate <= 0.0 { rate = real(t, "RealFrameRate") }
                 if rate >= 1.0 && rate <= 240.0 { a.player.fps = rate }
             }
-            "Audio" => if (audio < 0 || index == sound) && !a.likes.audio.is_empty() && language_code(text(t, "Language")) == a.likes.audio { audio = index }
             "Subtitle" => {
                 if index == usual && text(t, "DeliveryMethod") == "Encode" { picture = true }
-                if wanted == usual && !a.likes.subtitles.is_empty() && !words_of(t).is_empty() && language_code(text(t, "Language")) == a.likes.subtitles {
+                if wanted == usual && !language.is_empty() && !words_of(t).is_empty() && language_code(text(t, "Language")) == language {
                     wanted = index
                 }
             }
             _ => {}
         }
     }
-    let changed = audio >= 0 && audio != sound
+    let changed = audio >= 0 && audio != sound && audio != a.player.wish
     if changed { a.player.wish = audio }
     if picture && wanted != usual { a.player.drawn = .Some(wanted) }
     changed || picture && wanted != usual
