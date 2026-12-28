@@ -6,7 +6,7 @@
 // --overtaking closes only right after jumps on an uneven line, --far on one that takes 180 ms each way.
 // --hands is how many apps are opened and closed at the same time, so that the machine is busy. If one stays, gdb says
 // where each of its threads stands, in shots/close-SEED-N.txt.
-// Needs build/peebee-film (clients/film/build.sh). Without it the app would have every film converted.
+// Needs build/peebee-client (clients/build.sh native).
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import net from 'node:net'
@@ -19,7 +19,7 @@ const { Person } = await import('../clients.mjs'), { Server } = await import('..
 const overtaking = process.argv.includes('--overtaking'), far = process.argv.includes('--far'), LIMIT = 2500, root = join(import.meta.dirname, '../..')
 const option = (name, usual) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? usual : +process.argv[i + 1] }
 const seed = option('seed', Date.now() % 1e9), seconds = option('for', 60), hands = option('hands', 3)
-if (!existsSync(join(root, 'build/peebee-film'))) { console.log('close: run clients/film/build.sh first'); process.exit(2) }
+if (!existsSync(join(root, 'build/peebee-client'))) { console.log('close: run clients/build.sh native first'); process.exit(2) }
 /// Each hand has its own chance, so that what one does doesn't depend on the others.
 const chance = from => { let state = from; return n => { state = state + 0x6d2b79f5 | 0; let t = Math.imul(state ^ state >>> 15, 1 | state); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return Math.floor(((t ^ t >>> 14) >>> 0) / 4294967296 * n) } }
 

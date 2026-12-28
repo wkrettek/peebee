@@ -1,6 +1,6 @@
 /* Finds out by trying whether this computer's graphics chip decodes films right, and how fast.
  *
- *   peebee-chip FOLDER [CHIP]     with the films of films.mjs. CHIP is a file in /dev/dri, or else all of them are tried
+ *   peebee-client --check-chip FOLDER [CHIP]     with the films of films.mjs. CHIP is a file in /dev/dri, or else all of them are tried
  *
  * Drivers claim things that then fail, and nobody who works on Peebee has every chip. So six short films of our own are
  * decoded on the processor and on the chip, and each picture is compared with what it has to be. Each try is a process of
@@ -29,6 +29,7 @@
 #include <libavutil/hwcontext_vaapi.h>
 #include <libavutil/md5.h>
 #include <va/va.h>
+#include "../va_shim.h"
 
 /* Raise it when the report changes, so that two can be told apart. */
 #define EDITION 1
@@ -366,11 +367,20 @@ static void row(const char *way, Went w) {
     if (w.wrong) printf("WRONG: %d of %d\n", w.wrong, w.shown + JUMPS); else printf("all right\n");
 }
 
+#ifdef CHECK_CHIP_EMBEDDED
+int peebee_check_chip(int argc, char **argv) {
+#else
 int main(int argc, char **argv) {
+#endif
     static Film films[FILMS];
     if (getenv("PEEBEE_CHIP_PATIENCE")) patience = atoi(getenv("PEEBEE_CHIP_PATIENCE"));
     int count = argc == 2 || argc == 3 ? load(argv[1], films) : 0;
-    if (!count) { fprintf(stderr, "peebee-chip: its films aren't there\n"); return 2; }
+    if (!count) { fprintf(stderr, "peebee-client: its films aren't there\n"); return 2; }
+    if (!peebee_va_load()) {
+        fprintf(stderr, "Two small packages are missing. On Ubuntu and Debian: sudo apt install libva2 libva-drm2\n"
+                        "For newer Intel chips also: sudo apt install intel-media-va-driver\n");
+        return 2;
+    }
     int cores = sysconf(_SC_NPROCESSORS_ONLN), threads = cores < 1 ? 1 : cores > 4 ? 4 : cores;
     struct utsname system;
     uname(&system);

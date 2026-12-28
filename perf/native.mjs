@@ -1,5 +1,5 @@
 // Measures the Linux client on a library with posters, behind a relay that counts what passes:
-//   node perf/native.mjs [FILMS]      2,000 if none is given. PEEBEE_NATIVE=path picks the build
+//   node perf/native.mjs [FILMS]      2,000 if none is given. PEEBEE_CLIENT=path picks the build
 // Only for comparing two builds on one machine, with nothing else running: nothing is saved. Without a graphics
 // chip most of the processor's time is drawing, in threads named llvmpipe. "own" leaves those out.
 import { execFileSync } from 'node:child_process'

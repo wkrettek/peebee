@@ -5,7 +5,7 @@ simplest way that does it decides how. Where we differ on purpose, SPEC.md has a
 Inside, whatever makes it faster is welcome if Jellyfin's apps notice nothing but the speed.
 
 ```
-build.sh           builds everything into build/: peebee, web/ and peebee-native
+build.sh           builds everything into build/: peebee, web/ and peebee-client
 server/            package peebee          the server
 clients/app/       package peebee.app      both clients' screens and logic, with no input or output
 clients/web/       package peebee.web      runs app/ in a browser: WebAssembly, plus a small JS host
@@ -240,15 +240,17 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `pace.blood` | which refresh of the screen each picture goes to |
 | `source.blood` | fetching a film's bytes for it, in blocks, as they arrive |
 
-`clients/film/` is **the player's core**. The app fetches the film into shared memory, and a helper, `peebee-film`
-(`helper.c`, built with FFmpeg and dav1d by `build.sh`), only decodes: it has no network, no files and no sign-in token. They talk
-in messages of 128 bytes over a socket, as `film.h` says. `core.blood` decides (which block goes where, which picture counts,
-when a helper has to go) and touches no file, clock or socket. `message.blood` holds every field of a message against its limits
-before anyone counts with it, because a damaged film can take the helper over. `joint.c` has the shared memory and starts and ends
-the helper. `clients/tryout/` makes random jumps with all of it but without a window, and looks at every picture:
-`e2e/run.sh film`. The app starts `peebee-film-chip` (`chip/`) unless somebody chose the processor: the same helper, which lets a graphics chip
-decode what it can and goes on without it by itself. Its sandbox is looser, because nobody knows what each driver calls. If it
-dies, that was the driver, and `peebee-film` takes over until the app starts again. With `PEEBEE_TRACE=1` the app says when each step of a jump happens.
+`clients/film/` is **the player's core**. The app fetches the film into shared memory. On macOS the signed bundle includes a separate sandboxed `peebee-film` helper. On Linux a single minimal C decoder ELF
+(`helper.c` + `va_shim.c`, built once with FFmpeg and dav1d by `build.sh` and embedded inside `peebee-client` via `decoder_embed.c`)
+only decodes: it runs as a separate child process via sealed `memfd_create` + `execveat` (falling back to an atomic `0500` cache file
+if `vm.memfd_noexec=2` or a confined LSM blocks memfd execution), with no GUI/Vulkan libraries, no network, no files and no sign-in token.
+They talk in messages of 128 bytes over a socket, as `film.h` says. `core.blood` decides (which block goes where, which picture counts,
+when a decoder has to go) and touches no file, clock or socket. `message.blood` holds every field of a message against its limits
+before anyone counts with it, because a damaged film can take the decoder over. `joint.c` owns the shared memory and starts and stops the
+decoder. `clients/tryout/` makes random jumps with all of it but without a window, and looks at every picture:
+`e2e/run.sh film`. On Linux, unless somebody chose the processor, the app passes `--chip`, which `dlopen`s `libva`/`libdrm` via `va_shim.c` and
+applies the looser driver sandbox (`confine_chip`). If `libva` is missing or the driver crashes/hangs, the app respawns the CPU-only
+decoder under the strict allowlist sandbox (`confine_film`) until the app starts again. With `PEEBEE_TRACE=1` the app says when each step of a jump happens.
 
 `clients/icon/` has the icon. `peebee.svg` is the one to draw in. `favicon.svg` has fewer, thicker layers,
 because the full one blurs at 16 pixels. The PNGs, and the one in `clients/ios/host/Assets.xcassets`, are
@@ -299,7 +301,7 @@ hooks it into Blood's `ui`, and `clients/build.sh` puts the patch in. `PEEBEE_SC
 
 In the native client the film's clock leads, and starts when the picture of a jump is on the screen. The sound joins at the
 place where the clock is, and the clock bends towards it by at most a hundredth, because a picture shown a little sooner is
-hardly seen but a gap in the sound is heard. There is no ffmpeg program in it: `peebee-film` has the decoders built in.
+hardly seen but a gap in the sound is heard. There is no ffmpeg program in it: `peebee-client`'s embedded decoder has the decoders built in.
 
 In the browser, `web/player.js` lets `<video>` play the playlist where it can (Chrome and Safari).
 `web/hls/hls.js` is fetched only where it can't, such as in Firefox.
@@ -318,7 +320,7 @@ the picture. The folder is emptied when it holds more than 10,000. `perf/native.
 ### The headless player night
 
 In a dedicated Linux checkout, set up the clients, source the tools environment and run
-`clients/film/build.sh` and `clients/film/build.sh --ubsan`. Run `tools/night-player.sh` for two
+`clients/build.sh native` and `clients/film/build.sh --ubsan`. Run `tools/night-player.sh` for two
 film passes, one with each helper, followed by the full codec zoo, the shared buffer model and
 source tests. The runner uses up to two available CPUs and keeps a log for each suite, including
 after a failure. Each film pass has a 900-second budget followed by top-ups to 5,000 random seeks
@@ -326,7 +328,7 @@ per fixture. Set `NIGHT_FILM_SECONDS` and `NIGHT_FILM_MIN_JUMPS` for a short che
 printed `SEED` for a replay. An unexpected decoder restart fails the UBSan pass.
 
 For an UndefinedBehaviorSanitizer run, build with `clients/film/build.sh --ubsan` and set
-`PEEBEE_FILM=build/peebee-film-ubsan` for `e2e/run.sh film` or `e2e/run.sh zoo`. The separate binary
+`PEEBEE_DECODER=build/peebee-decoder-ubsan` for `e2e/run.sh film` or `e2e/run.sh zoo`. The separate binary
 instruments the helper's C code and links the usual pinned FFmpeg and dav1d libraries.
 
 Use `e2e/run.sh film --min-jumps-per-film 10000` for a coverage run. After the timed phase,

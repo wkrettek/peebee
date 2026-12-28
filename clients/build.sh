@@ -37,12 +37,20 @@ for what in "$@"; do
         echo 'clients: mac needs an Apple Silicon Mac' >&2; exit 2
       fi
       [ -d native ] || continue
-      mkdir -p "$out"
-      (if [ "$(uname)" = Darwin ]; then export MACOSX_DEPLOYMENT_TARGET=15.0; fi
-       blood build peebee.native.main -o "$out/peebee-native")
-      # It decodes the films, and the app looks for it beside itself.
+      # Build the sandboxed decoder first so peebee-client embeds it in a single binary.
       (cd .. && clients/film/build.sh)
-      if [ "$(uname)" = Darwin ]; then mac/bundle.sh "$out"; continue; fi
+      if [ "$(uname)" = Darwin ]; then
+        MACOSX_DEPLOYMENT_TARGET=15.0 blood build peebee.native.main -o "$out/peebee-native"
+        mac/bundle.sh "$out"
+        continue
+      fi
+      blood build peebee.native.main -o "$out/peebee-client"
+      # Verify Blood did not serve a stale cached object for the embedded decoder.
+      node -e '
+        const fs = require("node:fs");
+        const bin = fs.readFileSync(process.argv[1]), elf = fs.readFileSync(process.argv[2]);
+        if (!elf.length || !bin.includes(elf)) throw Error("embedded decoder bytes do not match .decoder.elf (stale cache)");
+      ' "$out/peebee-client" native/.decoder.elf
       # Only for the tests: the app's sound without the app.
       blood build peebee.sound.main -o "$out/peebee-sound"
       # A Linux window has no icon of its own. The desktop finds it through these.

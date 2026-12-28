@@ -4,3 +4,5 @@ node_modules/
 peebee-data/
 build/
 /clients/pkg/
+clients/native/.decoder.elf
+clients/native/.decoder_hash.h
