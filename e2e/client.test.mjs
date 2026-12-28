@@ -847,6 +847,11 @@ scenario('APP-13 search as you type', async () => {
   assert.deepEqual((await app.buttons()).filter(b => b.startsWith('Fin Tales')), ['Fin Tales'])
   await app.fill('Search', 'fin tales s02e01'); await app.see('Fin Tales S02E01', { role: 'button' })
   await app.type('zzz'); await app.see('Nothing found')
+  await app.fill('Search', 'fin tales s02e01'); await app.click('Fin Tales S02E01', 'button')
+  await app.click('Poster of Fin Tales', 'button')
+  await app.see('Season 2', { role: 'heading' })
+  await app.click('Back', 'button'); await app.see('Fin Tales S02E01', { role: 'heading' })
+  await app.click('Back', 'button'); await app.see('Fin Tales S02E01', { role: 'button' })
 })
 scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
   const { Id } = await movie('Long Drift'), original = await api.item(Id)
@@ -935,6 +940,12 @@ scenario('APP-16 a show lists its seasons and episodes', async () => {
   await until('its picture', async () => door.log.slice(pictures).some(l => l.includes(`/Items/${Id}/Images/Primary`)), 5000)
   await api.del(`/UserPlayedItems/${Id}?userId=${api.userId}`); await api.del(`/Items/${Id}/Images/Primary`)
   await app.click('Fin Tales S01E02', 'button'); await app.see('Mark watched', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
+  const homeIcon = await app.see('Home', { role: 'button' })
+  assert.ok(homeIcon.x + homeIcon.w <= (await app.see('Back', { role: 'button' })).x)
+  const show = await app.see('Fin Tales', { role: 'button' })
+  assert.ok(show.y + show.h <= (await app.see('Season 1 · Episode 2')).y)
+  await app.click('Fin Tales', 'button'); await app.see('Season 1', { role: 'heading' })
+  await app.click('Back', 'button'); await app.see('Shows', { role: 'heading' })
 })
 scenario('APP-10 APP-12207 going on with a show', async () => {
   const all = await api.episodes(), next = async (button, name) => {
@@ -978,6 +989,7 @@ scenario('APP-18 Back and Escape return to the previous screen', async () => {
   await home(); await film('Red Tide'); await app.click('Back', 'button'); await app.see('Deep Trench', { role: 'button' })
   await app.click('Deep Trench', 'button'); await app.see('Play', { role: 'button' }); await app.key('escape'); await app.see('Red Tide', { role: 'button' })
   await app.key('escape'); await app.see('Shows', { role: 'button' })
+  await film('Red Tide'); await app.click('Home', 'button'); await app.see('Home', { role: 'heading' })
 })
 
 scenario('APP-790 APP-791 play an album, skip a song and start on a song', async () => {
@@ -1288,7 +1300,7 @@ async function chooseSubtitle(name) {
 }
 scenario('APP-12211 the words of subtitles with styles, and not their drawings', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'styles-')), d = join(dir, 'films/Drawn Words (2016)'); mkdirSync(d, { recursive: true })
-  const styled = (f, words) => writeFileSync(f, `[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${['{\\p1\\pos(9,9)}m 0 0 l 100 0 100 100 b 1.5 -2 3 4 5 6{\\p0}', `{\\an8\\i1}${words}{\\i0}`].map(w => `Dialogue: 0,0:00:01.00,0:00:38.00,Default,,0,0,0,,${w}\n`).join('')}`)
+  const styled = (f, words) => writeFileSync(f, `[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${['{\\p1\\pos(9,9)}m 0 0 l 100 0 100 100 b 1.5 -2 3 4 5 6{\\p0}', `{\\an8\\i1}${words}{\\i0}`, 'Down here, too'].map(w => `Dialogue: 0,0:00:01.00,0:00:38.00,Default,,0,0,0,,${w}\n`).join('')}`)
   styled(join(dir, 'inside.ass'), 'Mind the step'); styled(join(d, 'Drawn Words (2016).en.ass'), 'From the side')
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=40', '-i', join(dir, 'inside.ass'), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-c:s', 'copy', '-metadata:s:s:0', 'language=ger', join(d, 'Drawn Words (2016).mkv')])
   try {
@@ -1303,6 +1315,12 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
       await app.see(words, { ms: 2500 }); assert.deepEqual((await app.text()).filter(x => /^m |100 0/.test(x)), [])
     }
     const large = await app.see('From the side')
+    const { height } = await app.size()
+    assert.ok(large.y + large.h < height / 2, 'upper sign')
+    const dialogue = await app.see('Down here, too')
+    assert.ok(dialogue.y > height / 2 && dialogue.y + dialogue.h < (await app.see('Pause', { role: 'button' })).y)
+    await until('dialogue settles near the bottom', async () => (await app.find('Down here, too'))?.y > height * 0.85, 7000)
+    await app.key('k')
     await app.click('Subtitles', 'button'); await app.click('Subtitle size · 125%', 'button'); await app.click('75%', 'button')
     await until('a smaller subtitle', async () => (await app.find('From the side'))?.h < large.h, 3000)
   } finally { await api.del('/Library/VirtualFolders?name=Styles'); rmSync(dir, { recursive: true, force: true }) }

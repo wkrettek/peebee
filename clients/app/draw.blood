@@ -275,7 +275,7 @@ fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     // The way back to the other servers stays above the form, also while it scrolls.
     v.key(.Escape, ui.Mods {}, .SwitchServer)
     v.col("login", ui.Box { h: .Fill, style: page }) { mut v =>
-        server_back(a, t, mut v, .SwitchServer)
+        back_button(a, t, mut v, .SwitchServer)
         sign_in_form(a, t, v.style(ui.Style {}), mut v)
     }
 }
@@ -358,25 +358,47 @@ fn caption(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) {
     v.decorative()
 }
 
+/// The back arrow outside the player stays visible at all times.
+fn back_button(a: App, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg, plain: bool = false) {
+    let face = v.style(ui.Style {
+        color: .Some(ui.Color.clear()), bg: .Some(if plain { ui.Color.clear() } else { t.surface }), corners: .Circle
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.08))
+        pressed_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.15))
+        focus_for: v.scope_id().child("back").child("open")
+    })
+    v.stack("back", ui.Box { w: .Fixed(HIT), h: .Fixed(HIT) }) { mut v =>
+        v.button_box("open", "Back", .Fill, .Fill, face, move msg)
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.stack("arrow", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0) }) { mut v =>
+                draw_mark(mut v, RETURN, 24.0, t.text, a.host.overlays && !a.host.under, false)
+            }
+        }
+    }
+}
+
 /// The line across the top of every screen after signing in.
 pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
     let first = a.screens.len() == 1
-    let deep = a.screens.len() > 2 && !(a.screen() is .Player) && !a.me.token.is_empty()
+    let has_home = !first && !(a.screen() is .Player) && !a.me.token.is_empty()
     let fills = a.screen() is .Player && a.host.windowed
     let (full, full_short) = if a.full { ("Leave full screen", "Leave") } else { ("Full screen", "Full screen") }
     let tells = a.reports() && !a.player.failed
     let gap: f32 = if v.width() < 360.0 { 8.0 } else { BESIDE }
     let room = v.width() - 2.0 * EDGE
-    let beside = room - 2.0 * gap - (if first { HIT } else { button_width(mut v, "Back") })
-    if deep { beside -= button_width(mut v, "Home") + gap }
+    let beside = room - 2.0 * gap - HIT
+    if has_home { beside -= HIT + 1.0 + 2.0 * gap }
     if tells { beside -= button_width(mut v, if v.width() < NARROW { FEEDBACK } else { BUTTON }) + gap }
     if fills { beside -= button_width(mut v, if v.width() < NARROW { full_short } else { full }) + gap }
     let below = !title.is_empty() && width(mut v, title, TITLE_FONT) > beside
     v.row("top", ui.Box { gap, align: .Center }) { mut v =>
         if a.screens.len() > 1 {
             v.key(.Escape, ui.Mods {}, if a.choices != .Closed && a.screen() is .Library { .. } { Msg.Choices(.Closed) } else if a.full && a.screen() is .Player { Msg.FullScreen } else { Msg.Back })
-            button(mut v, "back", "Back", .Back)
-            if deep { button(mut v, "home", "Home", .GoHome) }
+            let t = look()
+            if has_home {
+                home_logo(a, false, false, mut v)
+                v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fixed(24.0), style: v.style(ui.Style { bg: .Some(t.text.with_alpha(0.25)) }) })
+            }
+            back_button(a, t, mut v, .Back, has_home)
         }
         if !title.is_empty() && !below { heading(mut v, "title", title) }
         v.space()
