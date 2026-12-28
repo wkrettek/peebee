@@ -49,6 +49,9 @@ source_tar "https://download.videolan.org/pub/videolan/dav1d/$dav/dav1d-$dav.tar
 # these two among the pictures.
 sounds() { sed -n '/^\/\* audio codecs/,/^\/\* subtitles/s/^extern const FFCodec ff_\(.*\)_decoder;.*/\1/p' libavcodec/allcodecs.c | paste -sd, -; }
 
+# Nobody uses a film's fonts, and there can be 100 MB of them before the first picture.
+no_fonts() { mkv=libavformat/matroskadec.c; line='{ MATROSKA_ID_ATTACHMENTS, EBML_LEVEL1,'; grep -q "$line" $mkv && sed "/$line/d" $mkv > $mkv.new && mv $mkv.new $mkv; }
+
 # A new configuration must not pick up an older library.
 recipe=$(sha256sum clients/film/build.sh | cut -c1-16)
 prefix="$tools/film-$v-$(uname -m)-$recipe"
@@ -62,11 +65,7 @@ if [ ! -d "$prefix" ]; then
     DESTDIR="$dest" ninja -C "$work/dav" -j "$jobs" install
     (
         cd "$work/ffmpeg-$v"
-        # Nobody uses a film's fonts, and there can be 100 MB of them before the first picture.
-        mkv=libavformat/matroskadec.c
-        grep -q '{ MATROSKA_ID_ATTACHMENTS, EBML_LEVEL1,' $mkv
-        sed '/{ MATROSKA_ID_ATTACHMENTS, EBML_LEVEL1,/d' $mkv > $mkv.new
-        mv $mkv.new $mkv
+        no_fonts
         export PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$dest/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$dest"
         ./configure --prefix=/ --disable-autodetect --disable-network --disable-protocols \
             --disable-programs --disable-doc --disable-debug --disable-shared --enable-static \
