@@ -296,3 +296,48 @@ diff -ru a/package.blood b/package.blood
      if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return false; }
      return true;
  }
+--- a/ios/surface.blood
++++ b/ios/surface.blood
+@@ -440,17 +440,24 @@
+     max_run_dp: f32,
+     max_runs: u64,
++    draw: |A, mut ui.View<Msg>| -> () from { draw },
++) needs { ui.WindowHost } {
++    s.step_hidden_with(app, handle, draw)
++    s.show_single_line(handle, max_run_dp, max_runs)
++}
++
++@inline
++pub fn Surface.step_hidden_with<A, Msg: std.Storable>(
++    mut s: Surface<Msg>,
++    app: A,
++    handle: u64,
+     draw: |A, mut ui.View<Msg>| -> () from { draw },
+ ) needs { ui.WindowHost } {
+     let text = ui.engine.HostText { handle }
+     let pending = s.window.pending_focus
+-    if s.window.step_host_text_with(app, mut s.shell, text, draw) is .Idle {
+-        s.show_single_line(handle, max_run_dp, max_runs)
+-        return
+-    }
+-    s.unshown = false
++    if s.window.step_host_text_with(app, mut s.shell, text, draw) is .Idle { return }
++    s.unshown = true
+     if reveal_focus(mut s, pending) {
+         s.window.pending = .Paint
+         let _ = s.window.step_host_text_with(app, mut s.shell, text, draw)
+     }
+-    finish_frame(mut s, handle, max_run_dp, max_runs)
+ }
+@@ -485,7 +492,10 @@
+     let text_out: [u8] = if use_expanded && s.expanded_text.len() > 0u64 { s.expanded_text.view_of() } else { frame_text }
+     let runs_out: [ui.engine.TextRun] = if use_expanded { s.expanded_runs.view_of() } else { fb.runs.view_of() }
++    let (_, flags) = s.shell.core.resolve_submit(.Idle, 0)
++    s.shell.core.last_present_flags = flags
+     let _ = ui.WindowHost.present_frame(handle, fb.quads.view_of(), fb.tris.view_of(), fb.icons.view_of(),
+         runs_out, text_out, fb.strokes.view_of(), fb.images.view_of(),
+-        fb.clips.view_of(), 0, 0)
++        fb.clips.view_of(), flags, 0)
++    s.shell.core.clear_submit(flags)
+     s.shell.core.restore_auto_loose()
+ }

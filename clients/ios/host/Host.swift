@@ -11,6 +11,7 @@ final class Host {
     private let fade = CAGradientLayer()
     private let posters = UIView()
     private var pictures: [UInt32: (image: UIImage, behind: Bool, avatar: Bool)] = [:]
+    private var places = [peebee_ios_Place](repeating: peebee_ios_Place(), count: 16)
     private var hung: [UIImageView] = []
     private var lastPicture: UInt32 = 0
     private var waking = false
@@ -35,6 +36,9 @@ final class Host {
         let surface = page.view.subviews[0]
         self.surface = surface
         surface.backgroundColor = .clear
+        // Center the film on the display. Only the controls need the safe area.
+        film.frame = page.view.bounds
+        film.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         page.view.insertSubview(film, belowSubview: surface)
         // Only the wide picture on a film's page lies under the words and Back.
         backdrop.contentMode = .scaleAspectFill
@@ -241,17 +245,20 @@ final class Host {
 
     private func place() {
         guard let surface else { return }
+        var count = Int(app_places(handle, &places, places.count))
+        if count > places.count {
+            places = Array(repeating: peebee_ios_Place(), count: count)
+            count = Int(app_places(handle, &places, places.count))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         posters.frame = surface.frame
         var used = 0, showing = false
         var behind: UIImage?
-        for case let p as [String: Any] in take(app_places) {
-            func n(_ key: String) -> CGFloat { CGFloat((p[key] as? NSNumber)?.doubleValue ?? 0) }
-            let id = (p["id"] as? NSNumber)?.uint32Value ?? 0, rect = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
-            if id == Film.slot {
-                film.frame = rect.offsetBy(dx: surface.frame.minX, dy: surface.frame.minY)
-                showing = true
-                continue
-            }
+        for p in places.prefix(count) {
+            let id = p.id, rect = CGRect(x: CGFloat(p.x), y: CGFloat(p.y), width: CGFloat(p.w), height: CGFloat(p.h))
+            if id == Film.slot { showing = true; continue }
             if let picture = pictures[id], picture.behind {
                 behind = picture.image
                 backdrop.frame = rect.offsetBy(dx: surface.frame.minX, dy: surface.frame.minY)
@@ -273,9 +280,9 @@ final class Host {
             v.layer.cornerRadius = pictures[id]?.avatar == true ? rect.width / 2 : (Self.signs[id] == nil ? 8 : 2.5)
             v.frame = rect
             // An empty clip means none.
-            let clip = CGRect(x: n("clip_x"), y: n("clip_y"), width: n("clip_w"), height: n("clip_h"))
+            let clip = CGRect(x: CGFloat(p.clip_x), y: CGFloat(p.clip_y), width: CGFloat(p.clip_w), height: CGFloat(p.clip_h))
             if clip.isEmpty || clip.contains(rect) { v.layer.mask = nil } else {
-                let mask = CALayer()
+                let mask = v.layer.mask ?? CALayer()
                 mask.backgroundColor = UIColor.black.cgColor
                 mask.frame = clip.intersection(rect).offsetBy(dx: -rect.minX, dy: -rect.minY)
                 v.layer.mask = mask

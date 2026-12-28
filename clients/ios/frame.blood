@@ -13,7 +13,7 @@ struct State {
 priv const MOST_TYPED: u32 = 4096
 
 /// Where the host puts a picture or the film, in points.
-@derive(std.Json)
+@repr(C) @derive(Copy)
 struct Place { id: u32, x: f32, y: f32, w: f32, h: f32, clip_x: f32, clip_y: f32, clip_w: f32, clip_h: f32 }
 
 @export("blood_ios_open")
@@ -42,11 +42,12 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         } else if kind != ui.engine.EV_PREEDIT {
             ui.ios.route_with(mut s.surface.window, mut s.app, ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, peebee.app.draw, peebee.app.on)
         }
-        s.surface.frame_with(s.app, handle, peebee.app.draw)
+        s.surface.step_hidden_with(s.app, handle, peebee.app.draw)
         if s.app.follow(mut s.surface.window) {
             s.surface.window.invalidate()
-            s.surface.frame_with(s.app, handle, peebee.app.draw)
+            s.surface.step_hidden_with(s.app, handle, peebee.app.draw)
         }
+        s.surface.show_single_line(handle, 0.0, 0)
         s.surface.requests(if ui.engine.current_field(s.surface.window, s.surface.window.focused()) is .Some(_) { MOST_TYPED } else { 0 }, false)
     }
 }
@@ -110,17 +111,20 @@ pub fn todo(handle: u64) -> u32 {
     s.out.len().to_u32()
 }
 
-/// Readies where the film and the posters go, as a JSON list, and gives its length.
+/// Copy visible placements. If the buffer is too small, return the count needed.
 @export("app_places")
-pub fn places(handle: u64) -> u32 {
+pub fn places(handle: u64, mut out: [Place]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let all: Vec<Place> = []
+    let count = 0u64
     for p in s.surface.window.surfaces() {
-        if p.visible { all.push(Place { id: p.slot_id, x: p.rect.x, y: p.rect.y, w: p.rect.w, h: p.rect.h, clip_x: p.clip.x, clip_y: p.clip.y, clip_w: p.clip.w, clip_h: p.clip.h }) }
+        if !p.visible { continue }
+        if count < out.len() {
+            out[count] = Place { id: p.slot_id, x: p.rect.x, y: p.rect.y, w: p.rect.w, h: p.rect.h, clip_x: p.clip.x, clip_y: p.clip.y, clip_w: p.clip.w, clip_h: p.clip.h }
+        }
+        count += 1
     }
-    s.out = std.json.encode<Vec<Place>>(all)
-    s.out.len().to_u32()
+    count.to_u32()
 }
 
 /// Readies the box that is being typed in, as a JSON list of one [[peebee.app.Seen]] or none, and gives its length.
@@ -128,6 +132,7 @@ pub fn places(handle: u64) -> u32 {
 pub fn typing(handle: u64) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
+    if ui.engine.current_field(s.surface.window, s.surface.window.focused()) is .None { return 0 }
     let one: Vec<peebee.app.Seen> = []
     for x in peebee.app.seen(s.surface.window) { if x.focused && x.role == "textbox" { one.push(x.clone()) } }
     s.out = std.json.encode<Vec<peebee.app.Seen>>(one)
@@ -192,5 +197,33 @@ test "typing with the keyboard, the password included" {
         // "p", "ä" and "x" were typed, and then the second one taken out.
         assert s.app.pass.value == "px"
         for x in peebee.app.seen(s.surface.window) { assert !x.value.contains("px") }
+    }
+}
+
+priv fn poster(top: f32, mut v: ui.View<peebee.app.Msg>) {
+    v.col("card", ui.Box {}) { mut v =>
+        v.spacer("offset", .Fixed(1.0), .Fixed(top))
+        v.surface("poster", 7, .Fixed(120.0), .Fixed(180.0))
+    }
+}
+
+test "a moving poster stays in the same transaction through a second layout pass" {
+    provide { ui.WindowHost } {
+        let s = ui.ios.Surface.new<peebee.app.Msg>(64, .Dark)
+        s.window = ui.Scene.open<peebee.app.Msg>(64, 390.0, 800.0)
+        s.window.prefer(.Instant)
+        s.frame_with(40.0f32, 0, poster)
+        s.window.invalidate()
+        s.step_hidden_with(20.0f32, 0, poster)
+        s.window.invalidate()
+        s.step_hidden_with(20.0f32, 0, poster)
+        assert s.shell.has_pending_submit()
+        s.show_single_line(0, 0.0, 0)
+        assert !s.shell.has_pending_submit()
+        assert s.window.surfaces()[0].rect.y == 20.0
+        assert (s.shell.core.last_present_flags & ui.PRESENT_SYNC_TX) != 0
+        s.window.invalidate()
+        s.frame_with(20.0f32, 0, poster)
+        assert (s.shell.core.last_present_flags & ui.PRESENT_SYNC_TX) == 0
     }
 }
