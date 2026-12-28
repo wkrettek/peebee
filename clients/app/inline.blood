@@ -183,6 +183,15 @@ fn Panel.seasons(p: Panel, all: Vec<Item>, room: f32) -> Vec<SeasonRow> {
     rows
 }
 
+fn App.season_page(mut a: App, first: u64, start: u64, last: u64) {
+    let _ = a.panel.starts.insert(first, start)
+    let head = a.panel.id().child("season-$first").child("head")
+    let prev = head.child("prev").child("open")
+    let next = head.child("next").child("open")
+    if start == first && a.focus == prev { a.refocus = next }
+    if start == last && a.focus == next { a.refocus = prev }
+}
+
 fn seasons(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let .Some(s) = a.shelf("show/$id") else { return }
     for r in a.panel.seasons(s.items, room) {
