@@ -127,6 +127,17 @@ test "typing quickly sends one search at a time, and ends with the last" {
     assert screen_of(a).contains("status Nothing found") && asked(mut a).is_empty()
 }
 
+test "search shows a series immediately and keeps matches from other shows" {
+    let a = at_home()
+    type_search(mut a, "river")
+    let titles = asked(mut a)[0].0
+    a.hear(.Reply { id: titles, status: 200, body: r#"{"Items":[{"Id":"s1","Name":"River","Type":"Series"},{"Id":"m1","Name":"River Road","Type":"Movie"}]}"# })
+    assert a.found_for == "river" && a.shelf("found") is .Some(s) && s.items.len() == 2
+    let episodes = asked(mut a)[0].0
+    a.hear(.Reply { id: episodes, status: 200, body: r#"{"Items":[{"Id":"e1","Name":"River One","Type":"Episode","SeriesId":"s1"},{"Id":"e2","Name":"River Two","Type":"Episode","SeriesId":"s1"},{"Id":"e3","Name":"River Three","Type":"Episode","SeriesId":"s2"}]}"# })
+    assert a.shelf("found") is .Some(s) && s.items.len() == 3 && s.items[0].id == "s1" && s.items[1].id == "m1" && s.items[2].id == "e3"
+}
+
 test "a show lists its episodes under their seasons" {
     let a = at_home()
     press(mut a, .Show("s1"))

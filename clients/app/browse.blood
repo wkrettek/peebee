@@ -504,7 +504,6 @@ fn App.poster_size(a: App, width: f32) -> str {
 fn App.framed(mut a: App, url: str, id: u32) {
     if a.got_sheet(url, id) { return }
     let path = if url.starts_with(a.me.server) { url[a.me.server.len()..url.len()].clone() } else { "" }
-    if id == 0 && path == a.avatar { a.avatar = "" }
     if a.pictures.get_cloned(path) == .Some(.Coming) { a.pictures.insert(path, if id > 0 { .Here(id) } else { .Failed }) }
     else if id > 0 { a.todo.push(.Drop { id }) }
 }
