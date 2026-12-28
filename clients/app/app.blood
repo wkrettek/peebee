@@ -1500,8 +1500,11 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Faster(up) => a.faster(up)
         .Louder(by) => a.set_volume(a.volume() + by, true)
         .Volume { to, done } => a.set_volume(to, done)
+        .Tap if touch => {
+            a.player.choosing = .Nothing
+            a.player.awake = -1.0
+        }
         .Tap if a.player.choosing != .Nothing => a.player.choosing = .Nothing
-        .Tap if touch => a.player.awake = -1.0
         .Tap => if a.player.open {
             // The film answers the first click at once. A second one takes that back.
             a.toggle()

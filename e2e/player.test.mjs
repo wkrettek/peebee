@@ -383,7 +383,7 @@ test('APP-34950 the sound of a film is heard with its picture, and only then', {
     assert.deepEqual(off.filter(m => !(Math.abs(m.off) < 60)), [], 'the sound is not with its picture')
     const x = room.heard(), most = (from, to) => { let v = 0; for (let i = Math.round((from - room.zero) / 1e9 * 48000); i < (to - room.zero) / 1e9 * 48000; i++) v = Math.max(v, Math.abs(x[i])); return v }
     assert.ok(most(stops + 15e7, goes) < .001, 'it is heard while the film stands still'); assert.ok(most(hushed + 15e7, loud) < .001, 'it is heard while it is muted')
-  } finally { await app.key('Escape'); if (!(await app.find('Play', 'button'))) await app.key('Escape'); await app.click('Back', 'button') }
+  } finally { await leave() }
 })
 
 test('APP-34956 a song plays, stands still, jumps and ends', { timeout: 40000 }, async () => {

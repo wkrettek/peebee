@@ -5,12 +5,14 @@ import UIKit
 final class Host {
     static let shared = Host()
     private var handle: UInt64 = 0
+    private weak var page: PlayerViewController?
     private weak var surface: UIView?
     private let film = Film()
     private let backdrop = UIImageView()
     private let fade = CAGradientLayer()
     private let posters = UIView()
     private var pictures: [UInt32: (image: UIImage, behind: Bool, avatar: Bool)] = [:]
+    private var places = [peebee_ios_Place](repeating: peebee_ios_Place(), count: 16)
     private var hung: [UIImageView] = []
     private var lastPicture: UInt32 = 0
     private var waking = false
@@ -23,7 +25,8 @@ final class Host {
     // Posters may be kept: their address changes with the picture.
     private lazy var gallery = URLSession(configuration: .default)
 
-    func attach(to page: UIViewController) {
+    func attach(to page: PlayerViewController) {
+        self.page = page
         peebee_opened = { Host.shared.opened($0) }
         peebee_stepped = { kind in
             Host.shared.stepped()
@@ -35,6 +38,9 @@ final class Host {
         let surface = page.view.subviews[0]
         self.surface = surface
         surface.backgroundColor = .clear
+        // Center the film on the display. Only the controls need the safe area.
+        film.frame = page.view.bounds
+        film.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         page.view.insertSubview(film, belowSubview: surface)
         // Only the wide picture on a film's page lies under the words and Back.
         backdrop.contentMode = .scaleAspectFill
@@ -56,6 +62,7 @@ final class Host {
             "server": "", "client": "Peebee iOS", "device": UIDevice.current.name, "device_id": Keep.device(),
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
             "saved": Keep.saved(), "kept": Keep.kept(), "can": text(Film.abilities()), "overlays": true, "under": true,
+            "windowed": true, "quick": true,
         ]
         give(app_start, start)
     }
@@ -137,6 +144,8 @@ final class Host {
         case "Picture": picture(url, whole: d["whole"] as? Bool ?? false)
         case "Drop": if let id = d["id"] as? NSNumber { pictures[id.uint32Value] = nil }
         case "Play": film.play(url, at: at, going: d["going"] as? Bool ?? true)
+        case "FullScreen": page?.setFullScreen(d["on"] as? Bool ?? false)
+        case "Speed": film.setSpeed(d["rate"] as? Float ?? 1)
         case "Pause": film.pause()
         case "Resume": film.resume()
         case "Seek": film.seek(to: at)
@@ -241,17 +250,20 @@ final class Host {
 
     private func place() {
         guard let surface else { return }
+        var count = Int(app_places(handle, &places, places.count))
+        if count > places.count {
+            places = Array(repeating: peebee_ios_Place(), count: count)
+            count = Int(app_places(handle, &places, places.count))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         posters.frame = surface.frame
         var used = 0, showing = false
         var behind: UIImage?
-        for case let p as [String: Any] in take(app_places) {
-            func n(_ key: String) -> CGFloat { CGFloat((p[key] as? NSNumber)?.doubleValue ?? 0) }
-            let id = (p["id"] as? NSNumber)?.uint32Value ?? 0, rect = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
-            if id == Film.slot {
-                film.frame = rect.offsetBy(dx: surface.frame.minX, dy: surface.frame.minY)
-                showing = true
-                continue
-            }
+        for p in places.prefix(count) {
+            let id = p.id, rect = CGRect(x: CGFloat(p.x), y: CGFloat(p.y), width: CGFloat(p.w), height: CGFloat(p.h))
+            if id == Film.slot { showing = true; continue }
             if let picture = pictures[id], picture.behind {
                 behind = picture.image
                 backdrop.frame = rect.offsetBy(dx: surface.frame.minX, dy: surface.frame.minY)
@@ -273,9 +285,9 @@ final class Host {
             v.layer.cornerRadius = pictures[id]?.avatar == true ? rect.width / 2 : (Self.signs[id] == nil ? 8 : 2.5)
             v.frame = rect
             // An empty clip means none.
-            let clip = CGRect(x: n("clip_x"), y: n("clip_y"), width: n("clip_w"), height: n("clip_h"))
+            let clip = CGRect(x: CGFloat(p.clip_x), y: CGFloat(p.clip_y), width: CGFloat(p.clip_w), height: CGFloat(p.clip_h))
             if clip.isEmpty || clip.contains(rect) { v.layer.mask = nil } else {
-                let mask = CALayer()
+                let mask = v.layer.mask ?? CALayer()
                 mask.backgroundColor = UIColor.black.cgColor
                 mask.frame = clip.intersection(rect).offsetBy(dx: -rect.minX, dy: -rect.minY)
                 v.layer.mask = mask
@@ -284,6 +296,13 @@ final class Host {
         for v in hung[used...] { v.isHidden = true; v.image = nil }
         if backdrop.image !== behind { backdrop.image = behind }
         film.isHidden = !showing
+        // Let the lower shade reach the home indicator when the film fills the height.
+        if let view = page?.view {
+            let inset = !showing || view.bounds.height >= view.bounds.width
+            if view.keyboardLayoutGuide.usesBottomSafeArea != inset {
+                view.keyboardLayoutGuide.usesBottomSafeArea = inset
+            }
+        }
         // The screen stays on while a film is up.
         UIApplication.shared.isIdleTimerDisabled = showing
     }

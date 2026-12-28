@@ -746,3 +746,71 @@ test "APP-5876 the pointer on a picture in Continue watching is heard once, and 
     w.input_with(mut a, .Move { x: 1.0, y: 1.0 }, draw, on)
     assert a.hover is .None
 }
+
+test "phone playback wraps a long caption above the controls and keeps full screen reachable" {
+    let a = watching(0.0, FILE)
+    a.host.overlays = true
+    a.host.under = true
+    a.host.windowed = true
+    a.host.quick = true
+    a.player.going = false
+    a.player.line = "Thirty kilometers from here to the campsite and the road is closed."
+    for (w, h) in [(375.0f32, 720.0f32), (430.0f32, 840.0f32), (806.0f32, 375.0f32)] {
+        let scene = ui.Scene.open<Msg>(256, w, h)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(a, mut shell, ui.OutlineText {}, draw)
+        let nodes = seen(scene)
+        let lines: Vec<str> = []
+        for n in nodes {
+            if n.role == "text" && a.player.line.contains(n.name) {
+                assert n.x >= 0.0 && n.x + n.w <= w && n.y + n.h <= h - a.controls_height(w)
+                lines.push(n.name.clone())
+            }
+        }
+        assert std.text.join(lines, " ") == a.player.line
+        if w < 500.0 { assert lines.len() > 1 }
+        assert nodes.any({ n => n.name == "Full screen" && n.x > w / 2.0 && n.x + n.w <= w && n.y + n.h <= h })
+        assert nodes.any({ n => n.name == "Speed" })
+    }
+}
+
+test "a tap outside a track menu hides it and the controls without changing playback" {
+    let a = watching(0.0, FILE)
+    for playing in [false, true] {
+        a.player.going = playing
+        for menu in [Choosing.Sound, .Subtitles, .Quality, .Speed] {
+            a.player.choosing = menu
+            a.hear(.Touched)
+            press(mut a, .Tap)
+            assert a.player.choosing == .Nothing && !a.controls_shown() && a.player.going == playing
+        }
+    }
+}
+
+test "landscape audio menu fits the main track and a long commentary label" {
+    let a = watching(0.0, FILE)
+    a.host.windowed = true
+    a.host.quick = true
+    a.player.going = false
+    a.host.overlays = true
+    a.host.under = true
+    let main = "English - AAC - Stereo"
+    let extra = "Commentary by the series creator, two writers, the lead actors and several members of the production team - English - AAC - Stereo"
+    a.player.tongues = [Tongue { index: 1, stream: 1, name: main.clone(), language: "eng" }, Tongue { index: 2, stream: 2, name: extra.clone(), language: "eng" }]
+    for selected in [1i64, 2] {
+        a.player.tongue = selected
+        press(mut a, .Sounds)
+        let scene = ui.Scene.open<Msg>(256, 814.0, 396.0)
+        let list = a.player.menu_id()
+        for n in 0..24 { frame(mut a, mut scene, n, []) }
+        let .Some(area) = scene.rect_of(list) else { assert false; return }
+        let .Some(first) = scene.rect_of(list.child("option0").child("open")) else { assert false; return }
+        let .Some(second) = scene.rect_of(list.child("option1").child("open")) else { assert false; return }
+        assert first.y >= area.y && first.y + first.h <= second.y && second.y + second.h <= area.y + area.h
+        assert second.h > first.h
+        a.hear(.Touched)
+        scene.input_with(mut a, .Down { x: 32.0, y: 130.0 }, draw, on)
+        scene.input_with(mut a, .Up { x: 32.0, y: 130.0 }, draw, on)
+        assert a.player.choosing == .Nothing && !a.controls_shown() && a.player.tongue == selected
+    }
+}

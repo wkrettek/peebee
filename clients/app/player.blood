@@ -1365,9 +1365,9 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             let top = edge + (HIT + 2.0 * BAR_PAD + SIDE - edge) * opacity
             let bottom = edge + (a.controls_height(v.width()) + SIDE - edge) * opacity
             v.col("captions", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side, top, bottom } }) { mut v =>
-                caption_group(p, true, false, mut v)
+                caption_group(a, true, false, mut v)
                 v.space()
-                caption_group(p, false, false, mut v)
+                caption_group(a, false, false, mut v)
             }
         }
     }
@@ -1383,7 +1383,7 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
     v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap, pad }) { mut v =>
         let captions = !floating && !p.line.is_empty() && !a.captions_in_bar(v.width(), v.height())
         if captions && !compact && p.upper > 0 {
-            caption_group(p, true, false, mut v)
+            caption_group(a, true, false, mut v)
             v.space()
         }
         if p.song && !p.failed && p.choosing == .Nothing {
@@ -1428,20 +1428,29 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
         if !p.failed && p.choosing is .Sound | .Subtitles | .Speed | .Quality {
             player_menu(a, captions, mut v)
         } else {
-            if captions { caption_group(p, false, compact, mut v) }
+            if captions { caption_group(a, false, compact, mut v) }
             if !p.failed && p.choosing == .Shortcuts { shortcuts(a, mut v) }
         }
     }
 }
 
-fn caption_group(p: Player, top: bool, compact: bool, mut v: ui.View<Msg>) {
+fn caption_group(a: App, top: bool, compact: bool, mut v: ui.View<Msg>) {
+    let p = a.player
     let lines = p.line.split("\n")
     let first = if top || compact { 0 } else { p.upper }
     let last = if top { p.upper } else { lines.len() }
     if first >= last { return }
-    let size = caption_size(mut v, lines, player_room(v.width()) - 20.0, p.caption_points(if compact { 18.0 } else { 24.0 }))
+    let ios = a.host.overlays && a.host.under
+    let room = player_room(v.width()) - 20.0
+    let preferred = p.caption_points(if compact { 18.0 } else { 24.0 })
+    let size = caption_size(mut v, lines, room, preferred)
+    if ios { size = std.num.max(size, std.num.min(preferred, 20.0)) }
     v.col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0 }) { mut v =>
-        for i in first..last { on_black(mut v, "line$i", lines[i], size) }
+        for i in first..last {
+            if !ios { on_black(mut v, "line$i", lines[i], size, 0.9); continue }
+            let rows = wrap(mut v, lines[i], ui.Font.sized(size, ui.FACE_MEDIUM), room - 6.0, std.u64.MAX)
+            for j in 0..rows.len() { on_black(mut v, "line$i-$j", rows[j], size, 0.8) }
+        }
     }
 }
 
@@ -1541,9 +1550,9 @@ fn soft_edge(mut v: ui.View<Msg>, key: str, above: bool) {
 
 /// White words on a dark box, to be read over any picture. The box is one of its own, because `ui` draws none
 /// behind words.
-fn on_black(mut v: ui.View<Msg>, key: str, words: str, size: f32) {
+fn on_black(mut v: ui.View<Msg>, key: str, words: str, size: f32, alpha: f32 = 0.9) {
     // Through a window that mixes colours by their light, as on Linux, much more of the film shines through.
-    let black = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.9 }
+    let black = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: alpha }
     v.col(key, ui.Box { w: .Hug, style: v.style(ui.Style { bg: .Some(black), radius: 4.0, pad: ui.Insets.xy(10.0, 3.0) }) }) { mut v =>
         caption_words(mut v, "words", words, player_room(v.width()) - 20.0, size)
     }
