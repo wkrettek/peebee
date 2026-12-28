@@ -94,6 +94,8 @@ fn App.resume_start(a: App, count: u64, across: u64) -> u64 {
     std.num.min(a.resume_from, count.saturating_sub(across))
 }
 
+fn carousel_arrow(key: str) -> ui.Id { in_rows().child("resume").child("head").child(key).child("open") }
+
 /// The lines of controls in home's list, and how many come before those of everything.
 fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
     let out: Vec<Vec<ui.Id>> = []
@@ -105,8 +107,10 @@ fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
     let all = a.going_on()
     let start = a.resume_start(all.len(), a.wide)
     if all.len() > a.wide {
-        let head = rows.child("resume").child("head")
-        out.push([head.child("prev").child("open"), head.child("next").child("open")])
+        let arrows: Vec<ui.Id> = []
+        if start > 0 { arrows.push(carousel_arrow("prev")) }
+        if start + a.wide < all.len() { arrows.push(carousel_arrow("next")) }
+        out.push(arrows)
     }
     if !all.is_empty() {
         let (plays, names): (Vec<ui.Id>, Vec<ui.Id>) = ([], [])

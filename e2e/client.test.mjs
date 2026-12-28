@@ -176,7 +176,7 @@ scenario('APP-2861 APP-2862 what comes or goes at the server shows on the open p
     // In random order each answer is another one, and would shuffle the films under somebody who did nothing.
     await app.click('Sort: Name', 'button'); await app.click('Random', 'button'); await until('a random list', () => door.log.some(l => /sortBy=Random/.test(l)), 5000); const lists = () => door.log.filter(l => /sortBy=Random/.test(l)).length; await sleep(500); const had = lists() // sleep: a second question
     add('Last Wave'); await look(); await scan(api, 'the last film', known('Last Wave')); await sleep(SLOW - 3000); assert.equal(lists(), had); assert.equal(await app.find('Last Wave'), undefined) // sleep: it would come within this
-    await app.click('Sort: Random', 'button'); await app.click('Name', 'button'); await app.see('Last Wave', { role: 'button' })
+    await app.click('Name', 'button'); await app.see('Last Wave', { role: 'button' })
     // Whoever signs out hears nothing any more.
     const line = door.line; await app.click('Back', 'button'); await out(); await until('it to end', () => line.destroyed, 5000)
     // Something comes before the socket could be opened for the first time.
@@ -735,7 +735,10 @@ scenario('APP-10 APP-12208 APP-12209 home shows only rows that have something', 
   await app.resize(480, 640)
   const recent = async () => (await app.see('Recently added', { role: 'heading' })).y
   const y = await recent()
-  await app.click('Next titles', 'button'); await app.see('Play Fin Tales S01E02', { role: 'button' })
+  await tabTo('Resume Long Drift'); await app.key('up')
+  await until('the enabled arrow', async () => (await focused())?.name === 'Next titles', 3000)
+  await app.key('enter'); await app.see('Play Fin Tales S01E02', { role: 'button' })
+  await until('the return arrow', async () => (await focused())?.name === 'Previous titles', 3000)
   assert.equal(await recent(), y)
   await app.click('Previous titles', 'button'); await app.see('Resume Long Drift', { role: 'button' })
   await app.resize(size.width, size.height)
@@ -748,11 +751,13 @@ const FILMS = ['Blue Reef', 'Deep Trench', 'A Green Sea', 'Long Drift', 'Red Tid
 // The grid's button covers the poster and the 42 points for the title and year below it.
 const posterBox = card => ({ ...card, h: card.h - 42 })
 scenario('APP-11 a library lists its films by name', async () => {
-  await home(); await library('Movies'); await app.see('Red Tide', { role: 'button' })
+  await home(); await tabTo('Movies'); await app.key('enter'); await app.see('Movies', { role: 'heading' })
+  await app.see('Red Tide', { role: 'button' })
   const search = await app.see('Search', { role: 'textbox' })
-  await library('Shows'); await app.see('Fin Tales', { role: 'button' })
+  await tabTo('Shows'); await app.key('enter'); await app.see('Fin Tales', { role: 'button' })
+  await until('focus stays on Shows', async () => (await focused())?.name === 'Shows', 3000)
   near((await app.find('Search', 'textbox')).x, search.x, 1, 'Search stays in place')
-  await app.click('Shows', 'button'); await app.see('Everything', { role: 'heading' })
+  await app.key('enter'); await app.see('Everything', { role: 'heading' })
   await library('Movies')
   await until('all the films in order', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === FILMS.join())
   for (const [width, height, columns] of CLIENT === 'web' ? [[390, 844, 2], [320, 568, 2]] : [[480, 640, 3]]) {
@@ -781,7 +786,9 @@ const shown = async () => (await app.buttons()).filter(b => FILMS.includes(b)).j
 scenario('APP-1113 sorting a library', async () => {
   const [green, blue, deep, red, long] = ['A Green Sea', 'Blue Reef', 'Deep Trench', 'Red Tide', 'Long Drift']
   await home(); await library('Movies'); await order('by name', FILMS); await app.click('Sort: Name', 'button'); await app.click('Z to A', 'button'); await order('from Z', FILMS.toReversed())
-  await app.click('Sort: Name', 'button'); await app.click('Release date', 'button'); await order('newest', [deep, blue, red, long, green]); await app.click('Sort: Release date', 'button'); await app.click('Oldest first', 'button'); await order('oldest', [green, long, red, blue, deep])
+  await app.click('Release date', 'button'); await order('newest', [deep, blue, red, long, green]); await app.click('Oldest first', 'button'); await order('oldest', [green, long, red, blue, deep])
+  await app.see('Newest first', { role: 'button' }); await app.click('Sort: Release date', 'button'); await app.gone('Oldest first', 2000)
+  await app.click('Sort: Release date', 'button'); await app.see('Oldest first', { role: 'button' }); await app.key('escape'); await app.gone('Oldest first', 2000)
   // It stays, here and after closing.
   await app.click('Back', 'button'); await library('Movies'); await order('again', [green, long, red, blue, deep]); app = await person.reopen(); await app.see('Movies', { role: 'button' }); if (!await app.find('Sort: Release date', 'button')) await library('Movies'); await order('after closing', [green, long, red, blue, deep])
   await app.click('Sort: Release date', 'button'); await app.click('Name', 'button'); await order('by name again', FILMS)
@@ -804,8 +811,6 @@ scenario('APP-1114 filtering a library', async () => {
     const { width } = await app.size(), sort = await app.see('Sort: Last watched', { role: 'button' })
     const clear = await app.see('Show all', { role: 'button' })
     assert.ok(clear.x + clear.w <= width - sort.x + 1, 'Show all fits inside the library')
-    assert.equal(await app.find('Last watched', 'button'), undefined)
-    await app.click('Sort: Last watched', 'button')
     near((await last()).y, before.y, 1, 'the choices stay under the finger')
     near((await filter()).x, left, 1, 'the longer sort name leaves Filter in place')
     await app.click('Show all', 'button'); await app.see('Filter', { role: 'button' })
@@ -2233,6 +2238,9 @@ if (CLIENT === 'web') {
 scenario('APP-56 a finger scrolls a list', manyFilms(async () => {
   await library('Documentaries'); await app.see('Film 1', { role: 'button' })
   const films = async () => (await app.controls()).filter(c => c.role === 'button' && /^Film \d+$/.test(c.name)).map(c => ({ n: +c.name.slice(5) - 1, y: c.y }))
+  // Measure from the resting grid, after the library's 10 px entrance animation.
+  const sort = await app.see('Sort: Name', { role: 'button' })
+  await until('the grid below Sort', async () => (await films())[0]?.y <= sort.y + sort.h + 16.5, 5000)
   const first = await films(), top = first[0].y, across = first.filter(c => c.y === top).length, line = first[across].y - top
   // How far the list is scrolled, going by the lowest film, because one that is partly out at the top says where it is cut off.
   const at = async () => { const c = (await films()).filter(c => c.y > top + 1).at(-1); return Math.floor(c.n / across) * line - (c.y - top) }
@@ -2281,6 +2289,20 @@ scenario('APP-34 names on controls keep their shape', manyFilms(async () => {
   const title = await app.see(LONG, { role: 'heading' }), back = await app.see('Back', { role: 'button' })
   assert.ok(title.y >= back.y + back.h, 'a long title should have its own row')
 }), 180000)
+scenario('APP-36 drag the scrollbar from the last film back to the first', manyFilms(async count => {
+  await library('Documentaries'); await app.see('Film 1', { role: 'button' })
+  const { width, height } = await app.size(), x = width - 10
+  const visible = async name => { const c = await app.find(name, 'button'); return c && c.y >= 0 && c.y + c.h <= height + 1 }
+  await app.key('end'); await until('the last film', () => visible('Film ' + count), 5000)
+  const start = { x, y: height - 36 }, finish = { x, y: 10 }
+  if (CLIENT === 'web') {
+    await app.touch([start, finish], 200)
+    await until('the first film after a touch drag', () => visible('Film 1'), 5000)
+    await app.key('end'); await until('the last film again', () => visible('Film ' + count), 5000)
+  }
+  await app.hold(start, finish)
+  try { await until('the first film while dragging', () => visible('Film 1'), 5000) } finally { await app.release() }
+}))
 scenario('APP-36 the arrow keys move through a list, and End and Home scroll it', manyFilms(async count => {
   // The one with the focus can be out of the window until the list has moved.
   const on = async (key, name) => {

@@ -153,7 +153,7 @@ fn Round.press(mut r: Round) -> peebee.app.Msg {
         2 => .Retry
         3 | 4 => .Open(r.rng.below(4))
         5 | 6 => .Back
-        7 => .Far { end: r.one_in(2) }
+        7 => .ScrollTo(if r.one_in(2) { 1.0 } else { 0.0 })
         8 => .Step([peebee.app.Way.Up, peebee.app.Way.Down, peebee.app.Way.Left, peebee.app.Way.Right][r.rng.below(4)])
         9 | 10 => .Show(r.id())
         11 => .Flip { id: r.id(), what: if r.one_in(2) { .Played } else { .Favourite } }

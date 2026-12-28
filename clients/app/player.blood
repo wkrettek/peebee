@@ -1377,7 +1377,7 @@ fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         }
         if !p.line.is_empty() && !p.captions_in_bar(v.width(), v.height()) {
             let lines = p.line.split("\n")
-            let size = caption_size(mut v, lines, player_room(v.width()) - 20.0, p.caption_points(compact))
+            let size = caption_size(mut v, lines, player_room(v.width()) - 20.0, p.caption_points(if compact { 18.0 } else { 24.0 }))
             for i in 0..lines.len() { on_black(mut v, "line$i", lines[i], size) }
         }
         if !p.failed { match p.choosing {
@@ -1389,12 +1389,12 @@ fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-fn Player.caption_points(p: Player, compact: bool) -> f32 {
-    p.caption_size.to_f32() / 100.0 * (if compact { 18.0 } else { 24.0 })
+fn Player.caption_points(p: Player, base: f32) -> f32 {
+    base * p.caption_size.to_f32() / 100.0
 }
 
 fn Player.caption_height(p: Player, compact: bool) -> f32 {
-    (p.caption_points(compact) * 1.25).ceil() + (if compact { 10.0 } else { 18.0 })
+    (p.caption_points(if compact { 18.0 } else { 24.0 }) * 1.25).ceil() + (if compact { 10.0 } else { 18.0 })
 }
 
 const SHORT_PLAYER: f32 = 500.0
