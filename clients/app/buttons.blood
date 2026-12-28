@@ -50,9 +50,15 @@ fn action_face(mut v: ui.View<Msg>, key: str, label: str, words: str, says: str,
         lines = wrap(mut v, words, font, std.num.max(room - AROUND, room * 0.7), words.len() + 1)
         height += (lines.len().to_f32() - 1.0) * (font.effective_pt() * 1.25).ceil()
     }
+    // The selected library label is also the heading for the filtered grid.
+    let title = tone == .Chosen && msg is .Open(_)
     v.stack(key, ui.Box { w, h: .Fixed(height) }) { mut v =>
         v.button_box("open", label, .Fill, .Fill, style, move msg)
         if !says.is_empty() { v.describe(0, says) }
+        if title && !lines.is_empty() {
+            v.text_box("whole", words, .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+            v.describe(0, HEADING)
+        }
         v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             if mark != 0 {
                 v.row("label", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
@@ -64,7 +70,7 @@ fn action_face(mut v: ui.View<Msg>, key: str, label: str, words: str, says: str,
                 }
             } else if lines.is_empty() {
                 say(mut v, "words", words, ui.Style { font, color: .Some(ink) })
-                v.decorative()
+                if title { v.describe(0, HEADING) } else { v.decorative() }
             }
             for n in 0..lines.len() {
                 say(mut v, "words-$n", lines[n], ui.Style { font, color: .Some(ink) })
