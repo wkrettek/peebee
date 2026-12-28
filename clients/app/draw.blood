@@ -6,6 +6,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     v.stack("window", ui.Box.fill()) { mut v =>
         content(a, mut v)
         if a.report.open { report(a, look(), mut v) }
+        else if !a.password.open && a.bar.list == a.list() { scrollbar(a.bar, mut v) }
     }
 }
 

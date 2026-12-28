@@ -342,8 +342,8 @@ pub enum Msg {
     Search(ui.FieldChange)
     /// Empties the search box.
     StopSearching
-    /// Scrolls the list on this screen to its end, or its start, and leaves the focus where it is.
-    Far { end: bool }
+    /// Scroll from 0 (Home) to 1 (End) without moving the focus.
+    ScrollTo(f32)
     /// Moves the focus within a list.
     Step(Way)
     /// The list has moved along, so the control can have the focus. Only the last `trip` counts.
@@ -520,8 +520,8 @@ pub struct App {
     focus_line: u64 = 0
     /// Whether that line is out of the window.
     adrift: bool = false
-    /// Set when the list has to scroll to its end or its start.
-    far: Option<bool> = .None
+    bar: Scrollbar = Scrollbar {}
+    scroll_to: Option<f32> = .None
     /// Where a key is moving the focus to, and the line that is on.
     going: ui.Id = ui.Id.none(), going_line: u64 = 0, trip: u64 = 0
     /// What should have the focus next, after going back or moving through a list.
@@ -1358,6 +1358,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                     let clear = id == v.id
                     let _ = try a.screens.pop()
                     a.come_back()
+                    a.refocus = ui.Id.none()
                     a.choices = .Closed
                     a.note = ""
                     a.failed = []
@@ -1406,7 +1407,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if a.screen() is .Library { .. } { a.home_shortcut(true) } else { a.look() }
         }
         .StopSearching => a.search.set("")
-        .Far { end } => a.far = .Some(end)
+        .ScrollTo(part) => a.scroll_to = .Some(part)
         .Step(way) => if a.step(way) {
             a.trip += 1
             cmds.after(std.time.millis(1), .Arrive { trip: a.trip, tries: 8 })
@@ -1432,7 +1433,11 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SortBy { by, down } => a.sort_by(by, down)
         .Only(what) => a.show_part(what)
         .MoreGenres(line) => a.more_genres = line
-        .ResumePage(from) => a.resume_from = from
+        .ResumePage(from) => {
+            a.resume_from = from
+            if from == 0 && a.focus == carousel_arrow("prev") { a.refocus = carousel_arrow("next") }
+            if a.focus == carousel_arrow("next") && from + a.wide >= a.going_on().len() { a.refocus = carousel_arrow("prev") }
+        }
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
