@@ -1,13 +1,14 @@
 #!/bin/sh
-# Run clients/film/build.sh with a C compiler, make, nasm, curl, xz,
-# pkg-config, meson and ninja. No system FFmpeg or dav1d needed.
-# Pass --ubsan to build an instrumented helper beside the regular one.
+# Build the embedded Linux decoder with on-demand VA-API, or the Mac bundle’s CPU helper.
+# Needs a C compiler, make, nasm, curl, xz, pkg-config, meson, ninja, libva-dev, and libdrm-dev.
+# Pass --ubsan to build an unstripped UBSan standalone decoder at build/peebee-decoder-ubsan.
 set -eu
 cd "$(dirname "$0")/../.."
 case "$#:${1:-}" in
-    0:) output=build/peebee-film; set -- -O2 ;;
+    0:) output=clients/native/.decoder.elf; strip_out=1; set -- -O2 ;;
     1:--ubsan)
-        output=build/peebee-film-ubsan
+        output=build/peebee-decoder-ubsan
+        strip_out=0
         set -- -O1 -g -fno-omit-frame-pointer -fsanitize=undefined -fno-sanitize-recover=all
         ;;
     *) echo 'usage: clients/film/build.sh [--ubsan]' >&2; exit 2 ;;
@@ -26,11 +27,10 @@ case "$tools" in
 esac
 trap 'rm -rf "$work"' EXIT
 jobs=${JOBS:-2}
-atomic=-latomic
 if [ "$(uname)" = Darwin ]; then
     export MACOSX_DEPLOYMENT_TARGET=15.0
     set -- "$@" -D_DARWIN_C_SOURCE
-    atomic=
+    if [ "$strip_out" = 1 ]; then output=build/peebee-film; else output=build/peebee-film-ubsan; fi
     sha256sum() { shasum -a 256 "$@"; }
 fi
 
@@ -70,14 +70,22 @@ if [ ! -d "$prefix" ]; then
     (
         cd "$work/ffmpeg-$v"
         no_fonts
-        export PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$dest/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$dest"
+        export PKG_CONFIG_PATH="$dest/lib/pkgconfig"
+        if [ "$(uname)" = Darwin ]; then
+            export PKG_CONFIG_LIBDIR="$PKG_CONFIG_PATH" PKG_CONFIG_SYSROOT_DIR="$dest"
+            set --
+        else
+            set -- --enable-decoder=av1 --enable-libdrm --enable-vaapi \
+                --enable-hwaccel=h264_vaapi,hevc_vaapi,vp9_vaapi,av1_vaapi,mpeg2_vaapi
+        fi
         ./configure --prefix=/ --disable-autodetect --disable-network --disable-protocols \
             --disable-programs --disable-doc --disable-debug --disable-shared --enable-static \
             --disable-avdevice --disable-avfilter --disable-swscale \
+            --extra-cflags="-I$dest/include" --extra-ldflags="-L$dest/lib" \
             --disable-everything --enable-demuxer=mov,matroska,mpegts,avi,aac,loas,ac3,eac3,dts,mp3,flac \
             --enable-parser=vp8,vp9,h264,hevc,av1,aac,mpeg4video,mpegvideo --enable-libdav1d --enable-bsf=extract_extradata \
             --enable-parser=aac_latm,ac3,dca,flac,mlp,mpegaudio,opus,vorbis \
-            --enable-decoder="$(sounds),speex,s302m" --enable-decoder=vp8,vp9,h264,hevc,libdav1d,mpeg4,mpeg2video
+            --enable-decoder="$(sounds),speex,s302m" --enable-decoder=vp8,vp9,h264,hevc,libdav1d,mpeg4,mpeg2video "$@"
         make -j"$jobs" DESTDIR="$dest" install
     )
     mkdir -p "$dest/notices"
@@ -86,8 +94,32 @@ if [ ! -d "$prefix" ]; then
     cp "$work/sources" clients/film/build.sh "$dest/notices/"
     if [ "$(uname)" = Darwin ]; then mv "$dest" "$prefix"; else mv -T "$dest" "$prefix"; fi
 fi
-cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra "$@" -pthread -I"$prefix/include" \
-    clients/film/helper.c "$prefix/lib/libavformat.a" "$prefix/lib/libavcodec.a" \
-    "$prefix/lib/libswresample.a" "$prefix/lib/libavutil.a" "$prefix/lib/libdav1d.a" -lm ${atomic:+"$atomic"} -o "$output"
+if [ "$(uname)" = Darwin ]; then
+    cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra "$@" -pthread -I"$prefix/include" \
+        clients/film/helper.c "$prefix/lib/libavformat.a" "$prefix/lib/libavcodec.a" \
+        "$prefix/lib/libswresample.a" "$prefix/lib/libavutil.a" "$prefix/lib/libdav1d.a" -lm -o "$output"
+else
+    va_cflags=$(pkg-config --cflags libva libva-drm libdrm)
+    cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra "$@" -pthread -I"$prefix/include" -c clients/film/helper.c -o "$work/helper.o"
+    # shellcheck disable=SC2086
+    cc -std=gnu11 -Wall -Wextra "$@" $va_cflags -c clients/film/va_shim.c -o "$work/va_shim.o"
+    # shellcheck disable=SC2086
+    cc -std=gnu11 -DCHECK_CHIP_EMBEDDED -Wall -Wextra "$@" -pthread -I"$prefix/include" $va_cflags -c clients/film/chip/check.c -o "$work/check.o"
+    cc -pthread "$@" "$work/helper.o" "$work/va_shim.o" "$work/check.o" \
+        "$prefix/lib/libavformat.a" "$prefix/lib/libavcodec.a" \
+        "$prefix/lib/libswresample.a" "$prefix/lib/libavutil.a" "$prefix/lib/libdav1d.a" \
+        -lm -latomic -o "$work/decoder"
+    if ldd "$work/decoder" 2>&1 | grep -Eq 'libva|libdrm'; then
+        echo "decoder unexpectedly links libva or libdrm:" >&2
+        ldd "$work/decoder" >&2
+        exit 1
+    fi
+    [ "$strip_out" = 0 ] || strip "$work/decoder"
+    mv -f "$work/decoder" "$output"
+    if [ "$output" = clients/native/.decoder.elf ]; then
+        hash=$(sha256sum "$output" | cut -d" " -f1)
+        printf '#define PEEBEE_DECODER_SHA256 "%s"\n' "$hash" > clients/native/.decoder_hash.h
+    fi
+fi
 mkdir -p build/film-notices
 cp "$prefix/notices/"* build/film-notices/

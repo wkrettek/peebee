@@ -139,8 +139,8 @@ const MEMORY = existsSync('/dev/shm') ? '/dev/shm' : tmpdir()
 let display = Number(process.env.E2E_DISPLAY ?? 80)
 class Native extends Client {
   static async open(url, home, own = false) {
-    const bin = process.env.PEEBEE_NATIVE ?? join(root, 'build/peebee-native')
-    if (!existsSync(bin)) throw Error(`no native client at ${bin}: build it first, or set PEEBEE_NATIVE`)
+    const bin = process.env.PEEBEE_CLIENT ?? process.env.PEEBEE_NATIVE ?? join(root, 'build/peebee-client')
+    if (!existsSync(bin)) throw Error(`no native client at ${bin}: build it first, or set PEEBEE_CLIENT`)
     const c = new Native(); c.dir = home; c.url = url; c.display = `:${display++}`; c.tree = join(MEMORY, `${basename(home)}.json`); rmSync(c.tree, { force: true })
     c.x = spawn('Xvfb', [c.display, '-screen', '0', '1920x1080x24', '-nolisten', 'tcp'], { stdio: 'ignore' })
     c.env = { ...process.env, DISPLAY: c.display, WAYLAND_DISPLAY: '', HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }

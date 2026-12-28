@@ -45,17 +45,14 @@ suite() {
 }
 [ -x build/peebee ] && suite peebee
 if [ "$what" = main ] || git diff --name-only "$changes" | grep -qE '^(clients/|e2e/client)'; then
-  # Our own Linux player. Its helper takes minutes to build, so it is kept until something in its folder changes.
-  helper="$tools/helper-$(git rev-parse --short=16 HEAD:clients/film)"
-  [ -x "$helper" ] || { step clients/film/build.sh; cp build/peebee-film "$helper" || bad=1; }
-  [ ! -x "$helper" ] || cp "$helper" build/peebee-film
+  # Our own Linux player. Its decoder is embedded in peebee-client by ./build.sh.
   step e2e/run.sh loans
   step e2e/run.sh film --for 60
   suite source
   suite sound
   suite player
   [ ! -d build/web ] || suite web
-  [ ! -x build/peebee-native ] || suite native
+  [ ! -x build/peebee-client ] || suite native
 fi
 echo "== $([ $bad = 0 ] && echo 'all passed' || echo 'NOT READY')"
 # Merges only the commit that was tested here. If someone has pushed since, GitHub refuses.

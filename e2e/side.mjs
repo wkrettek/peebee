@@ -14,7 +14,7 @@ import { Server, lookFor } from './server.mjs'
 assert.equal(TARGET, 'jellyfin', 'run it with e2e/run.sh side')
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), bin = process.env.PEEBEE ?? join(root, 'build/peebee'), ours = join(root, 'build/web'), theirs = join(dirname(process.env.JELLYFIN ?? ''), 'jellyfin-web')
-for (const f of [bin, ours, theirs, join(root, 'build/peebee-native')]) if (!existsSync(f)) throw Error(`${f} is missing: build the server and the clients, and run tools/setup.sh reference`)
+for (const f of [bin, ours, theirs, join(root, 'build/peebee-client')]) if (!existsSync(f)) throw Error(`${f} is missing: build the server and the clients, and run tools/setup.sh reference`)
 const ok = t => console.log(`✔ ${t}`), tmp = mkdtempSync(join(tmpdir(), 'side-')), running = new Set()
 /// Peebee as anyone would start it: nobody says which port.
 const peebee = async (dir, ...more) => {

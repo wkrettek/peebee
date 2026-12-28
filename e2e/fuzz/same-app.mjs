@@ -1,12 +1,11 @@
 // Whether two builds of our Linux app ask a server the same, down to the names, order and values of the heads. For what
 // must change nothing, such as a new protocol that is off. same.mjs does it for the server's answers.
 //   e2e/run.sh same-app OLD [NEW] [--rounds N] [--verbose]
-// OLD and NEW are peebee-native, and NEW is build/peebee-native if it isn't given. Both do the same evening at the same
+// OLD and NEW are peebee-client, and NEW is build/peebee-client if it isn't given. Both do the same evening at the same
 // server, N times in turns, each time as somebody new: signing in, a library, a film with jumps and a pause, one with
 // subtitles, a show's page, searching, closing and coming back, the settings with users and plugins, and signing out.
 // What depends on the moment is made alike first: IDs that are new each time, times, places in a film, and how often
 // something is asked, and how far a word is typed when the app first searches. A question that one of them asks and the other never does is a difference. So is any socket.
-// Needs build/peebee-film (clients/film/build.sh).
 import { copyFileSync, existsSync, mkdtempSync, rmSync, cpSync } from 'node:fs'
 import { createServer, request } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -17,9 +16,9 @@ const library = mkdtempSync(join(tmpdir(), 'same-app-library-')); cpSync(process
 const { PASS, readyServer, sleep } = await import('../lib.mjs'), { Person } = await import('../clients.mjs')
 
 const args = process.argv.slice(2).filter(a => a !== '--verbose'), verbose = process.argv.includes('--verbose'), at = args.indexOf('--rounds'), rounds = at < 0 ? 2 : +args.splice(at, 2)[1], build = join(import.meta.dirname, '../../build'), from = process.env.FROM ?? '.'
-const programs = [args[0], args[1] ?? join(build, 'peebee-native')].map(p => p && resolve(from, p))
-for (const p of [...programs, join(build, 'peebee-film')]) if (!p || !existsSync(p)) { console.error('say which programs: e2e/run.sh same-app OLD [NEW], and build peebee-film'); process.exit(2) }
-// The helper has to lie beside the app.
+const programs = [args[0], args[1] ?? join(build, 'peebee-client')].map(p => p && resolve(from, p))
+for (const p of programs) if (!p || !existsSync(p)) { console.error('say which programs: e2e/run.sh same-app OLD [NEW]'); process.exit(2) }
+// Compares peebee-client builds (pre-consolidation peebee-native builds with sidecar helpers are not supported).
 const copies = programs.map((p, i) => { const c = join(build, `same-app-${process.pid}-${i}`); copyFileSync(p, c); return c })
 
 const { server, admin } = await readyServer(), known = new Set([admin.userId])
@@ -43,7 +42,7 @@ await new Promise(r => line.listen(0, '127.0.0.1', r))
 
 let people = 0
 async function evening(program) {
-  process.env.PEEBEE_NATIVE = program; asked = new Map(); const name = `evening-${++people}`
+  process.env.PEEBEE_CLIENT = program; asked = new Map(); const name = `evening-${++people}`
   const { Id } = await admin.post('/Users/New', { Name: name, Password: PASS }).then(r => r.json ?? r); const policy = (await admin.get(`/Users/${Id}`)).json?.Policy
   if (policy) await admin.post(`/Users/${Id}/Policy`, { ...policy, IsAdministrator: true })
   const person = new Person(`http://127.0.0.1:${line.address().port}`), on = what => { step = what }

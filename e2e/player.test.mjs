@@ -41,7 +41,7 @@ before(async () => {
 after(async () => { eye?.close(); await person?.leave(); await door?.close(); await server?.close(); room?.close(); rmSync(dir, { recursive: true, force: true }) })
 
 /// It is our own player that plays, and not the one before it, which runs ffmpeg.
-const ours = () => { const children = execFileSync('ps', ['-o', 'comm=', '--ppid', `${app.proc.pid}`], { encoding: 'utf8' }); assert.match(children, /peebee-film/); assert.doesNotMatch(children, /ffmpeg/) }
+const ours = () => { const children = execFileSync('ps', ['-o', 'comm=', '--ppid', `${app.proc.pid}`], { encoding: 'utf8' }); assert.match(children, /peebee-decode/); assert.doesNotMatch(children, /ffmpeg/) }
 /// Goes from a film back to the list.
 const leave = async () => {
   // The paused player also has Play and Back. Wait for a button that belongs to the film's page.
@@ -185,7 +185,7 @@ test('APP-3493 the jump begins when the slider is pressed', { timeout: 40000 }, 
 })
 
 test('APP-4730 a film is got ready while its page is open', { timeout: 60000 }, async () => {
-  const helpers = () => { try { return execFileSync('pgrep', ['-c', '-P', `${app.proc.pid}`, 'peebee-film'], { encoding: 'utf8' }).trim() } catch { return '0' } }
+  const helpers = () => { try { return execFileSync('pgrep', ['-c', '-P', `${app.proc.pid}`, 'peebee-decode'], { encoding: 'utf8' }).trim() } catch { return '0' } }
   const id = Object.fromEntries((await api.movies()).Items.map(i => [i.Name, i.Id]))
   const back = async () => { await app.click('Back', 'button'); await app.see('Films', { role: 'heading' }) }, films = n => door.log.slice(n).filter(l => l.path.toLowerCase().includes(id.Lips))
   try {
@@ -384,7 +384,7 @@ test('APP-3518 a film that the server converts', { timeout: 90000 }, async () =>
   at = eye.presses[first + 1]
   await here('the second of two clicks', (x - b.x - 7) / (b.w - 14) * 320)
   // The film breaks here for good, as when the server made a piece anew while it was read. It is opened anew at its place.
-  const helper = () => { try { return +execFileSync('pgrep', ['-P', `${app.proc.pid}`, 'peebee-film']) } catch { return 0 } }, was = await app.position()
+  const helper = () => { try { return +execFileSync('pgrep', ['-P', `${app.proc.pid}`, 'peebee-decode']) } catch { return 0 } }, was = await app.position()
   for (let i = 0; i < 3; i++) { const p = await until('a helper', () => helper(), 5000); process.kill(p, 'SIGKILL'); await until('another helper', () => helper() && helper() !== p, 5000) }
   eye.seen.length = 0; await until('it plays on', () => shown().length > 36, 10000); const now = await app.position(); assert.ok(now >= was && now < was + 12, `${was} and then ${now}`)
   await leave()

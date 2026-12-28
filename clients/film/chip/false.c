@@ -1,12 +1,12 @@
 /* A false graphics driver for VA-API, for trying what happens with a bad one where there is no chip at all.
  *
  *   LD_PRELOAD=build/false_drv_video.so LIBVA_DRIVERS_PATH=build LIBVA_DRIVER_NAME=false FALSE_CHIP=right FALSE_RAW=FOLDER
- *   build/peebee-chip FOLDER /dev/null
+ *   build/peebee-client --check-chip FOLDER /dev/null
  *
  * It decodes nothing. FALSE_RAW holds the finished pictures of each film, one file for each kind and width, as NV12 or P010:
  * `h264-320.raw`. Their height is a multiple of 16, and what is below the picture is black. The first time through a film it hands them out in turns, and remembers which data belonged to which
  * picture, so that it has the right one after a jump too. With FALSE_KNOWN, a file, it remembers that for the next time, and
- * can begin anywhere in a film that peebee-chip went through once.
+ * can begin anywhere in a film that --check-chip went through once.
  *
  * FALSE_CHIP says what goes wrong: right, nostart, crashstart, hangstart, nothing (no kinds at all), notake (says it can, and
  * then doesn't), or one of these with the number of the picture at which it happens, counted from 0: lie:30 (one dot is wrong),

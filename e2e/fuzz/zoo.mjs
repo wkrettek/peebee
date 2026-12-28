@@ -8,8 +8,8 @@ import { parseArgs } from 'node:util'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-const root = join(import.meta.dirname, '../..'), helper = resolve(root, process.env.PEEBEE_FILM ?? 'build/peebee-film')
-if (!existsSync(helper)) throw Error(`missing helper ${helper}; run clients/film/build.sh first`)
+const root = join(import.meta.dirname, '../..'), helper = resolve(root, process.env.PEEBEE_DECODER ?? process.env.PEEBEE_FILM ?? 'build/peebee-client')
+if (!existsSync(helper)) throw Error(`missing helper ${helper}; run clients/build.sh native first`)
 const h = 'libx264', hevc = 'libx265 -preset ultrafast -x265-params pools=none:frame-threads=1:log-level=error'
 const hevcLayers = 'libx265 -pix_fmt yuv420p10le -x265-params pools=none:frame-threads=1:log-level=error:temporal-layers=2:keyint=25:b-adapt=0:bframes=4:open-gop=0'
 const av1 = 'libaom-av1 -cpu-used 8', vp9 = 'libvpx-vp9 -deadline realtime'

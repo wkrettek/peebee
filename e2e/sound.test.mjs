@@ -98,9 +98,9 @@ pcm.!default {
   })
 })
 
-// The helper gives the sound, and `clients/film/try/hear.c` plays the app's part. clients/film/build.sh makes the helper.
-const HELPER = join(import.meta.dirname, '../build/peebee-film')
-describe('the sound that comes out of a film', { concurrency: 2, skip: !existsSync(HELPER) && 'run clients/film/build.sh first' }, () => {
+// The helper gives the sound, and `clients/film/try/hear.c` plays the app's part. clients/build.sh native makes the helper.
+const HELPER = process.env.PEEBEE_DECODER ?? process.env.PEEBEE_FILM ?? join(import.meta.dirname, '../build/peebee-client')
+describe('the sound that comes out of a film', { concurrency: 2, skip: !existsSync(HELPER) && 'run clients/build.sh native first' }, () => {
   const films = mkdtempSync(join(tmpdir(), 'heard-')), at = n => join(films, n), ffmpeg = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...a], { maxBuffer: 1 << 30 })
   const PICTURE = ['-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=24:d=30'], SOUND = () => ['-f', 'f32le', '-ar', '48000', '-ac', '2', '-t', '30', '-i', at('chirps')], CODE = ['-c:v', 'libx264', '-preset', 'ultrafast', '-g', '96']
   const left = b => { const all = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); return Float32Array.from({ length: all.length / 2 }, (_, i) => all[2 * i]) }

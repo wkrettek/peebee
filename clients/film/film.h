@@ -9,7 +9,7 @@
  * discovery use run 0. GOAL increases run even across helper restarts.
  * Echo the originating run even when returning work after cancellation.
  *
- * The helper starts without arguments or environment. Descriptor 3 is the
+ * The helper starts with an empty environment. Descriptor 3 is the
  * socket, 4 the film's blocks (read-only), 5 the pictures, 6 the sound ring.
  * 0 to 2 are /dev/null and nothing else is open.
  *
@@ -42,8 +42,8 @@
 #error "film messages require little endian"
 #endif
 
-/* Inherited by peebee-film. Descriptors 0 to 2 are /dev/null. The app
- * starts the helper with an empty environment and no extra arguments. */
+/* Inherited by the decoder. Descriptors 0 to 2 are /dev/null. The app
+ * passes --chip only for hardware decoding on Linux. */
 enum { FILM_SOCKET_FD = 3, FILM_BLOCKS_FD = 4, FILM_PICTURES_FD = 5, FILM_SOUND_FD = 6 };
 enum { FILM_VERSION = 4, FILM_BYTES = 128, FILM_BLOCK_BYTES = 64 * 1024,
        FILM_LENT = 32, FILM_MAX_TRACKS = 64, FILM_MAX_WIDTH = 8192, FILM_MAX_HEIGHT = 4320,
