@@ -561,3 +561,54 @@ test "what is got ready for an episode has the sound that was chosen for its sho
     for d in a.take() { if d is .Ready { sound: which, .. } { sound = which } }
     assert sound == 2
 }
+
+/// Signed in, with two episodes of the show `s1`.
+fn two_episodes() -> App {
+    let a = signed_in()
+    a.host.voices = true
+    a.shelves.push(Shelf { key: "latest", items: [Item { id: "e1", title: "One", kind: "Episode", show: "s1" }, Item { id: "e2", title: "Two", kind: "Episode", show: "s1" }] })
+    a
+}
+
+test "a picture subtitle that was chosen for a show is drawn, marked as on, and can be turned off" {
+    let answer = r#"{"MediaSources":[{"Id":"x","SupportsDirectPlay":true,"TranscodingUrl":"/x.m3u8","MediaStreams":[{"Type":"Subtitle","Index":4,"Language":"eng","DisplayTitle":"Disc","DeliveryMethod":"Encode"},{"Type":"Subtitle","Index":5,"Language":"fre","DisplayTitle":"French","DeliveryUrl":"/f.vtt"}]}]}"#
+    for general in ["off", "fre", ""] {
+        let a = two_episodes()
+        a.likes.subtitles = general.clone()
+        a.likes.shows = [ShowTracks { show: "s1", subtitles: "eng", subtitles_name: "Disc" }]
+        let _ = a.take()
+        press(mut a, .Play { id: "e1", from: 0 })
+        let (id, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id, status: 200, body: answer.clone() })
+        let (again, _, _, _, body) = request(mut a)
+        assert body.contains("\"SubtitleStreamIndex\":4,")
+        a.hear(.Reply { id: again, status: 200, body: answer.replace("\"SupportsDirectPlay\":true", "\"DefaultSubtitleStreamIndex\":4") })
+        assert a.player.started && on_now(a) == "Disc"
+        let _ = a.take()
+        press(mut a, .Subtitle(.None))
+        assert on_now(a) == "" && a.show_tracks("e2").subtitles == "off" && a.likes.subtitles == general
+        assert a.take().any({ d => d is .Fetch { body, .. } && body.contains("\"SubtitleStreamIndex\":-1,") })
+    }
+}
+
+test "without a server, an episode that is here starts with what was chosen for its show" {
+    let source = r#"{"Id":"x","SupportsDirectPlay":true,"DefaultAudioStreamIndex":1,"MediaStreams":[{"Type":"Audio","Index":1,"IsDefault":true,"Language":"jpn","DisplayTitle":"Japanese"},{"Type":"Audio","Index":2,"Language":"eng","DisplayTitle":"Dub"},{"Type":"Subtitle","Index":4,"Language":"eng","DisplayTitle":"Disc","DeliveryMethod":"Encode"}]}"#
+    // Whether the app has noticed yet that the server is gone.
+    for known in [false, true] {
+        let a = two_episodes()
+        a.host.readies = true
+        a.known = known
+        a.bag = [Packed { id: "e1", folder: folder_of(a.me), film: "{}", source: source.clone(), whole: true }]
+        a.likes.shows = [ShowTracks { show: "s1", audio: "eng", audio_name: "Dub", subtitles: "eng", subtitles_name: "Disc" }]
+        let _ = a.take()
+        press(mut a, .Play { id: "e1", from: 0 })
+        assert a.player.started == !known
+        let id: u64 = 0
+        for w in a.waiting.clone() { if w.want is .Stream { id = w.id } }
+        a.hear(.Reply { id, status: 0, body: "" })
+        assert a.player.started && a.player.tongue == 2 && on_now(a) == ""
+        let sounds: Vec<i64> = []
+        for d in a.take() { if d is .Play { sound, .. } { sounds.push(sound) } }
+        assert sounds == [2]
+    }
+}
