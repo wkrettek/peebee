@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { createServer, request } from 'node:http'
 import { createServer as createTcp } from 'node:net'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -216,7 +216,18 @@ scenario('APP-2860 a page goes on by itself when the server is back', async () =
   door.lost = true; await app.click('Movies', 'button'); await app.see('Server error (502)'); await goes('Server error (502)')
 })
 scenario('APP-5 the client remembers you', async () => {
-  await home(); app = await person.reopen()
+  await home()
+  // Chromium writes localStorage asynchronously. Keep the browser alive while the app tab closes.
+  const storage = join(person.home, 'profile/Default/Local Storage/leveldb')
+  if (CLIENT === 'web' && existsSync(storage)) {
+    await app.ctx.newPage()
+    const start = Date.now()
+    await app.page.close()
+    await until('Chromium to write the sign-in to disk', () => readdirSync(storage).some(file =>
+      file.endsWith('.log') && readFileSync(join(storage, file)).includes('peebee.saved')), 10000, 20)
+    console.log(`APP-5 Chromium sign-in on disk after ${Date.now() - start} ms`)
+  }
+  app = await person.reopen()
   await app.see('Movies', { role: 'button' }); assert.equal(await app.find('Password'), undefined)
 })
 scenario('APP-6 signing out is complete', async () => {

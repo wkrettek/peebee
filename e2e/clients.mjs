@@ -50,7 +50,7 @@ class Web extends Client {
     const how = BROWSER === 'firefox'
       // Tests may write to the clipboard, as another program would.
       ? { firefoxUserPrefs: { 'dom.events.testing.asyncClipboard': true } }
-      : { channel: process.env.CHROME_CHANNEL ?? 'chrome', args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', '--enable-aggressive-domstorage-flushing'], permissions: ['clipboard-read', 'clipboard-write'] }
+      : { channel: process.env.CHROME_CHANNEL ?? 'chrome', args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'], permissions: ['clipboard-read', 'clipboard-write'] }
     c.ctx = await browser.launchPersistentContext(join(home, 'profile'), { headless: true, viewport: SIZE, ...how })
     c.page = c.ctx.pages()[0] ?? await c.ctx.newPage()
     c.errors = []; c.page.on('pageerror', e => c.errors.push(e.message))
@@ -131,12 +131,9 @@ class Web extends Client {
     return { kind: links.map(([rel]) => rel), icons }
   }
   async check() { if (this.errors.length) throw Error(`the page reported: ${this.errors.join('; ')}`) }
-  async close({ reopening = false } = {}) {
-    try {
-      await this.page.close()
-      // sleep: Chromium can batch localStorage writes for 1 s even with aggressive flushing.
-      if (reopening && BROWSER === 'chromium') await sleep(1250)
-    } finally { await this.ctx.close() }
+  async close() {
+    // Let the tab finish closing before shutting down its persistent profile.
+    try { await this.page.close() } finally { await this.ctx.close() }
   }
 }
 
@@ -220,6 +217,6 @@ export class Person {
   constructor(url) { this.url = url; this.home = mkdtempSync(join(tmpdir(), `${CLIENT}-`)) }
   /// `own` leaves the size of the window to the client.
   async open(own) { this.app = await (CLIENT === 'web' ? Web : Native).open(this.url, this.home, own); return this.app }
-  async reopen(own) { await this.app.close({ reopening: true }); return this.open(own) }
+  async reopen(own) { await this.app.close(); return this.open(own) }
   async leave() { await this.app?.close().catch(() => {}); rmSync(this.home, { recursive: true, force: true }); if (this.app?.tree) rmSync(this.app.tree, { force: true }) }
 }
