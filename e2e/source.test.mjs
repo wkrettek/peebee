@@ -94,6 +94,12 @@ describe('the film\'s bytes', { concurrency: false }, () => {
       const first = read('--jumps 1 --to 1'); assert.ok(first < 32, `${sound}: ${first} blocks before the first picture`); read('--jumps 60 --seed 3')
     }
   })
+  test('APP-3520 the fonts in a film are left where they are', async () => {
+    const fonts = join(dir, 'fonts.ttf'), f = join(dir, 'fonts.mkv'), size = 60_000_000; writeFileSync(fonts, Buffer.alloc(size, 7))
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', mkv, '-attach', fonts, '-metadata:s:t', 'mimetype=application/x-truetype-font', '-c', 'copy', f]); timed(f)
+    // What lies in the line's buffers when the player turns away was given too.
+    await through(f, async door => { right(await jumps(f, `${door.url}/film`, '--jumps 1 --to 37900000 --seed 1')); const given = door.log.reduce((sum, l) => sum + l.given, 0); assert.ok(given < size / 2, `${given} bytes for one jump`) })
+  })
   test('APP-3517 a recording that is still going on', { timeout: 30000 }, async () => {
     const all = readFileSync(film('all.ts', '3M')), at = join(dir, 'grows.ts'), piece = 188 * 200; let n = Math.floor(all.length / 376) * 188; writeFileSync(at, all.subarray(0, n)); timed(at)
     // It gets another date with each piece, from the moment when the player knows how long it is.

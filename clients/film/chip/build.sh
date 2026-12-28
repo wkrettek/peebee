@@ -13,7 +13,7 @@ tools=$(cd "$tools" && pwd)
 v=$(sed -n 's/^v=//p' clients/film/build.sh)
 plain="$tools/film-$v-$(uname -m)-$(sha256sum clients/film/build.sh | cut -c1-16)"
 # What the plain helper can read and hear, this one can too.
-eval "$(grep '^sounds()' clients/film/build.sh)"
+eval "$(grep -E '^(sounds|no_fonts)\(\)' clients/film/build.sh)"
 same=$(sed -n '/--disable-everything/,/[^\\]$/p' clients/film/build.sh | tr -d '\\\n')
 prefix="$tools/film-chip-$v-$(uname -m)-$(cat clients/film/build.sh clients/film/chip/build.sh | sha256sum | cut -c1-16)"
 if [ ! -d "$prefix" ]; then
@@ -22,6 +22,7 @@ if [ ! -d "$prefix" ]; then
     tar -xf "$tools/dl/ffmpeg-$v.tar.xz" -C "$work"
     (
         cd "$work/ffmpeg-$v"
+        no_fonts
         eval "set -- $same"
         PKG_CONFIG_PATH="$plain/lib/pkgconfig" ./configure --prefix=/ --disable-autodetect --disable-network --disable-protocols \
             --disable-programs --disable-doc --disable-debug --disable-shared --enable-static \
