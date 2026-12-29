@@ -261,7 +261,13 @@ if (CLIENT === 'native') {
   const other = async (port, name = 'den') => { const s = createServer((q, r) => { s.heard.push({ url: q.url, headers: JSON.stringify(q.headers) }); r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ Id: 'b'.repeat(32), ServerName: name, Version: '12.4.0', ProductName: 'Jellyfin Server' })) }); s.heard = []; await new Promise(r => s.listen(port, '127.0.0.1', r)); const it = { heard: s.heard, close: () => { s.closeAllConnections(); return new Promise(r => s.close(r)) } }; open.push(it); return it }
   const shut = async d => { open.splice(open.indexOf(d), 1); await d.close() }
   // They need the ports for themselves.
-  const alone = f => async () => { if (!await free()) return console.log('# left out: a server is running here'); try { await f() } finally { for (const d of open.splice(0)) await d.close() } }
+  const alone = f => async () => {
+    if (!await free()) {
+      if (process.env.GITHUB_ACTIONS === 'true') throw Error('server discovery needs ports 8096–8105')
+      return console.log('# left out: a server is running here')
+    }
+    try { await f() } finally { for (const d of open.splice(0)) await d.close() }
+  }
 
   scenario('APP-4790 no Vulkan driver', async () => {
     const none = { VK_ICD_FILENAMES: '/nowhere', VK_DRIVER_FILES: '/nowhere' }, r = spawnSync(process.env.PEEBEE_CLIENT ?? process.env.PEEBEE_NATIVE ?? new URL('../build/peebee-client', import.meta.url).pathname, [], { env: { ...app.env, ...none }, encoding: 'utf8', timeout: 10000 })
@@ -2213,6 +2219,8 @@ scenario('APP-12203 a very large library', async () => {
     door.first = null
     app = await person.reopen(); await app.see('Movies', { role: 'button' })
     await until('another request on the first connection', () => door.first?.length > 1, 5000)
+    assert.equal(door.first[0], '/System/Info/Public')
+    assert.ok(['/UserViews', '/Peebee/Report', '/UserItems/Resume', '/Shows/NextUp', '/Items/Latest', '/Items'].includes(door.first[1]), door.first.join(', '))
   }
 })
 scenario('APP-12204 posters are kept for the next start', async () => {
