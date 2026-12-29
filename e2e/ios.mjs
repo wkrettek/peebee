@@ -1,6 +1,6 @@
 // Runs the iPhone tests in a simulator against our server. On a Mac, after clients/build.sh ios:
 //   node e2e/ios.mjs SIMULATOR_ID [RESULT_FOLDER]
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
@@ -8,8 +8,19 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openDoor } from './door.mjs'
-import { MEDIA, PASS, USER, probe, readyServer, until } from './lib.mjs'
-const [phone, out = '/tmp/peebee-ios'] = process.argv.slice(2), ios = join(dirname(fileURLToPath(import.meta.url)), '../clients/ios')
+import { prepare, run } from './ios-simulator.mjs'
+
+const root = dirname(dirname(fileURLToPath(import.meta.url))), ios = join(root, 'clients/ios')
+const project = ['-project', 'Peebee.xcodeproj', '-scheme', 'Peebee', '-derivedDataPath', 'build', 'CODE_SIGN_IDENTITY=-']
+const [first, ...args] = process.argv.slice(2)
+const local = first === '--local'
+const { phone, only } = local ? await prepare(root, project, args) : { phone: first }
+const test = local ? ['test-without-building', '-parallel-testing-enabled', 'NO'] : ['test']
+if (only) test.push(`-only-testing:PeebeeTests/${only}`)
+const out = (local ? undefined : args[0]) ?? join(mkdtempSync(join(tmpdir(), 'peebee-results-')), 'ios')
+console.log(`Results: ${out}.xcresult`)
+if (local) process.env.MEDIA ??= join(root, 'build/media')
+const { MEDIA, PASS, USER, probe, readyServer, until } = await import('./lib.mjs')
 // Simulator can send sound to the Mac's speakers. Keep the shared fixtures intact.
 const media = mkdtempSync(join(tmpdir(), 'peebee-ios-'))
 process.on('exit', () => rmSync(media, { recursive: true, force: true }))
@@ -56,14 +67,15 @@ const hold = createServer(async (request, response) => {
 })
 hold.listen(0, '127.0.0.1')
 await once(hold, 'listening')
-rmSync(`${out}.xcresult`, { recursive: true, force: true })
 // Signed for this Mac only: without any signature, iOS keeps the Keychain from the app.
 // What starts with TEST_RUNNER_ reaches the test without it.
 try {
-  const r = spawn('xcodebuild', ['test', '-project', 'Peebee.xcodeproj', '-scheme', 'Peebee', '-destination', `id=${phone}`, '-derivedDataPath', 'build', '-resultBundlePath', `${out}.xcresult`, 'CODE_SIGN_IDENTITY=-'],
-    { cwd: ios, stdio: 'inherit', env: { ...process.env, TEST_RUNNER_PEEBEE_SERVER: door.url, TEST_RUNNER_PEEBEE_SIZE: String(clip.length), TEST_RUNNER_PEEBEE_HOLD: `http://127.0.0.1:${hold.address().port}`, TEST_RUNNER_PEEBEE_USER: USER, TEST_RUNNER_PEEBEE_PASS: PASS } })
-  const [status] = await once(r, 'exit')
-  process.exitCode = status ?? 1
+  await run('xcodebuild', [...test, ...project, '-destination', `id=${phone}`, '-resultBundlePath', `${out}.xcresult`],
+    { cwd: ios, env: { ...process.env, TEST_RUNNER_PEEBEE_SERVER: door.url, TEST_RUNNER_PEEBEE_SIZE: String(clip.length), TEST_RUNNER_PEEBEE_HOLD: `http://127.0.0.1:${hold.address().port}`, TEST_RUNNER_PEEBEE_USER: USER, TEST_RUNNER_PEEBEE_PASS: PASS } })
+  if (only) {
+    const summary = await run('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', `${out}.xcresult`], { capture: true })
+    if (!JSON.parse(summary).totalTestCount) throw Error(`No tests matched ${only}`)
+  }
 } finally {
   hold.close()
   await door.close()

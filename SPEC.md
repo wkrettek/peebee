@@ -1191,6 +1191,12 @@ Each test film is one flat colour, so a screenshot proves which film is on scree
 The iOS simulator uses a separate copy of the test library. Before launching, check that every film
 and episode has video and no audio. Serve the same silent file in the cache tests.
 
+On a Mac, run `tools/setup.sh ios`, source `~/.peebee/env`, then run `e2e/run.sh ios` with Xcode,
+Node and FFmpeg available. Use `--only SubtitleTests` for one class or `--device "iPhone 16"` for
+a model. The runner keeps its own simulators booted and resets their keychain and app between runs.
+It builds and boots one at a time. Two worktrees can test at once by default (`PEEBEE_IOS_WORKERS`).
+Use `--exclusive` for timings. It waits for other local iOS runs and blocks new ones until it finishes.
+
 `--a11y-file` only writes the names, roles, values and positions of controls. It can't control the
 client, and never includes a password.
 

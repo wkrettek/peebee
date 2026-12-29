@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the clients into ../build: clients/build.sh [web] [native] [mac] [ios]
+# Builds the clients into ../build: clients/build.sh [web] [native] [mac] [ios | ios-sim]
 set -eu
 cd "$(dirname "$0")"
 [ -f pkg/.commit ] || { echo 'clients: run tools/setup.sh clients first' >&2; exit 1; }
@@ -76,10 +76,14 @@ for what in "$@"; do
       # The app's letters. It finds them here, beside itself or one folder up.
       mkdir -p "$out/share/peebee/font"; cp font/*.ttf font/fonts.conf font/OFL.txt "$out/share/peebee/font/" ;;
     # Needs a Mac with Xcode and XcodeGen. Then open ios/Peebee.xcodeproj to run it.
-    ios)
+    ios|ios-sim)
       for one in iphoneos:ios-arm64 iphonesimulator:ios-sim-arm64; do
-        mkdir -p "ios/lib/${one%:*}"
-        blood build peebee.ios --emit staticlib --target "${one#*:}" --emit-header "ios/lib/${one%:*}/BloodApp.h" -o "ios/lib/${one%:*}/libpeebee.a"
+        if [ "$what" = ios-sim ] && [ "${one%:*}" = iphoneos ]; then continue; fi
+        lib="ios/lib/${one%:*}"
+        mkdir -p "$lib/new"
+        blood build peebee.ios --emit staticlib --target "${one#*:}" --emit-header "$lib/new/BloodApp.h" -o "$lib/new/libpeebee.a"
+        # Keep the bridging header's timestamp when its contents haven't changed.
+        install -C -m 644 "$lib/new/BloodApp.h" "$lib/new/libpeebee.a" "$lib/"
       done
       (cd ios && xcodegen generate) ;;
     *) echo "clients: unknown part $what" >&2; exit 2 ;;

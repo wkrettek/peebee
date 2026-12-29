@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs the end-to-end tests.
 #   e2e/run.sh spec                      SPEC.md and the tests agree
+#   e2e/run.sh ios [--device "iPhone 16"] [--only SubtitleTests] [--exclusive]   on a Mac after tools/setup.sh ios
 #   e2e/run.sh peebee [ID ...]         our server
 #   e2e/run.sh jellyfin                  real Jellyfin, only for tests that changed since it passed them
 #   e2e/run.sh jellyfin ID ...|--all|--list    these, all of them, or just say which changed
@@ -50,6 +51,7 @@ run() { # FILE
   if [ -n "$pattern" ]; then node --test --test-reporter=spec --test-name-pattern="\\b($pattern)\\b" "$1"; else node --test --test-reporter=spec "$1"; fi
 }
 case "$what" in
+  ios) exec node ios.mjs --local "$@" ;;
   spec) node check-spec.mjs && ../tools/version.sh >/dev/null ;;
   compare) node fuzz/compare.mjs "$@" ;;
   line) node fuzz/line.mjs "$@" ;;
