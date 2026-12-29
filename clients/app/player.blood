@@ -1565,7 +1565,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             v.decorative()
             if !p.failed && !(a.host.overlays && a.host.under) { v.spacer("footer", .Fill, .Fixed(a.controls_height(v.width()))) }
         }
-        let floating = !p.offering() && (!shown || !p.failed && p.choosing == .Nothing && p.looked_at().is_none() && a.note.is_empty() && (a.host.overlays || p.change.is_none()) && !p.waiting)
+        let floating = !p.offering() && (!shown || !p.failed && p.choosing == .Nothing && a.note.is_empty() && (a.host.overlays || p.change.is_none()) && !p.waiting)
         v.col("over", ui.Box { h: .Fill }) { mut v =>
             v.col("above", ui.Box { style: bar(a, opacity, true, mut v) }) { mut v => player_top(a, mut v) }
             v.stack("between", ui.Box { h: .Fill }) { mut v =>
@@ -1656,7 +1656,10 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
         if !p.failed { note(a, t, mut v) }
         // A preview grows upwards from just above the captions without displacing them.
         v.col("peek", ui.Box { h: .Fixed(0.0), justify: .End }) { mut v =>
-            if p.looked_at() is .Some(at) && shown && !p.failed && p.length > 0.0 && p.choosing == .Nothing { preview(a, at, mut v) }
+            if (!floating || p.line.is_empty()) && p.looked_at() is .Some(at) && shown && !p.failed && p.length > 0.0 && p.choosing == .Nothing {
+                let reserved = if captions { p.caption_height(v.width(), v.height(), compact) * p.line.split("\n").len().to_f32() } else { 0.0 }
+                preview(a, at, std.num.max(44.0, v.height() - 128.0 - reserved - a.controls_height(v.width())), mut v)
+            }
         }
         if !p.failed && p.choosing is .Sound | .Subtitles | .Speed | .Quality {
             player_menu(a, captions, upper, mut v)
@@ -1695,11 +1698,19 @@ fn floating_captions(a: App, top: f32, space: f32, mut v: ui.View<Msg>) {
     }
     size = std.num.min(size, std.num.max(1.0, (space / rows.len().to_f32() - 8.0).floor() / 1.25))
     caption_rows(a, mut v, rows, 0, upper, true, size)
+    let free = space - rows.len().to_f32() * ((size * 1.25).ceil() + 8.0)
     if p.video_aspect > 0.0 && v.height() > v.width() && upper == 0 {
         let below = (v.height() + v.width() / p.video_aspect) * 0.5 + 8.0 - top
-        let room = space - rows.len().to_f32() * ((size * 1.25).ceil() + 8.0)
-        v.spacer("below-picture", .Fill, .Fixed(std.num.max(0.0, std.num.min(below, room))))
+        free = std.num.max(0.0, std.num.min(below, free))
+        v.spacer("below-picture", .Fill, .Fixed(free))
     } else { v.space() }
+    if p.looked_at() is .Some(at) && a.controls_shown() && p.length > 0.0 && free >= 36.0 {
+        v.col("peek", ui.Box { h: .Fixed(0.0), justify: .End }) { mut v =>
+            // Leave 24 points for the time, 4 below the picture and 12 above the dialogue.
+            preview(a, at, free - 40.0, mut v)
+            v.spacer("gap", .Fill, .Fixed(12.0))
+        }
+    }
     caption_rows(a, mut v, rows, upper, rows.len(), false, size)
 }
 
@@ -2018,7 +2029,7 @@ const TIME_ROOM: f32 = 120.0
 
 /// What the film shows at `at`, and the time there, over that place on the slider. Until there is a picture it
 /// is the time alone.
-fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
+fn preview(a: App, at: f64, high: f32, mut v: ui.View<Msg>) {
     let p = a.player.previews
     let room = a.player_room(v.width())
     // The middle of the thumb, from where this row starts.
@@ -2027,10 +2038,7 @@ fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let middle = from + (room - 2.0 * from) * part
     let n = p.number(at)
     let each = p.across * p.down
-    let picture = if p.count > 0 { p.picture(n / each) } else { Option<u32>.None }
-    // On a short phone reserve room for the title, controls, time stamp and any captions.
-    let captions = if a.player.line.is_empty() { 0.0 } else { a.player.caption_height(v.width(), v.height(), v.height() < SHORT_PLAYER) * a.player.line.split("\n").len().to_f32() }
-    let high = std.num.max(44.0, v.height() - 128.0 - captions - a.controls_height(v.width()))
+    let picture = if p.count > 0 && high >= 44.0 { p.picture(n / each) } else { Option<u32>.None }
     let w = if picture is .Some(_) {
         let fit = high * p.w.to_f32() / std.num.max(p.h.to_f32(), 1.0)
         std.num.min(std.num.min(PREVIEW, p.w.to_f32()), std.num.min(fit, room))

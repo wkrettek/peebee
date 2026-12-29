@@ -1418,6 +1418,10 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
       await app.gone('Smaller subtitles')
       const lower = await app.see('Down here, too')
       assert.ok(lower.y + lower.h <= (await app.see('Position')).y)
+      const paused = await app.position()
+      await app.key('right')
+      await until('a skip with captions', async () => (await app.position()) > paused, 5000)
+      near((await app.see('Down here, too')).y, lower.y, 1, 'dialogue during a skip')
       await app.resize(width, height)
       await app.click('Subtitles', 'button')
     }
