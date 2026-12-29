@@ -97,7 +97,7 @@ final class PeebeeTests: XCTestCase {
         XCTAssertEqual(heading(), stopped, accuracy: 2)
     }
 
-    // APP-56: the same short drag settles differently after a hold and a flick.
+    // APP-56: hold, slow release just before halfway, then flick to the next poster.
     private func checkCarousel() {
         let top = thing("Recently added").frame.maxY
         let bottom = thing("Everything").frame.minY
@@ -110,10 +110,10 @@ final class PeebeeTests: XCTestCase {
         let next = thing(cards[1].label)
         let second = next.frame
         let start = next.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let end = start.withOffset(CGVector(dx: (first.minX - second.minX) * 0.4, dy: 6))
-        for hold in [0.2, 0.0] {
-            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: hold)
-            let target = hold > 0 ? second : first
+        let pitch = second.minX - first.minX
+        func swipe(_ distance: CGFloat, speed: XCUIGestureVelocity, hold: Double = 0, target: CGRect) {
+            let end = start.withOffset(CGVector(dx: -distance, dy: 6))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: speed, thenHoldForDuration: hold)
             let aligned = NSPredicate { _, _ in
                 let frame = next.frame
                 return abs(frame.minX - target.minX) < 1 && abs(frame.maxX - target.maxX) < 1
@@ -121,6 +121,9 @@ final class PeebeeTests: XCTestCase {
             wait(for: [XCTNSPredicateExpectation(predicate: aligned, object: next)], timeout: 3)
             XCTAssertEqual(next.frame.minY, first.minY, accuracy: 1)
         }
+        swipe(pitch * 0.4, speed: .fast, hold: 0.2, target: second)
+        swipe(pitch * 0.5 - 3, speed: XCUIGestureVelocity(rawValue: 60), target: second)
+        swipe(pitch * 0.4, speed: .fast, target: first)
     }
 
     // The last keyboard-sized frame can stretch even while UIKit reports normal hit targets.

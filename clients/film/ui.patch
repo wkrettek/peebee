@@ -429,13 +429,14 @@ diff -ru a/package.blood b/package.blood
 -    _input.autocapitalizationType = UITextAutocapitalizationTypeSentences;
 +    _input.autocapitalizationType = UITextAutocapitalizationTypeNone;
      _input.returnKeyType = UIReturnKeyDone;
-@@ -241,4 +249,5 @@
+@@ -241,4 +249,6 @@
      (void)notification;
++    if (_finger) [self point:UI_EV_BLUR at:_origin];
      _finger = nil;
 +    _glide = (Glide){0};
      _controlDrag = NO;
      _dragging = NO;
-@@ -260,10 +269,15 @@
+@@ -260,10 +270,15 @@
      if (_suspended || !self.window || size.width < 1 || size.height < 1 || scale <= 0) return;
      if (_handle && _renderer && CGSizeEqualToSize(_size, size) && _scale == scale) return;
 +    // Keyboard changes can lay out the view inside a frame, when send: cannot accept Resize.
@@ -453,7 +454,7 @@ diff -ru a/package.blood b/package.blood
 +        _handle = peebee_open ? peebee_open() : 0;
          if (!_handle) { NSLog(@"Cannot open Blood snapshot: %s", blood_last_trap_msg()); return; }
      }
-@@ -276,9 +290,16 @@
+@@ -276,9 +291,16 @@
      _size = size;
      _scale = scale;
 +    _resizing = YES;
@@ -471,7 +472,7 @@ diff -ru a/package.blood b/package.blood
 +    }
      [self send:_retry ? Resize : Tick mods:0 a:fixed(_size.width) b:fixed(_size.height) text:nil];
  }
-@@ -358,6 +379,9 @@
+@@ -358,6 +380,9 @@
      if ([active objectForKey:key] == self) [active removeObjectForKey:key];
 +    if (peebee_stepped && !blood_last_trap_code()) peebee_stepped(requests & 64, requests & 128, _input, _field ? _elements[@(_field)] : nil);
      _inFlight = NO;
@@ -482,7 +483,7 @@ diff -ru a/package.blood b/package.blood
 +    _link.paused = !_retry && !_glide.coasting && !(requests & WantsFrame);
      if (kind == Down && _finger) _controlDrag = (requests & Dragging) != 0;
      else if (!_finger) _controlDrag = NO;
-@@ -390,6 +414,7 @@
+@@ -390,6 +415,7 @@
      _finger = touches.anyObject;
      _origin = _previous = [_finger locationInView:self];
 -    _dragging = _controlDrag = NO;
@@ -492,7 +493,7 @@ diff -ru a/package.blood b/package.blood
 +    [self point:_stopping ? Move : Down at:_origin];
  }
  - (void)track:(UITouch *)touch {
-@@ -404,9 +429,14 @@
+@@ -404,9 +430,14 @@
      if (!_dragging && hypot(p.x - _origin.x, p.y - _origin.y) > 7) {
          _dragging = YES;
 -        [self point:UI_EV_BLUR at:_origin];
@@ -509,7 +510,7 @@ diff -ru a/package.blood b/package.blood
 +        else [self send:Scroll mods:0 a:0 b:fixed(delta) text:nil];
          _previous = p;
      }
-@@ -422,8 +452,15 @@
+@@ -422,8 +453,15 @@
      [self track:touch];
      BOOL wasDragging = _dragging;
 +    if (wasDragging) {
@@ -526,13 +527,13 @@ diff -ru a/package.blood b/package.blood
 +    if (!wasDragging) [self point:_stopping ? UI_EV_BLUR : Up at:[touch locationInView:self]];
      else [self syncKeyboard:NO];
  }
-@@ -432,4 +469,5 @@
+@@ -432,4 +470,5 @@
      if (!_finger || (touches && ![touches containsObject:_finger])) return;
      _finger = nil;
 +    _glide = (Glide){0};
      _controlDrag = NO;
      _dragging = NO;
-@@ -506,3 +544,3 @@
+@@ -506,3 +545,3 @@
      ]];
  }
 -@end

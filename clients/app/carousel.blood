@@ -71,14 +71,13 @@ pub fn App.drag_row(mut a: App, distance: f32) {
 pub fn App.release_row(mut a: App, velocity: f32, now: u64, reduced: bool) {
     let .Some(p) = a.pan else { return }
     if p.released != 0 { return }
-    let speed = -velocity / p.pitch
-    // Project a short flick, but never skip past a card the finger hasn't reached.
-    let projected = p.position + std.num.clamp(speed * 0.16, -0.7, 0.7)
-    let nearest = (projected + 0.5).floor()
-    let card = std.num.clamp(nearest, std.num.min(p.from, p.position).floor(), std.num.max(p.from, p.position).ceil())
+    // A short flick works the same on a wide thumbnail as on a narrow poster.
+    let card = if velocity.abs() < 300.0 { (p.position + 0.5).floor() }
+        else if velocity < 0.0 { p.position.ceil() } else { p.position.floor() }
     p.target = std.num.clamp(card, p.first.to_f32(), p.last.to_f32()).to_u64()
     let delta = p.target.to_f32() - p.position
     // Limit the release speed near the destination so the spring cannot overshoot.
+    let speed = -velocity / p.pitch
     p.speed = if delta == 0.0 { 0.0 } else { delta * std.num.clamp(speed / delta, 0.0, 16.0) }
     p.from = p.position
     p.released = now
