@@ -701,6 +701,8 @@ test "a show keeps the sound and the subtitles that were chosen for it, by name,
     let a = signed_in()
     a.host.voices = true
     a.shelves.push(Shelf { key: "latest", items: [Item { id: "e1", title: "One", kind: "Episode", show: "s1" }, Item { id: "e2", title: "Two", kind: "Episode", show: "s1" }, Item { id: "o1", title: "Other", kind: "Episode", show: "s2" }] })
+    let card = screen_key("home").child("episode")
+    a.focus = card
     let _ = a.take()
     press(mut a, .Play { id: "e1", from: 0 })
     let (id, _, _, _, _) = request(mut a)
@@ -710,12 +712,16 @@ test "a show keeps the sound and the subtitles that were chosen for it, by name,
     assert a.player.tongue == 3
     press(mut a, .Subtitle(.Some(1)))
     assert on_now(a) == "Full" && a.likes.subtitles == ""
+    let depth = a.behind.len()
+    press(mut a, .CaptionSize(150))
     press(mut a, .CaptionSize(175))
+    assert a.behind.len() == depth
     let kept = ""
     for d in a.take() { if d is .Keep { text } { kept = text.clone() } }
     // After closing the app too.
     a.likes = likes_in(kept)
     press(mut a, .Back)
+    assert a.focus == card
     let _ = a.take()
     press(mut a, .Play { id: "e2", from: 0 })
     let (next, _, _, _, _) = request(mut a)
