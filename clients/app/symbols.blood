@@ -195,7 +195,7 @@ fn player_hint(a: App, sign: Sign, mut v: ui.View<Msg>) {
 fn App.system_player(a: App) -> bool { a.host.overlays && a.host.under && !a.player.song && a.player.started && !a.player.failed }
 
 /// Reserve space for the signs on the right before breaking a long title at a word.
-fn player_top(a: App, mut v: ui.View<Msg>) {
+fn player_top(a: App, status: bool, mut v: ui.View<Msg>) {
     let p = a.player
     let tells = a.reports() && !p.failed
     let gap: f32 = 6.0
@@ -205,12 +205,12 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
     let font = ui.Font.sized(if v.width() < NARROW { 16.0 } else { 20.0 }, ui.FACE_SEMIBOLD)
     let offer = p.offering() && offer_in_bar(v.width(), v.height())
     let captions = a.captions_in_bar(v.width(), v.height())
-    let lines: Vec<str> = if offer || captions { [] } else { wrap(mut v, p.title, font, room, 2) }
+    let lines: Vec<str> = if status || offer || captions { [] } else { wrap(mut v, p.title, font, room, 2) }
     v.row("top", ui.Box { align: .Center, gap }) { mut v =>
         v.key(.Escape, ui.Mods {}, if a.full && p.choosing == .Nothing { Msg.FullScreen } else { Msg.Back })
         player_button(a, mut v, "back", Sign { name: "Back", mark: RETURN }, .Back)
         v.col("title", ui.Box { w: .Fill, align: if offer || captions { .Center } else { .Start } }) { mut v =>
-            if offer || captions || lines.len() > 1 {
+            if status || offer || captions || lines.len() > 1 {
                 v.text_box("whole", p.title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
                 v.describe(0, HEADING)
             }
