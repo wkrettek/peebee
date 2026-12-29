@@ -15,19 +15,38 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  changes:
+  # Select suites in both jobs so package downloads and compilation can start together.
+  packages:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    outputs:
+    outputs: &selection
       code: ${{ steps.which.outputs.code }}
       matrix: ${{ steps.which.outputs.matrix }}
     steps:
       # This repository has SHA-256 object names. Checkout before 6.0.3 can't fetch them.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 2 } # a pull request's first parent is main
-      - id: which
+      - &route
+        id: which
         shell: bash
         run: node tools/ci.mjs | tee -a "$GITHUB_OUTPUT"
+      - id: inputs
+        if: steps.which.outputs.code == 'true'
+        run: echo "debs=test-debs-$ImageVersion-$(date -u +%G-%V)-${{ hashFiles('tools/setup.sh') }}" >> "$GITHUB_OUTPUT"
+      - id: debs
+        if: steps.which.outputs.code == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &packages { path: "${{ runner.temp }}/packages/*.deb", key: "${{ steps.inputs.outputs.debs }}" }
+      - if: steps.which.outputs.code == 'true' && steps.debs.outputs.cache-hit != 'true'
+        run: tools/setup.sh
+        env: { PEEBEE_CI: packages }
+      - if: steps.which.outputs.code == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: packages, path: "${{ runner.temp }}/packages/*.deb", compression-level: 0, retention-days: 1, if-no-files-found: error }
+      - if: github.event_name == 'push' && steps.debs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *packages
 
   # Always, also if only words changed.
   spec:
@@ -43,36 +62,37 @@ jobs:
         run: e2e/run.sh jellyfin --list || { echo 'Run e2e/run.sh jellyfin on your machine, and commit e2e/jellyfin-passed.'; exit 1; }
 
   build:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs: *selection
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
+      - *checkout
+      - *route
       # A test-only change can reuse a build that passed lint and unit tests on the same runner image.
       - id: inputs
+        if: steps.which.outputs.code == 'true'
         shell: bash
         run: |
           digest=$(git ls-files -s -z -- . ':!e2e' ':!docs' | sha256sum | cut -d' ' -f1)
           echo "key=verified-$ImageVersion-$digest" >> "$GITHUB_OUTPUT"
           echo "debs=build-debs-$ImageVersion-$(date -u +%G-%V)-${{ hashFiles('tools/setup.sh') }}" >> "$GITHUB_OUTPUT"
       - id: verified
+        if: steps.which.outputs.code == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: build.tar.gz, key: "${{ steps.inputs.outputs.key }}" }
       - id: debs
-        if: steps.verified.outputs.cache-hit != 'true'
+        if: &compile steps.which.outputs.code == 'true' && steps.verified.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: "${{ runner.temp }}/packages/*.deb", key: "${{ steps.inputs.outputs.debs }}" }
       - id: setup
-        if: steps.verified.outputs.cache-hit != 'true'
+        if: *compile
         run: tools/setup.sh clients
         env: { PEEBEE_CI: build, FETCH_BUILD_DEBS: "${{ steps.debs.outputs.cache-hit != 'true' }}" }
       - if: github.event_name == 'push' && steps.setup.outputs.cache_debs == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: "${{ runner.temp }}/packages/*.deb", key: "${{ steps.inputs.outputs.debs }}" }
       # What Blood compiled for main, so that only the change is compiled here. A pull request reads it and never writes it.
-      - if: steps.verified.outputs.cache-hit != 'true'
+      - if: *compile
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -85,12 +105,12 @@ jobs:
             compiled-305059027d45ec9dd47d6618b997ee08ff76d1e3a8dd5f215a33ff310e312283-
       # FFmpeg and dav1d for the Linux app's player, which take minutes to build and seldom change.
       - id: film
-        if: steps.verified.outputs.cache-hit != 'true'
+        if: *compile
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: ~/.peebee/film-*, key: "film-${{ hashFiles('clients/film/build.sh') }}" }
-      - if: steps.verified.outputs.cache-hit != 'true'
+      - if: *compile
         env:
-          TRYOUT: ${{ contains(fromJSON(needs.changes.outputs.matrix).*.suite, 'film') || contains(fromJSON(needs.changes.outputs.matrix).*.suite, 'source') }}
+          TRYOUT: ${{ contains(fromJSON(steps.which.outputs.matrix).*.suite, 'film') || contains(fromJSON(steps.which.outputs.matrix).*.suite, 'source') }}
         run: |
           . ~/.peebee/env
           mkdir -p build
@@ -101,7 +121,8 @@ jobs:
           if [ "$TRYOUT" = true ]; then (cd clients && blood build peebee.tryout.main -o ../build/peebee-try); fi
           wait "$server"
           tar czf build.tar.gz build
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - if: steps.which.outputs.code == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: build, path: build.tar.gz, retention-days: 3 }
       - if: github.event_name == 'push' && steps.verified.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -117,26 +138,13 @@ jobs:
             clients/.blood
           key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock', 'clients/package.lock') }}-${{ github.sha }}
 
-  # Fetch Ubuntu packages once alongside the build. A single slow mirror used to hold up the whole matrix.
-  packages:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - run: tools/setup.sh
-        env: { PEEBEE_CI: packages }
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with: { name: packages, path: "${{ runner.temp }}/packages/*.deb", compression-level: 0, retention-days: 1, if-no-files-found: error }
-
   test:
-    needs: [changes, build, packages]
+    needs: [build, packages]
+    if: needs.packages.outputs.code == 'true'
     strategy:
       fail-fast: false # to see everything that is wrong
       matrix:
-        include: ${{ fromJSON(needs.changes.outputs.matrix) }}
+        include: ${{ fromJSON(needs.packages.outputs.matrix) }}
     name: ${{ matrix.suite }} ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -183,15 +191,18 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "shots-${{ matrix.suite }}-${{ strategy.job-index }}", path: shots, if-no-files-found: ignore, retention-days: 5 }
 
-  # The one to ask for before a merge. A part may only be skipped if `changes` said that it isn't needed.
+  # Both jobs must select the same suites. Only an empty selection can skip the matrix.
   ci:
     name: CI
     if: always()
-    needs: [changes, spec, build, packages, test]
+    needs: [spec, build, packages, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - env: { RESULTS: '${{ toJSON(needs) }}' }
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e '.changes.outputs.code as $code | all(to_entries[]; .value.result == "success" or (.value.result == "skipped" and $code == "false"))' >/dev/null
+          echo "$RESULTS" | jq -e '.packages.outputs == .build.outputs and
+            (.spec.result == "success" and .build.result == "success" and .packages.result == "success") and
+            ((.packages.outputs.code == "true" and .test.result == "success") or
+             (.packages.outputs.code == "false" and .packages.outputs.matrix == "[]" and .test.result == "skipped"))' >/dev/null
