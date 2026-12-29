@@ -576,6 +576,8 @@ pub struct App {
     page: str = "", pages: u64 = 0
     /// The film that the host is getting ready, or empty.
     ready: str = ""
+    /// The preparation request still worth waiting for on Play.
+    joinable: u64 = 0
     /// The sound that a film without a usual one is played with, by a server that has to be told.
     usual: Usual = Usual {}
     /// The socket by which the server tells what is new.
@@ -656,7 +658,9 @@ pub fn App.hear(mut a: App, move e: Event) {
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
         .Awake { id } if id >= WAKE_PREPARE => {
-            if a.player.joining != 0 && a.player.joining == id - WAKE_PREPARE { a.ask_stream() }
+            let request = id - WAKE_PREPARE
+            if a.joinable == request { a.joinable = 0 }
+            if request != 0 && a.player.joining == request { a.ask_stream() }
         }
         .Awake { id } => if id == WAKE_START { a.restoring = false } else if id == WAKE_NEXT { a.count_down() } else if id == WAKE_NEWS { a.rested() } else if id == WAKE_HOVER { a.ready_hovered() } else { a.awake() }
         .Told { text } => a.told(text)
@@ -814,6 +818,10 @@ fn App.post(mut a: App, move w: Waiting) {
         a.turn.truncate(a.turn.len() - 1)
     }
     if w.tells() && a.waiting.any({ x => x.tells() }) { a.turn.push(d) } else { a.todo.push(d) }
+    if a.host.overlays && a.host.readies && w.want is .Readied { .. } {
+        a.joinable = w.id
+        a.todo.push(.Wake { id: WAKE_PREPARE + w.id, after: 100 })
+    }
     a.waiting.push(w)
 }
 

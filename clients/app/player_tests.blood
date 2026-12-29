@@ -748,6 +748,7 @@ test "APP-4730 iOS prepares only the first Continue Watching title and resumes i
         let (id, _, url, _, body) = request(mut a)
         assert url.contains("/f1/PlaybackInfo") && body.contains("\"EnableTranscoding\":true")
         assert body.contains("\"IsPlayback\":false") && body.contains("\"StartTimeTicks\":39940000000")
+        a.hear(.Awake { id: WAKE_PREPARE + id })
         let answer = (if hls { STREAM } else { FILE }).replace(r#""Id":"f1""#, r#""Id":"f1","Size":6000000000,"ETag":"v1","Container":"mp4""#)
         a.hear(.Reply { id, status: 200, body: answer.clone() })
         a.lay_next()
@@ -851,28 +852,67 @@ fn two_episodes() -> App {
     a
 }
 
+const DISC: str = r#"{"MediaSources":[{"Id":"f1","SupportsDirectPlay":true,"DefaultSubtitleStreamIndex":4,"MediaStreams":[{"Type":"Subtitle","Index":4,"DisplayTitle":"Disc","DeliveryMethod":"Encode"},{"Type":"Subtitle","Index":5,"Language":"fre","DisplayTitle":"French","DeliveryUrl":"/f.vtt"}]}]}"#
+
 test "only a selected picture track needs converted video when the server defaults to disc subtitles" {
-    let answer = r#"{"MediaSources":[{"Id":"f1","SupportsDirectPlay":true,"DefaultSubtitleStreamIndex":4,"MediaStreams":[{"Type":"Subtitle","Index":4,"DisplayTitle":"Disc","DeliveryMethod":"Encode"},{"Type":"Subtitle","Index":5,"Language":"fre","DisplayTitle":"French","DeliveryUrl":"/f.vtt"}]}]}"#
     for language in ["", "fra"] {
         let a = signed_in()
         a.likes.subtitles = language.clone()
         let _ = a.take()
         press(mut a, .Play { id: "f1", from: 0 })
         let (id, _, _, _, _) = request(mut a)
-        a.hear(.Reply { id, status: 200, body: answer.clone() })
+        a.hear(.Reply { id, status: 200, body: DISC.clone() })
         let (again, _, _, _, body) = request(mut a)
         if language.is_empty() {
             assert body.contains("\"SubtitleStreamIndex\":4,") && body.contains("\"AllowVideoStreamCopy\":false")
             a.hear(.Reply { id: again, status: 200, body: r#"{"MediaSources":[{"Id":"f1","SupportsDirectPlay":false}]}"# })
             let (retry, _, _, _, plain) = request(mut a)
             assert plain.contains("\"SubtitleStreamIndex\":-1,") && plain.contains("\"EnableDirectPlay\":true")
-            a.hear(.Reply { id: retry, status: 200, body: answer.clone() })
+            a.hear(.Reply { id: retry, status: 200, body: DISC.clone() })
             assert a.player.started && a.player.direct && on_now(a) == "" && a.note.contains("subtitles")
         } else {
             assert body.contains("\"SubtitleStreamIndex\":-1,") && body.contains("\"EnableDirectPlay\":true")
-            a.hear(.Reply { id: again, status: 200, body: answer.clone() })
+            a.hear(.Reply { id: again, status: 200, body: DISC.clone() })
             assert a.player.direct && on_now(a) == "French"
         }
+    }
+}
+
+test "APP-4730 a subtitle request takes priority over cached or pending direct playback" {
+    let stream = DISC.replace("\"SupportsDirectPlay\":true", "\"TranscodingUrl\":\"/x.m3u8\"")
+    for order in ["pending", "expired", "prepared"] {
+        let a = signed_in()
+        a.host.readies = true
+        a.host.overlays = true
+        a.host.under = true
+        let _ = a.take()
+        let film = Item { id: "f1", kind: "Movie", title: "One", ticks: ticks(400.0), position: ticks(10.0) }
+        a.stock("resume", [film.clone()], 0)
+        let (first, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id: first, status: 200, body: DISC.clone() })
+        film.position = ticks(65.0)
+        a.stock("resume", [film], 0)
+        let (probe, _, _, _, _) = request(mut a)
+        if order == "prepared" {
+            a.likes.subtitles = "fra"
+            a.hear(.Reply { id: probe, status: 200, body: stream.clone() })
+        } else if order == "expired" { a.hear(.Awake { id: WAKE_PREPARE + probe }) }
+        press(mut a, .Play { id: "f1", from: ticks(65.0) })
+        let (play, _, _, _, body) = request(mut a)
+        assert !a.player.started
+        if order == "prepared" {
+            assert body.contains("\"SubtitleStreamIndex\":-1,")
+            a.hear(.Reply { id: play, status: 200, body: DISC.clone() })
+            assert a.player.direct && on_now(a) == "French"
+            continue
+        }
+        assert body.contains("\"SubtitleStreamIndex\":4,")
+        if order == "pending" { a.hear(.Reply { id: probe, status: 200, body: DISC.clone() }) }
+        assert !a.player.started
+        a.hear(.Reply { id: play, status: 200, body: stream.clone() })
+        assert a.take().any({ d => d is .Play { hls: true, .. } }) && on_now(a) == "Disc"
+        if order == "expired" { a.hear(.Reply { id: probe, status: 200, body: DISC.clone() }) }
+        assert !a.player.direct && on_now(a) == "Disc" && !a.take().any({ d => d is .Play { .. } })
     }
 }
 
@@ -1238,20 +1278,24 @@ test "APP-5876 a button that hears the pointer is one stop for the Tab key" {
 }
 
 test "APP-4730 tapping Resume during preparation reuses a playable reply and bounds the wait" {
-    for answer in [STREAM, FILE, "{}", "late"] {
+    for answer in [STREAM, FILE, "{}", "late", "expired"] {
         let a = signed_in()
         a.host.under = true
         a.host.readies = true
         a.host.overlays = true
         let _ = a.take()
         a.stock("resume", [Item { id: "f1", title: "One", kind: "Movie", ticks: ticks(400.0), position: ticks(80.0) }], 0)
-        let (id, _, _, _, _) = request(mut a)
+        let id = a.last_id
+        let timer = WAKE_PREPARE + id
+        let work = a.take()
+        assert work.any({ d => d is .Fetch { id: n, .. } && n == id })
+        assert work.any({ d => d is .Wake { id: n, after: 100 } && n == timer })
+        if answer == "expired" { a.hear(.Awake { id: timer }) }
         press(mut a, .Play { id: "f1", from: ticks(80.0) })
-        let jobs = a.take()
         a.cancel_probes()
-        assert !a.expects(.Stream)
-        if answer == "late" {
-            for job in jobs { if job is .Wake { id: timer, after: 100 } { a.hear(.Awake { id: timer }) } }
+        assert a.expects(.Stream) == (answer == "expired")
+        if answer == "late" { a.hear(.Awake { id: timer }) }
+        if answer == "late" || answer == "expired" {
             a.hear(.Reply { id, status: 200, body: STREAM })
         } else { a.hear(.Reply { id, status: 200, body: answer.clone() }) }
         let result = a.take()

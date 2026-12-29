@@ -41,6 +41,8 @@ final class Film: UIView {
     private var endings: [NSObjectProtocol] = [], clock: Any?, bell: Any?
     private var on = false, over = false, start = 0.0
 
+    var preparing: Bool { !on && prepared != nil }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         picture.frame = bounds

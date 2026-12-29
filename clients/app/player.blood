@@ -281,15 +281,15 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
     // The server's own answer comes behind it. Until then it hears of this without its number, so that the place is never lost.
     if a.start_prepared() { return }
     let early = a.host.readies && a.start_known()
+    if a.expects(.Stream) { return }
     if !early && !song && a.host.overlays && a.host.readies {
         let wanted = Want.Readied { id: i.id.clone(), quality: a.likes.quality, at: ticks(from) }
         if a.waiting.find({ w => w.want == wanted }) is .Some(w) {
             a.player.joining = w.id
-            a.todo.push(.Wake { id: WAKE_PREPARE + w.id, after: 100 })
-            return
+            if a.joinable == w.id { return }
         }
     }
-    if !a.expects(.Stream) { a.ask_stream() }
+    a.ask_stream()
     a.player.early = early
 }
 
@@ -452,14 +452,14 @@ fn App.prepare(mut a: App, item: str, at: i64, source: view std.json.Value, v: v
     a.ready = item.clone()
     a.todo.push(.Ready { url: "${a.me.server}$stream", at: at.to_f64() / 10000000.0, sound: -1, hls: true })
 }
-/// Plays the film that was just opened by the answer from its page. Whether there was one.
+/// Whether the prepared answer started playback or requested a stream for the chosen tracks.
 fn App.start_prepared(mut a: App) -> bool {
     let p = std.mem.take(mut a.prepared) ?? return false
     if a.player.song || p.item != a.player.item || p.quality != a.likes.quality || a.host.overlays && p.at != ticks(a.player.at) { return false }
     let v = std.json.Value.parse(p.answer) catch { std.json.Bad { .. } => return false }
     a.got_stream(v)
     a.player.prepared = a.player.started
-    a.player.started
+    a.player.started || a.expects(.Stream)
 }
 
 /// A metadata reply without a usable stream still needs the normal playback request.
