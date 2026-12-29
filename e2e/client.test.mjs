@@ -2358,7 +2358,10 @@ scenario('APP-12200 APP-12201 nothing disturbs a film', async () => {
 scenario('APP-12202 a window like any other', async () => {
   if (CLIENT !== 'native') return // A browser's window is the browser's.
   const size = async () => { const { width, height } = await app.size(); return `${width}x${height}` }, gone = () => until('the window to close', async () => app.proc.exitCode === 0, 5000)
-  await home(); await app.resize(1000, 640); app = await person.reopen(true); await app.see('Movies', { role: 'button' }); assert.equal(await size(), '1000x640')
+  await home()
+  await app.fill('Search', 'Long Drift'); await app.key('alt+Left'); await app.type('x')
+  await until('Alt+Left edits a word without leaving Search', async () => (await app.find('Search', 'textbox'))?.value === 'Long xDrift', 3000)
+  await app.key('escape'); await app.resize(1000, 640); app = await person.reopen(true); await app.see('Movies', { role: 'button' }); assert.equal(await size(), '1000x640')
   // A film that filled the screen doesn't make it larger.
   await app.resize(1100, 680); await app.manage(); await play('Long Drift'); await app.key('f'); await until('a full screen', () => app.full()); await app.key('ctrl+w'); await gone()
   app = await person.reopen(true); await app.see('Movies', { role: 'button' }); assert.equal(await size(), '1100x680')

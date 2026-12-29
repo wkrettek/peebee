@@ -541,7 +541,10 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             }
             if e.kind != ui.engine.EV_KEY { continue }
             if e.a == 'w' && e.mods == PRIMARY { break true }
-            if e.a == ui.engine.HOST_KEY_LEFT && e.mods == ALT { scene.input_with(mut app, .Key { key: .Escape, mods: ui.Mods {} }, peebee.app.draw, peebee.app.on) }
+            if e.a == ui.engine.HOST_KEY_LEFT && e.mods == ALT {
+                if scene.a11y.node(scene.focused()) is .Some(n) && n.role == ui.engine.Role.TextField { continue }
+                scene.input_with(mut app, .Key { key: .Escape, mods: ui.Mods {} }, peebee.app.draw, peebee.app.on)
+            }
         } else { false }
         if quit { break }
         if !app.wheel_volume() { wheel = 0 }
