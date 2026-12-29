@@ -35,14 +35,22 @@ install_packages() {
   fi
 }
 packages() {
-  missing=''
+  missing='' repair=''
   for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
   [ -z "$missing" ] && return
   if [ -n "${PEEBEE_CI:-}" ] && [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP/packages" ]; then
+    # The packages job already resolved dependencies. Keep apt for different runner images.
+    if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+      # shellcheck disable=SC2086
+      $sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-unsafe-io -G --install \
+        "$RUNNER_TEMP"/packages/*.deb && dpkg -s $missing >/dev/null && return
+      # dpkg may have unpacked packages before a dependency failed.
+      repair="--fix-broken --no-remove"
+    fi
     # APT otherwise prefers the runner's mirrors even for the same version of a local package.
     : > "$RUNNER_TEMP/packages.list"
     # shellcheck disable=SC2086
-    install_packages --no-install-recommends -o "Dir::Etc::sourcelist=$RUNNER_TEMP/packages.list" \
+    install_packages $repair --no-install-recommends -o "Dir::Etc::sourcelist=$RUNNER_TEMP/packages.list" \
       -o Dir::Etc::sourceparts=- "$RUNNER_TEMP"/packages/*.deb $missing && return
     echo "runner packages differ, fetching from Ubuntu"
   fi
@@ -66,7 +74,7 @@ packages() {
   fi
   echo "installing$missing"
   # shellcheck disable=SC2086
-  install_packages $quick $missing
+  install_packages $repair $quick $missing
 }
 blood() {
   v=0.0.22 dir="$HOME/.blood/toolchains/v0.0.22"
