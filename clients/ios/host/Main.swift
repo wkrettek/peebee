@@ -1,6 +1,7 @@
 // The app's window. Blood draws everything in it but the film, which lies under, and the posters,
 // which lie on top.
 import UIKit
+import AVKit
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -33,6 +34,11 @@ final class PlayerViewController: BloodViewController {
         fullScreen && traitCollection.userInterfaceIdiom == .phone ? .landscape : super.supportedInterfaceOrientations
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if presentedViewController == nil { Host.shared.returned() }
+    }
+
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         Host.shared.safeArea(view.safeAreaInsets)
@@ -49,5 +55,67 @@ final class PlayerViewController: BloodViewController {
         if on || restorePortrait {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscape : .portrait))
         }
+    }
+}
+
+/// AVKit owns the transport and PiP. Peebee keeps the stream, position and track choices.
+final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
+    private(set) var controller: AVPlayerViewController?
+    private(set) var inPicture = false
+    private let subtitle = UILabel()
+
+    func show(from page: UIViewController, film: Film) {
+        guard controller == nil, page.presentedViewController == nil, page.view.window != nil else { return }
+        let vc = AVPlayerViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.delegate = self
+        vc.allowsPictureInPicturePlayback = true
+        vc.canStartPictureInPictureAutomaticallyFromInline = true
+        vc.view.accessibilityIdentifier = "PeebeeSystemPlayer"
+        if let overlay = vc.contentOverlayView {
+            subtitle.translatesAutoresizingMaskIntoConstraints = false
+            subtitle.numberOfLines = 0
+            subtitle.textAlignment = .center
+            subtitle.font = .systemFont(ofSize: 20, weight: .semibold)
+            subtitle.textColor = .white
+            subtitle.backgroundColor = UIColor.black.withAlphaComponent(0.68)
+            subtitle.layer.cornerRadius = 4
+            subtitle.clipsToBounds = true
+            overlay.addSubview(subtitle)
+            let guide = overlay.safeAreaLayoutGuide
+            NSLayoutConstraint.activate([
+                subtitle.centerXAnchor.constraint(equalTo: guide.centerXAnchor),
+                subtitle.widthAnchor.constraint(lessThanOrEqualTo: guide.widthAnchor, constant: -32),
+                subtitle.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -54)
+            ])
+        }
+        controller = vc
+        film.system = self
+        page.present(vc, animated: false)
+    }
+
+    func caption(_ line: String) { subtitle.text = line }
+
+    func close() {
+        guard let vc = controller else { return }
+        controller = nil
+        inPicture = false
+        vc.delegate = nil
+        subtitle.removeFromSuperview()
+        vc.player = nil
+        if vc.presentingViewController != nil && !vc.isBeingDismissed { vc.dismiss(animated: false) }
+    }
+
+    func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(_ player: AVPlayerViewController) -> Bool { false }
+    func playerViewControllerWillStartPictureInPicture(_ player: AVPlayerViewController) { inPicture = true }
+    func playerViewController(_ player: AVPlayerViewController, failedToStartPictureInPictureWithError error: Error) {
+        playerViewControllerDidStopPictureInPicture(player)
+    }
+    func playerViewController(_ player: AVPlayerViewController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
+        completion(player === controller && player.presentingViewController != nil)
+    }
+    func playerViewControllerDidStopPictureInPicture(_ player: AVPlayerViewController) {
+        inPicture = false
+        if UIApplication.shared.applicationState == .background { Host.shared.closing() }
     }
 }

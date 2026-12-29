@@ -145,12 +145,21 @@ final class PeebeeTests: XCTestCase {
         picture("4 film")
 
         tap("Play")
+        let system = app.otherElements["PeebeeSystemPlayer"].firstMatch
+        XCTAssertTrue(system.waitForExistence(timeout: 30))
+        picture("5 system player")
+        let close = app.buttons.matching(NSPredicate(format: "label IN {'Close', 'Done'}")).firstMatch
+        close.tap()
         see("Pause", 30)
         try checkSigns()
         // Pause is already visible. A second wait can outlast the controls.
         thing("Pause").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         see("Play")
         see("Speed")
+        tap("iOS player")
+        XCTAssertTrue(system.waitForExistence(timeout: 5))
+        close.tap()
+        see("Play")
         tap("Full screen")
         see("Leave full screen")
         waitForLandscape(true)
@@ -173,6 +182,7 @@ final class PeebeeTests: XCTestCase {
         let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from'")).firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 10))
         resume.tap()
+        XCTAssertTrue(system.waitForExistence(timeout: 30))
         see("Pause", 30)
         sleep(4)
         let shot = XCUIScreen.main.screenshot()

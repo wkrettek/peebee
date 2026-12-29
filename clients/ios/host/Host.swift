@@ -10,6 +10,7 @@ final class Host {
     private var embedded: [NSLayoutConstraint] = []
     private var edgeToEdge: [NSLayoutConstraint] = []
     private let film = Film()
+    private let system = SystemPlayer()
     private let backdrop = UIImageView()
     private let fade = CAGradientLayer()
     private let posters = UIView()
@@ -35,7 +36,13 @@ final class Host {
             // A touch brings the player's controls back.
             if kind == UInt32(PEEBEE_TOUCHED), !Host.shared.film.isHidden { Host.shared.hear("Touched") }
         }
-        film.hear = { [weak self] in self?.hear($0) }
+        film.hear = { [weak self] event in
+            if let media = (event as? [String: Any])?["Media"] as? [String: Any],
+               media["now"] as? String == "Ended" {
+                self?.system.close()
+            }
+            self?.hear(event)
+        }
         page.loadViewIfNeeded()
         let surface = page.view.subviews[0]
         self.surface = surface
@@ -61,7 +68,15 @@ final class Host {
         posters.isUserInteractionEnabled = false
         posters.isAccessibilityElement = false
         page.view.addSubview(posters)
-        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.closing() }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            if let self, !self.system.inPicture { self.closing() }
+        }
+    }
+
+    func returned() {
+        guard system.controller != nil else { return }
+        system.close()
+        hear("Moved")
     }
 
     // MARK: Talking to the app
@@ -108,18 +123,24 @@ final class Host {
         waking = true
         DispatchQueue.main.async { [self] in
             waking = false
-            surface?.perform(Selector(("tick:")), with: nil)
+            // The Blood surface is suspended while AVKit covers it, including in PiP.
+            if system.controller != nil || surface?.window == nil { jobs() }
+            else { surface?.perform(Selector(("tick:")), with: nil) }
         }
     }
 
     /// After each event: do what the app wants, and put the pictures where it left room.
     private func stepped() {
+        jobs()
+        place()
+        typing()
+    }
+
+    private func jobs() {
         for job in take(app_todo) {
             // One of the app's `Do`: {"Fetch":{...}}, or only its name if it carries nothing.
             if let name = job as? String { run(name, [:]) } else if let (name, data) = (job as? [String: Any])?.first { run(name, data as? [String: Any] ?? [:]) }
         }
-        place()
-        typing()
     }
 
     /// Blood draws the boxes, and the text goes through one hidden `UITextField`. iOS has to know which
@@ -168,14 +189,24 @@ final class Host {
         case "Unready": film.unprepare()
         case "Stage": film.stage(url)
         case "Unstage": film.unstage()
-        case "Play": film.play(url, at: at, going: d["going"] as? Bool ?? true)
+        case "Play":
+            let background = UIApplication.shared.applicationState == .background && !system.inPicture
+            film.play(url, at: at, going: !background && (d["going"] as? Bool ?? true))
+            if background { return }
+            if let page { system.show(from: page, film: film) }
+        case "NativePlayer":
+            if let page { system.show(from: page, film: film) }
+        case "Caption": system.caption(d["line"] as? String ?? "")
         case "FullScreen": page?.setFullScreen(d["on"] as? Bool ?? false)
         case "Speed": film.setSpeed(d["rate"] as? Float ?? 1)
         case "Pause": film.pause()
         case "Resume": film.resume()
         case "Seek": film.seek(to: at)
         case "Alert": film.alert(at: at)
-        case "Stop": film.stop()
+        case "Stop":
+            system.close()
+            system.caption("")
+            film.stop()
         default: assertionFailure("the app asked for \(name), which this host doesn't know")
         }
     }

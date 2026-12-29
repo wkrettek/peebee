@@ -43,7 +43,7 @@ fn wishes(mut a: App) -> Vec<str> {
             .Keep { text } => out.push("keep $text")
             .FullScreen { on } => out.push("full $on")
             .Sound { stream } => out.push("sound $stream")
-            .Stage { .. } | .Unstage | .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
+            .Stage { .. } | .Unstage | .NativePlayer | .Caption { .. } | .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
         }
     }
     out
@@ -1024,6 +1024,7 @@ test "phone playback wraps a long caption above the controls and keeps full scre
         if w < 500.0 { assert lines.len() > 1 }
         assert nodes.any({ n => n.name == "Full screen" && n.x > w / 2.0 && n.x + n.w <= w && n.y + n.h <= h })
         assert nodes.any({ n => n.name == "Speed" })
+        assert nodes.any({ n => n.name == "iOS player" && n.x + n.w <= w })
     }
     let last = 0.0f32
     for size in SIZES {
