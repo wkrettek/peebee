@@ -65,7 +65,7 @@ fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
         v.col("over", ui.Box { h: .Fill, gap: header_gap(v.height()), pad: ui.Insets.xy(EDGE, ends) }) { mut v =>
             top(a, "", mut v)
             note(a, t, mut v)
-            v.scroll("episodes", ui.Box { h: .Fill, gap: 20.0, pad: ui.Insets.xy(sides, 0.0) }) { mut v =>
+            v.scroll(i.id, ui.Box { h: .Fill, gap: 20.0, pad: ui.Insets.xy(sides, 0.0) }) { mut v =>
                 if above > 0.0 { v.spacer("above", .Fill, .Fixed(above)) }
                 if wide {
                     // The episodes shouldn't be far down.

@@ -243,8 +243,12 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
     // The server calls them all like the film.
     if key.starts_with("parts/") { for n in 0..items.len() { items[n].title = "${items[n].title}, part ${n + 2}" } }
     number_copies(mut items)
-    if a.inline_open() && a.screen() is .Page { id } && (key == "page/$id" || key == "show/$id") && a.panel.steps == 0 && a.shelf(key) is .None {
-        a.start_reveal()
+    if a.inline_open() && a.screen() is .Page { id } {
+        if (key == "page/$id" || key == "show/$id") && a.panel.steps == 0 && a.shelf(key) is .None { a.start_reveal() }
+        // Closing the previous card can remove it from a filtered grid.
+        if a.sorted() is .Some(grid) && key == grid_key(grid) && a.panel.grid == a.film_grid() {
+            a.panel.index = items.find_index({ i => i.id == id }) ?? a.panel.index
+        }
     }
     let visible = if a.resume_from > 0 && a.host.ios() && (key == "resume" || key == "next") && a.shelf(key).is_some() {
         let row = a.going_on()
@@ -337,14 +341,8 @@ fn App.enter(mut a: App) {
     let user = "userId=${a.me.user}"
     // A poster that couldn't be had gets another chance.
     a.pictures.retain { _, p => !(p is .Failed) }
-    if a.music && a.screen() is .Library { id, .. } {
-        // A bookmark can open before the library kinds arrive.
-        if a.views.is_empty() && a.expects(.Views) { return }
-        if a.views.any({ v => v.id == id && v.kind == "music" }) {
-            a.ask_for("library/$id", "/Items?$user&parentId=$id&recursive=true&includeItemTypes=MusicAlbum&sortBy=SortName")
-            return
-        }
-    }
+    // A bookmark can open before the library kinds arrive.
+    if a.music && a.screen() is .Library { .. } && a.views.is_empty() && a.expects(.Views) { return }
     match a.screen() {
         .SignIn | .Welcome | .Moving | .AddLibrary | .Settings => {}
         // The page below asks when the film is closed.
@@ -472,7 +470,10 @@ fn App.marked(mut a: App, id: str, what: Flag, sent: bool, v: std.json.Value) {
         a.changes[at].upto = a.last_id
         // It may also have changed what belongs on another screen, if the person is there by now.
         let here = a.screen() is .Page { id: on } && on == id
-        if what is .Played && (!here || a.changes[at].doubt) { a.enter() }
+        if what is .Played || a.sorted() is .Some(library) && a.part(library).favourites {
+            if a.panel.depth > 0 { a.panel.stale = true }
+            if !here || a.changes[at].doubt { a.enter() }
+        }
     }
 }
 

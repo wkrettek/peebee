@@ -545,12 +545,20 @@ unset('APP-1070 someone who already uses Jellyfin is told how to move', async s 
   await account(s); await fetch(`${s.url}/Startup/Complete`, { method: 'POST' })
   await app.click('Check import', 'button'); await app.see('Use your Jellyfin name and password'); await app.fill('Name', 'fin'); await app.fill('Password', 'Reef-Pass'); await app.click('Sign in', 'button'); await app.see('Home', { role: 'heading' })
 })
-unset('APP-1240 a folder behind a closed one', async () => {
+unset('APP-1240 a folder behind a closed one', async s => {
   // What is asked for a home folder that the server may not look into. This server may look everywhere, but there is no such one.
   const films = realpathSync(join(MEDIA, 'movies')); await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' })
   await until('the folders', async () => await app.find('Folder: /') ?? app.find('Everything on the server', 'button')); await app.fill('Find a folder', '/home/nobody-lives-here/Videos'); await app.click('Open /home/nobody-lives-here/Videos', 'button'); await app.see("Check the server’s access to this folder"); await until('the command', async () => (await app.text()).join(' ').includes('sudo setfacl -m u:peebee:x /home/nobody-lives-here'), 3000)
   const add = await app.find('Add library', 'button')
   assert.ok(!add || add.disabled, 'a path that could not be opened must not leave the previous folder ready to add')
+  if (CLIENT === 'web') {
+    const root = join(s.dir, 'folders')
+    for (const dir of [root, join(root, 'row99')]) for (let n = 80; n <= 99; n++) mkdirSync(join(dir, 'row' + n), { recursive: true })
+    await app.fill('Find a folder', root); await app.key('enter')
+    const first = await app.see('row80', { role: 'button' })
+    await app.page.mouse.move(first.x + 10, first.y + 10); await app.page.mouse.wheel(0, 1600)
+    await app.click('row99', 'button'); await app.see('row80', { role: 'button' })
+  }
   await app.fill('Find a folder', films); await app.see(`Open ${films}`, { role: 'button' }); await app.key('enter'); await app.see(`Folder: ${films}`); assert.ok(!(await app.text()).join(' ').includes('setfacl')); await app.click('Add library', 'button'); await app.see('Red Tide', { role: 'button', ms: 20000 })
 })
 unset('APP-1230 setting up goes on from where it stopped', async s => {
@@ -576,6 +584,9 @@ scenario('APP-5320 Home begins with what there is to watch', async () => {
   if (CLIENT === 'web') await app.resize(360, 640)
   await app.click(FEEDBACK, 'button'); await feedbackForm(); await app.click('Cancel', 'button')
   if (CLIENT === 'web') await app.resize(1280, 720)
+  await app.click('Audio language', 'button'); await app.see('Audio language', { role: 'heading' })
+  await scrollToEnd('Turkish'); await app.click('Back', 'button')
+  await app.click('Subtitle language', 'button'); await app.see('Off', { role: 'button' }); await app.click('Back', 'button')
   await tabTo('Skip interval'); await app.key('enter'); await app.see('Skip interval', { role: 'heading' })
   await app.key('escape')
   await until('focus back on the setting', async () => (await focused())?.name === 'Skip interval', 3000)
@@ -881,6 +892,9 @@ scenario('APP-1114 filtering a library', async () => {
   try {
     await home(); await library('Movies'); await app.click('Filter', 'button'); await app.click('Unwatched', 'button'); await order('unwatched', FILMS.filter(f => f !== 'Blue Reef')); await app.see('Filter (1)', { role: 'button' })
     await app.click('Watched', 'button'); await order('watched', ['Blue Reef']); await app.click('Favourites', 'button'); await app.see('No matches'); await app.see('Filter (2)', { role: 'button' }); await app.click('Watched', 'button'); await order('favourites', ['Red Tide'])
+    await app.key('escape'); await app.click('Red Tide', 'button'); await app.click('Unfavourite', 'button')
+    await until('the favourite cleared', async () => !(await api.state(red.Id)).IsFavorite, 5000)
+    await app.click('Red Tide', 'button'); await app.see('No matches')
     await app.click('Show all', 'button'); await order('all', FILMS); assert.ok(!await app.find('Show all', 'button'))
     // Two genres that nobody else has.
     for (const [film, genre] of [[blue, 'Sea & Sand'], [red, 'Nordic']]) { const d = (await api.get(`/Items/${film.Id}?userId=${api.userId}`)).json; assert.equal((await api.post(`/Items/${film.Id}`, { ...d, Genres: [genre], GenreItems: [{ Name: genre }] })).status, 204) }
@@ -1025,6 +1039,15 @@ scenario('APP-15 watched and favourite change at once', async () => {
     await app.click(on, 'button'); await app.see(off, { role: 'button', ms: 1500 }); await until(`${key} on the server`, async () => (await api.state(Id))[key] === true, 5000)
     await app.click(off, 'button'); await app.see(on, { role: 'button', ms: 1500 }); await until(`${key} cleared`, async () => (await api.state(Id))[key] === false, 5000)
   }
+  if (CLIENT === 'web') {
+    await app.click('Back', 'button'); await app.resize(600, 1050)
+    await app.click('Filter', 'button'); await app.click('Unwatched', 'button'); await app.key('escape')
+    await app.click('Blue Reef', 'button'); await app.click('Mark watched', 'button')
+    await until('Blue Reef watched', async () => (await api.state(Id)).Played, 5000)
+    await app.click('Long Drift', 'button'); await app.gone('Blue Reef')
+    const title = await app.see('Long Drift', { role: 'heading' })
+    assert.ok(title.y < (await app.see('Red Tide', { role: 'button' })).y, 'details under the new first row')
+  }
 })
 scenario('APP-16 a show lists its seasons and episodes', async () => {
   const [{ Id }] = await api.episodes(), pictures = door.log.length; await api.post(`/UserPlayedItems/${Id}?userId=${api.userId}`)
@@ -1055,6 +1078,14 @@ scenario('APP-16 a show lists its seasons and episodes', async () => {
   await app.key('enter'); await app.see('Fin Tales S02E01', { role: 'heading' }); await app.key('escape')
   await until('the episode title back in view with focus', async () => (await focused())?.name === 'Fin Tales S02E01', 3000)
   await app.click('Back', 'button'); await app.see('Shows', { role: 'heading' })
+  if (CLIENT === 'web') {
+    await app.resize(390, 500); await app.click('Fin Tales', 'button'); await app.see('Season 1')
+    await app.page.mouse.move(200, 335); await app.page.mouse.wheel(0, 1500)
+    const last = await app.see('Fin Tales S02E01', { role: 'button' })
+    await app.click('Fin Tales S02E01', 'button'); await app.see('Mark watched', { role: 'button' })
+    await app.click('Back', 'button')
+    near((await app.see('Fin Tales S02E01', { role: 'button' })).y, last.y, 1, 'the same place in the show')
+  }
 })
 scenario('APP-10 APP-12207 going on with a show', async () => {
   const all = await api.episodes(), next = async (button, name) => {
@@ -1121,6 +1152,10 @@ scenario('APP-790 APP-791 play an album, skip a song and start on a song', async
       await app.page.reload()
     }
     await home(); await library('Records')
+    await app.click('Sort: Name', 'button'); await app.click('Z to A', 'button')
+    await until('albums from Z to A', async () => (await app.buttons()).filter(b => ['Low Water', 'Night Train', 'Wind Map'].includes(b)).join() === 'Wind Map,Night Train,Low Water', 5000)
+    await app.click('Filter', 'button'); await app.click('Favourites', 'button'); await app.see('No matches')
+    await app.click('Show all', 'button')
     await app.click('Low Water', 'button')
     await app.click('Play album', 'button')
     await app.see('Sand Flats', { role: 'heading' }); await moves()
