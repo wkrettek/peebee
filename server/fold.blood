@@ -77,8 +77,21 @@ priv const ALIKE: [(str, str); 69] = [
 /// `text` as it is compared and searched: lower case, without accents, and with single spaces.
 /// Work it out once, when a name is stored.
 pub fn fold(text: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(text.len())
+    let bytes: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(bytes.len())
     let gap = false
+    if bytes.all({ b => b < 128 }) {
+        for b in bytes {
+            if b == ' ' || b == '\t' {
+                gap = out.len() > 0
+                continue
+            }
+            if gap { out.push_byte(' ') }
+            gap = false
+            out.push_byte(std.text.ascii_lower(b))
+        }
+        return out.to_str() ?? ""
+    }
     for c in std.text.lower(text).chars() {
         // An accent written as a character of its own, as in names from a Mac.
         if c >= 0x300 && c <= 0x36f { continue }
