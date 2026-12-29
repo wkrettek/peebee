@@ -73,7 +73,7 @@ jobs:
           # Keep Blood's incremental objects across setup scheduling changes.
           restore-keys: |
             compiled-${{ hashFiles('tools/setup.sh', 'package.lock', 'clients/package.lock') }}-
-            compiled-b9835ea1904d86a4ab3da3106ea1467ad3345d440d5eeaee833310c52155fdd3-
+            compiled-dbc1cda3a88bfa5239f725ffb112651e734e92da75b07e3724a135f8a99a3aab-
       # FFmpeg and dav1d for the Linux app's player, which take minutes to build and seldom change.
       - id: film
         if: steps.verified.outputs.cache-hit != 'true'
