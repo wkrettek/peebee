@@ -450,8 +450,11 @@ diff -ru a/package.blood b/package.blood
 +#import "../../../ios/host/Glide.h"
  #import "BloodApp.h"
  #import "../mac/ui_abi.h"
-@@ -9,5 +10,5 @@
- enum { Select = 256 };
+@@ -7,7 +8,7 @@
+ enum { Tick = 1, Resize, Move, Down, Up, Scroll, Key };
+ // ui.ios.EV_SELECT: UTF-16 selection ends in a and b.
+-enum { Select = 256 };
++enum { Select = 256, GrabRow, DragRow, ReleaseRow };
  // Bit 3 (8) is reserved for host key-handled replies.
 -enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4, Dragging = 16 };
 +enum { WantsFrame = 1, WantsKeyboard = 2, Snapshot = 4, Dragging = 16, Scrolled = 32 };
@@ -462,7 +465,7 @@ diff -ru a/package.blood b/package.blood
  @property(nonatomic) CGPoint origin, previous;
 -@property(nonatomic) BOOL dragging, controlDrag, wantsKeyboard, mirroring, suspended, retry, inFlight;
 +@property(nonatomic) Glide glide;
-+@property(nonatomic) BOOL stopping;
++@property(nonatomic) BOOL stopping, sideways;
 +@property(nonatomic) BOOL dragging, controlDrag, wantsKeyboard, mirroring, suspended, retry, inFlight, resizing;
  @property(nonatomic) CGSize size;
  @property(nonatomic) CGFloat scale;
@@ -501,13 +504,14 @@ diff -ru a/package.blood b/package.blood
 -    _input.autocapitalizationType = UITextAutocapitalizationTypeSentences;
 +    _input.autocapitalizationType = UITextAutocapitalizationTypeNone;
      _input.returnKeyType = UIReturnKeyDone;
-@@ -241,4 +249,5 @@
+@@ -241,4 +249,6 @@
      (void)notification;
++    if (_finger) [self point:UI_EV_BLUR at:_origin];
      _finger = nil;
 +    _glide = (Glide){0};
      _controlDrag = NO;
      _dragging = NO;
-@@ -260,10 +269,15 @@
+@@ -260,10 +270,15 @@
      if (_suspended || !self.window || size.width < 1 || size.height < 1 || scale <= 0) return;
      if (_handle && _renderer && CGSizeEqualToSize(_size, size) && _scale == scale) return;
 +    // Keyboard changes can lay out the view inside a frame, when send: cannot accept Resize.
@@ -525,7 +529,7 @@ diff -ru a/package.blood b/package.blood
 +        _handle = peebee_open ? peebee_open() : 0;
          if (!_handle) { NSLog(@"Cannot open Blood snapshot: %s", blood_last_trap_msg()); return; }
      }
-@@ -276,9 +290,16 @@
+@@ -276,9 +291,16 @@
      _size = size;
      _scale = scale;
 +    _resizing = YES;
@@ -543,40 +547,53 @@ diff -ru a/package.blood b/package.blood
 +    }
      [self send:_retry ? Resize : Tick mods:0 a:fixed(_size.width) b:fixed(_size.height) text:nil];
  }
-@@ -358,6 +379,8 @@
+@@ -358,6 +380,9 @@
      if ([active objectForKey:key] == self) [active removeObjectForKey:key];
 +    if (peebee_stepped && !blood_last_trap_code()) peebee_stepped(requests & 64, requests & 128, _input, _field ? _elements[@(_field)] : nil);
      _inFlight = NO;
      if (blood_last_trap_code()) { NSLog(@"Blood frame failed: %s", blood_last_trap_msg()); _link.paused = YES; return NO; }
 -    _link.paused = !_retry && !(requests & WantsFrame);
 +    if (kind == UI_EV_A11Y_ACTION || (kind == Scroll && !(requests & Scrolled))) _glide = (Glide){ .time = _glide.time };
++    if (kind == GrabRow) _sideways = (requests & Scrolled) != 0;
 +    _link.paused = !_retry && !_glide.coasting && !(requests & WantsFrame);
      if (kind == Down && _finger) _controlDrag = (requests & Dragging) != 0;
      else if (!_finger) _controlDrag = NO;
-@@ -391,5 +414,6 @@
+@@ -390,6 +415,7 @@
+     _finger = touches.anyObject;
      _origin = _previous = [_finger locationInView:self];
-     _dragging = _controlDrag = NO;
+-    _dragging = _controlDrag = NO;
 -    [self point:Down at:_origin];
++    _dragging = _controlDrag = _sideways = NO;
 +    _stopping = glideBegin(&_glide, _finger.timestamp);
 +    [self point:_stopping ? Move : Down at:_origin];
  }
  - (void)track:(UITouch *)touch {
-@@ -408,5 +432,8 @@
+@@ -404,9 +430,14 @@
+     if (!_dragging && hypot(p.x - _origin.x, p.y - _origin.y) > 7) {
+         _dragging = YES;
+-        [self point:UI_EV_BLUR at:_origin];
++        BOOL horizontal = fabs(p.x - _origin.x) > fabs(p.y - _origin.y);
++        [self point:horizontal ? GrabRow : UI_EV_BLUR at:_origin];
+     }
      if (_dragging) {
          // EV_SCROLL uses content-motion sign (+b moves content down, matching AppKit scrollingDeltaY).
 -        [self send:Scroll mods:0 a:0 b:fixed(p.y - _previous.y) text:nil];
-+        CGFloat dy = p.y - _previous.y;
-+        if (fixed(dy) == 0) return;
-+        glideMove(&_glide, dy, touch.timestamp);
-+        [self send:Scroll mods:0 a:0 b:fixed(dy) text:nil];
++        CGFloat delta = _sideways ? p.x - _previous.x : p.y - _previous.y;
++        if (fixed(delta) == 0) return;
++        glideMove(&_glide, delta, touch.timestamp);
++        if (_sideways) [self send:DragRow mods:0 a:fixed(p.x - _origin.x) b:0 text:nil];
++        else [self send:Scroll mods:0 a:0 b:fixed(delta) text:nil];
          _previous = p;
      }
-@@ -422,8 +449,12 @@
+@@ -422,8 +453,15 @@
      [self track:touch];
      BOOL wasDragging = _dragging;
 +    if (wasDragging) {
 +        glideRelease(&_glide, touch.timestamp);
-+        if (_glide.coasting) _link.paused = NO;
++        if (_sideways) {
++            _glide.coasting = NO;
++            [self send:ReleaseRow mods:0 a:fixed(_glide.velocity) b:0 text:nil];
++        } else if (_glide.coasting) _link.paused = NO;
 +    }
      _finger = nil;
      _controlDrag = NO;
@@ -585,9 +602,15 @@ diff -ru a/package.blood b/package.blood
 +    if (!wasDragging) [self point:_stopping ? UI_EV_BLUR : Up at:[touch locationInView:self]];
      else [self syncKeyboard:NO];
  }
-@@ -432,4 +463,5 @@
+@@ -432,4 +470,5 @@
      if (!_finger || (touches && ![touches containsObject:_finger])) return;
      _finger = nil;
 +    _glide = (Glide){0};
      _controlDrag = NO;
      _dragging = NO;
+@@ -506,3 +545,3 @@
+     ]];
+ }
+-@end
+\ No newline at end of file
++@end

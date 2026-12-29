@@ -11,6 +11,11 @@ struct State {
 /// The most a box may hold, in bytes.
 priv const MOST_TYPED: u32 = 4096
 
+// BloodViewController sends the starting point, total horizontal travel and release speed.
+priv const GRAB_ROW: u32 = 257
+priv const DRAG_ROW: u32 = 258
+priv const RELEASE_ROW: u32 = 259
+
 @export("blood_ios_open")
 pub fn open(data: [u8]) -> u64 {
     let app = peebee.app.App.start_bytes(data) ?? return 0
@@ -34,10 +39,30 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         defer { std.hot.box_put<State>(handle, move s) }
         s.surface.window.prefer(if reduced { .Reduced } else { .Full })
         let before = s.surface.window.eph.scroll_clock
+        let route = kind
+        let sideways = false
+        // Metal retries a missed frame as a resize at the same size.
+        if kind == ui.engine.EV_RESIZE && s.app.pan.is_some() {
+            let size = s.surface.window.vp()
+            if a.to_f32() != size.w * 16.0 || b.to_f32() != size.h * 16.0 { s.app.pan = .None }
+        }
+        if s.app.settle_row(now_ns, reduced) { s.surface.window.invalidate() }
+        if kind == GRAB_ROW || kind == ui.engine.EV_DOWN {
+            sideways = s.app.grab_row(s.surface.window, a.to_f32() / 16.0, b.to_f32() / 16.0, kind == ui.engine.EV_DOWN)
+            if kind == GRAB_ROW || sideways { route = ui.engine.EV_BLUR }
+        } else if kind == DRAG_ROW {
+            s.app.drag_row(a.to_f32() / 16.0)
+            route = ui.engine.EV_TICK
+            s.surface.window.invalidate()
+        } else if (kind == RELEASE_ROW || kind == ui.engine.EV_BLUR || kind == ui.engine.EV_UP) && s.app.pan is .Some(p) && p.released == 0 {
+            s.app.release_row(if kind == RELEASE_ROW { a.to_f32() / 16.0 } else { 0.0 }, now_ns, reduced)
+            route = ui.engine.EV_BLUR
+            s.surface.window.invalidate()
+        }
         if kind == ui.engine.EV_COMMIT {
             typed(mut s, text, now_ns)
         } else if kind != ui.engine.EV_PREEDIT {
-            ui.ios.route_with(mut s.surface.window, mut s.app, ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, peebee.app.draw, peebee.app.on)
+            ui.ios.route_with(mut s.surface.window, mut s.app, ui.engine.HostEvent { kind: route, mods, a, b, t_ns: now_ns }, peebee.app.draw, peebee.app.on)
         }
         if kind == ui.engine.EV_DOWN && showing(s) {
             s.app.hear(.Touched)
@@ -58,8 +83,9 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         // The two free bits below the editor size go to peebee_stepped.
         if showing(s) { requests |= 64 }
         if field.is_some() && peebee.app.secret_field(s.surface.window) { requests |= 128 }
-        // Scrolled in BloodViewController. Stop coasting at either end of the list.
-        if kind == ui.engine.EV_SCROLL && before != s.surface.window.eph.scroll_clock { requests | 32u32 } else { requests }
+        if s.app.pan is .Some(p) && p.released != 0 { requests |= ui.ios.REQ_WANTS_FRAME }
+        // Scrolled tells BloodViewController that a row took the drag or that the list moved.
+        if sideways || kind == ui.engine.EV_SCROLL && before != s.surface.window.eph.scroll_clock { requests | 32u32 } else { requests }
     }
 }
 
