@@ -186,7 +186,9 @@ pub fn space(path: str) -> Option<(i64, i64)> needs { Kernel } {
         let r = Room {}
         let c = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return .None }
         let _ = Kernel.room(c, mut r) catch { std.os.Errno { .. } => return .None }
-        .Some(((r.free * r.unit).to_i64(), ((r.all - r.free) * r.unit).to_i64()))
+        let used = if r.all > r.free { r.all - r.free } else { 0 }
+        let cap = if r.unit > 0 { std.i64.MAX.to_u64() / r.unit } else { 0 }
+        .Some(((std.num.min(r.free, cap) * r.unit).to_i64(), (std.num.min(used, cap) * r.unit).to_i64()))
     }
 }
 /// Whether a drive of this kind is on another computer, or may be. `autofs` is a place where one is only mounted

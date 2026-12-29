@@ -479,7 +479,11 @@ fn Bus.step(mut b: Bus, line: std.os.Fd, film: Option<peebee.app.Playing>, now: 
     let out: Vec<peebee.app.Remote> = []
     if b.dead { return out }
     loop {
-        match try std.sys.Net.recv_upto(line, mut b.inbox, 4096) {
+        if b.inbox.len() >= LONGEST {
+            b.dead = true
+            return out
+        }
+        match try std.sys.Net.recv_upto(line, mut b.inbox, std.num.min(4096, LONGEST - b.inbox.len())) {
             .Ok(0) => {
                 b.dead = true
                 return out
@@ -491,10 +495,22 @@ fn Bus.step(mut b: Bus, line: std.os.Fd, film: Option<peebee.app.Playing>, now: 
     out = b.read(now)
     b.tell(film, now)
     b.watch_over(film is .Some(p) && p.going)
+    if b.outbox.len() > LONGEST {
+        b.dead = true
+        b.outbox.clear()
+        return out
+    }
     while !b.outbox.is_empty() {
-        let n = std.sys.Net.send_from(line, b.outbox, 0) ?? 0
-        if n == 0 { break }
-        b.outbox.consume(n)
+        match try std.sys.Net.send_from(line, b.outbox, 0) {
+            .Ok(0) => break
+            .Ok(n) => b.outbox.consume(n)
+            .Err(e) if e.kind == .WouldBlock => break
+            .Err(_) => {
+                b.dead = true
+                b.outbox.clear()
+                break
+            }
+        }
     }
     out
 }

@@ -98,11 +98,13 @@ priv fn moov_may_have_cover(b: [u8]) -> bool {
         let .Some(stbl) = inside(b, minf, "stbl") else { return true }
         let .Some(stsd) = inside(b, stbl, "stsd") else { return true }
         let .Some(entry) = box_at(b, stsd.from + 8, stsd.to) else { return true }
-        let video = named(b, entry.from - 4, "avc1") || named(b, entry.from - 4, "avc3") || named(b, entry.from - 4, "hvc1") || named(b, entry.from - 4, "hev1") || named(b, entry.from - 4, "av01") || named(b, entry.from - 4, "vp09") || named(b, entry.from - 4, "vp08") || named(b, entry.from - 4, "mp4v")
+        let video = is_box(entry.name, "avc1") || is_box(entry.name, "avc3") || is_box(entry.name, "hvc1") || is_box(entry.name, "hev1") || is_box(entry.name, "av01") || is_box(entry.name, "vp09") || is_box(entry.name, "vp08") || is_box(entry.name, "mp4v")
         if !video { return true }
     }
     false
 }
+
+priv fn is_box(name: u64, kind: str) -> bool { number(std.bytes.of_str(kind), 0, 4) == .Some(name) }
 
 priv fn matroska_may_have_cover(fd: std.os.Fd, start: [u8], size: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let .Some(head) = element_at(start, 0) else { return true }
@@ -140,7 +142,7 @@ priv fn matroska_may_have_cover(fd: std.os.Fd, start: [u8], size: u64) -> bool n
 /// The bytes from `from` to `to`, out of `start` if they're in it.
 priv fn piece(fd: std.os.Fd, start: [u8], from: u64, to: u64) -> Option<std.bytes.Bytes> needs { std.sys.Fs } fails { std.sys.IoError } {
     if to < from || to - from > LARGEST { return .None }
-    let out = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.with_capacity(to - from)
     if to <= start.len() {
         out.push_bytes(start[from..to])
         return .Some(out)
@@ -419,7 +421,10 @@ priv fn description(b: [u8], all: Part) -> Option<str> {
 }
 
 /// How many units a second has in `mvhd` or `mdhd`, which start alike.
-priv fn clock_of(b: [u8], head: Part) -> Option<u64> { number(b, head.from + (if number(b, head.from, 1)? == 1 { 20 } else { 12 }), 4) }
+priv fn clock_of(b: [u8], head: Part) -> Option<u64> {
+    let h = b[head.from..head.to]
+    number(h, if number(h, 0, 1)? == 1 { 20 } else { 12 }, 4)
+}
 
 /// One track, and how long it plays. `clock` is what the film's own times count in.
 priv fn mp4_track(b: [u8], trak: Part, index: i64, clock: u64) -> Option<(peebee.Track, i64)> {
@@ -429,9 +434,10 @@ priv fn mp4_track(b: [u8], trak: Part, index: i64, clock: u64) -> Option<(peebee
     let hdlr = inside(b, mdia, "hdlr")?
     let stbl = inside(b, inside(b, mdia, "minf")?, "stbl")?
     let stsd = inside(b, stbl, "stsd")?
-    let long = number(b, mdhd.from, 1)? == 1
+    let mh = b[mdhd.from..mdhd.to]
+    let long = number(mh, 0, 1)? == 1
     let scale = clock_of(b, mdhd)?
-    let length = if long { number(b, mdhd.from + 24, 8)? } else { number(b, mdhd.from + 16, 4)? }
+    let length = if long { number(mh, 24, 8)? } else { number(mh, 16, 4)? }
     // All that is in the file. An edit may leave some of it out, such as the encoder's own start, or what was
     // cut off without encoding again.
     let time = ticks(length, scale)?
@@ -439,40 +445,50 @@ priv fn mp4_track(b: [u8], trak: Part, index: i64, clock: u64) -> Option<(peebee
     if inside(b, trak, "edts") is .Some(e) {
         if inside(b, e, "elst") is .Some(list) { plays = std.num.min(time, one_edit(b, list, clock)?) }
     }
-    let code = number(b, mdhd.from + (if long { 32 } else { 20 }), 2)?
+    let code = number(mh, if long { 32 } else { 20 }, 2)?
     // One description, or the track changes on the way.
-    if number(b, stsd.from + 4, 4)? != 1 { return .None }
+    if number(b[stsd.from..stsd.to], 4, 4)? != 1 { return .None }
     let entry = box_at(b, stsd.from + 8, stsd.to)?
-    let kind = if named(b, hdlr.from + 8, "vide") { "Video" } else if named(b, hdlr.from + 8, "soun") { "Audio" } else if named(b, hdlr.from + 8, "sbtl") { "Subtitle" } else { return .None }
-    let t = peebee.Track { index, kind, codec: "", bits: 8, lang: letters(code)?, default: number(b, tkhd.from, 4)? & 1 != 0 }
+    let hb = b[hdlr.from..hdlr.to]
+    let kind = if named(hb, 8, "vide") { "Video" } else if named(hb, 8, "soun") { "Audio" } else if named(hb, 8, "sbtl") { "Subtitle" } else { return .None }
+    let t = peebee.Track { index, kind, codec: "", bits: 8, lang: letters(code)?, default: number(b[tkhd.from..tkhd.to], 0, 4)? & 1 != 0 }
     let (frames, bytes) = samples(b, inside(b, stbl, "stsz")?)?
     if time > 0 { t.bitrate = rate(bytes, time) }
+    let eb = b[entry.from..entry.to]
     match t.kind {
         "Video" => {
-            t.codec = if named(b, entry.from - 4, "avc1") { "h264" } else if named(b, entry.from - 4, "hvc1") || named(b, entry.from - 4, "hev1") { "hevc" } else if named(b, entry.from - 4, "av01") { "av1" } else { return .None }
-            t.width = number(b, entry.from + 24, 2)?.to_i64()
-            t.height = number(b, entry.from + 26, 2)?.to_i64()
+            t.codec = if is_box(entry.name, "avc1") { "h264" } else if is_box(entry.name, "hvc1") || is_box(entry.name, "hev1") { "hevc" } else if is_box(entry.name, "av01") { "av1" } else { return .None }
+            t.width = number(eb, 24, 2)?.to_i64()
+            t.height = number(eb, 26, 2)?.to_i64()
             t.fps = if time > 0 { tidy(frames.to_f64() * 10_000_000.0 / time.to_f64()) } else { 0.0 }
+            if entry.to - entry.from < 78 { return .None }
             let more = Part { name: 0, from: entry.from + 78, to: entry.to }
             let setup = inside(b, more, match t.codec { "h264" => "avcC", "hevc" => "hvcC", _ => "av1C" })?
-            if inside(b, more, "pasp") is .Some(p) && number(b, p.from, 4)? != number(b, p.from + 4, 4)? { return .None }
+            if inside(b, more, "pasp") is .Some(p) {
+                let pb = b[p.from..p.to]
+                if number(pb, 0, 4)? != number(pb, 4, 4)? { return .None }
+            }
             let transfer: Option<u64> = .None
-            if inside(b, more, "colr") is .Some(c) && (named(b, c.from, "nclx") || named(b, c.from, "nclc")) { transfer = .Some(number(b, c.from + 6, 2)?) }
+            if inside(b, more, "colr") is .Some(c) {
+                let cb = b[c.from..c.to]
+                if named(cb, 0, "nclx") || named(cb, 0, "nclc") { transfer = .Some(number(cb, 6, 2)?) }
+            }
             if !video(mut t, b[setup.from..setup.to], transfer) { return .None }
         }
         "Audio" => {
             // Newer layouts of this entry are QuickTime's.
-            if number(b, entry.from + 8, 2)? != 0 { return .None }
-            t.channels = number(b, entry.from + 16, 2)?.to_i64()
-            t.rate = number(b, entry.from + 24, 2)?.to_i64()
+            if number(eb, 8, 2)? != 0 { return .None }
+            t.channels = number(eb, 16, 2)?.to_i64()
+            t.rate = number(eb, 24, 2)?.to_i64()
+            if entry.to - entry.from < 28 { return .None }
             let more = Part { name: 0, from: entry.from + 28, to: entry.to }
-            if !named(b, entry.from - 4, "mp4a") { return .None }
+            if !is_box(entry.name, "mp4a") { return .None }
             let esds = inside(b, more, "esds")?
             t.codec = "aac"
             if !aac(mut t, aac_setup(b[esds.from..esds.to])?) { return .None }
         }
         _ => {
-            if !named(b, entry.from - 4, "tx3g") { return .None }
+            if !is_box(entry.name, "tx3g") { return .None }
             t.codec = "mov_text"
         }
     }
@@ -484,9 +500,10 @@ priv fn mp4_track(b: [u8], trak: Part, index: i64, clock: u64) -> Option<(peebee
 /// How long the only edit in a list plays. `.None` if there are more, or if it is a pause, has another speed or
 /// doesn't say.
 priv fn one_edit(b: [u8], list: Part, clock: u64) -> Option<i64> {
-    if number(b, list.from, 1)? != 0 || number(b, list.from + 4, 4)? != 1 { return .None }
-    let length = number(b, list.from + 8, 4)?
-    if length == 0 || number(b, list.from + 12, 4)? > 0x7fff_ffff || number(b, list.from + 16, 4)? != 0x10000 { return .None }
+    let lb = b[list.from..list.to]
+    if number(lb, 0, 1)? != 0 || number(lb, 4, 4)? != 1 { return .None }
+    let length = number(lb, 8, 4)?
+    if length == 0 || number(lb, 12, 4)? > 0x7fff_ffff || number(lb, 16, 4)? != 0x10000 { return .None }
     ticks(length, clock)
 }
 
@@ -504,12 +521,13 @@ priv fn letters(code: u64) -> Option<str> {
 
 /// How many samples a track has, and how many bytes they are together.
 priv fn samples(b: [u8], stsz: Part) -> Option<(u64, u64)> {
-    let each = number(b, stsz.from + 4, 4)?
-    let count = number(b, stsz.from + 8, 4)?
+    let sb = b[stsz.from..stsz.to]
+    let each = number(sb, 4, 4)?
+    let count = number(sb, 8, 4)?
     if each > 0 { return .Some((count, count * each)) }
-    if count > (stsz.to - stsz.from) / 4 || stsz.from + 12 + count * 4 > stsz.to { return .None }
+    if sb.len() < 12 || count > (sb.len() - 12) / 4 { return .None }
     let sum: u64 = 0
-    let table = b[stsz.from + 12..stsz.from + 12 + count * 4]
+    let table = sb[12..12 + count * 4]
     for i in 0..count { sum += std.bytes.load_u32_be(table, i * 4).to_u64() }
     .Some((count, sum))
 }
@@ -641,7 +659,9 @@ priv fn matroska(fd: std.os.Fd, start: [u8], size: u64) -> Option<peebee.Media> 
     if tags is .Some(part) && part.to - part.from <= 1_048_576 {
         if piece(fd, start, part.from, part.to)? is .Some(b) { film.description = matroska_plot(b, video) ?? "" }
     }
-    film.ticks = lasting(film.ticks, matroska_late(fd, start, segment.from, size)?)
+    if written_by_ffmpeg(about) is .Some(_) {
+        film.ticks = lasting(film.ticks, matroska_late(fd, start, segment.from, size)?)
+    }
     if silent.is_empty() || first_sounds(fd, start, at, size, mut film, silent)? { .Some(film) } else { .None }
 }
 

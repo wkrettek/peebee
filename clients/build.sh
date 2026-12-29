@@ -17,7 +17,8 @@ elif [ $# -eq 0 ]; then
 fi
 film/patch.sh
 blood pkg fetch
-blood check ios # Only a Mac can build it, but any machine can tell that it still fits.
+# CI checks iOS alongside the app tests.
+if [ "${PEEBEE_CI:-}" != build ]; then blood check ios; fi
 out="$(cd .. && pwd)/build"
 finish_web() {
   # Browsers that take gzip get these, a third of the size.

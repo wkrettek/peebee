@@ -30,8 +30,8 @@ fn App.film_grid(a: App) -> ui.Id {
 
 fn App.fold_panel(mut a: App) {
     while a.inline_open() {
-        let _ = a.screens.pop() ?? return
-        let _ = (try a.behind.pop()).ok() ?? return
+        let _ = a.screens.pop() ?? break
+        let _ = try a.behind.pop()
     }
     let stale = a.panel.stale
     a.panel = Panel {}
@@ -165,6 +165,7 @@ fn cast_row(a: App, c: Credits, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     if !c.director.is_empty() { quiet(mut v, "director", "Directed by   ${c.director}", t) }
 }
 
+@derive(Copy)
 struct SeasonRow { first: u64, start: u64, end: u64, last: u64, across: u64, width: f32 }
 
 fn Panel.seasons(p: Panel, all: Vec<Item>, room: f32) -> Vec<SeasonRow> {

@@ -23,7 +23,7 @@ let list = ''
 for (const [name, file, W, H, bits, how] of films) {
   const [w, h] = small ? [W / 6 + (file === 'b.mkv' ? 32 : 0), H / 6] : [W, H]
   const format = bits === 10 ? 'yuv420p10le' : 'yuv420p', at = join(to, file)
-  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', scene(w, h), '-pix_fmt', format, ...how, '-an', '-fflags', '+bitexact', at], { stdio: ['ignore', 'inherit', 'ignore'] })
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', scene(w, h), '-pix_fmt', format, ...how, '-an', '-fflags', '+bitexact', at], { stdio: ['ignore', 'inherit', 'inherit'] })
   const sums = execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', at, '-fps_mode', 'passthrough', '-pix_fmt', format, '-f', 'framemd5', '-'], { encoding: 'utf8' }).split('\n').filter(l => l && !l.startsWith('#')).map(l => l.split(',').at(-1).trim())
   if (sums.length !== N || new Set(sums).size !== N) throw Error(`${name}: ${sums.length} pictures, ${new Set(sums).size} of them different, and not ${N}`)
   if (small) execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', at, '-fps_mode', 'passthrough', '-vf', `pad=${w}:${Math.ceil(h / 16) * 16}`, '-pix_fmt', bits === 10 ? 'p010le' : 'nv12', '-f', 'rawvideo', join(to, `${name.replace(/[ ,].*/, '').replace('.', '').toLowerCase()}-${w}.raw`)])

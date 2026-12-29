@@ -65,11 +65,19 @@ pub fn Id.parse(text: str) -> Option<Id> {
     if digits == 32 { .Some(Id { hi, lo }) } else { .None }
 }
 
+priv const HEX: [u8; 16] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f']
+
+pub fn Id.push_hex(id: Id, mut out: std.bytes.Bytes) {
+    out.reserve(32)
+    for word in [id.hi, id.lo] {
+        for i in 0..16 { out.push_byte(HEX[(word >> ((15 - i) * 4)) & 15]) }
+    }
+}
+
 pub fn Id.hex(id: Id) -> str {
     let out = std.bytes.Bytes.with_capacity(32)
-    out.push_u64_be(id.hi)
-    out.push_u64_be(id.lo)
-    std.enc.hex_str(out)
+    id.push_hex(mut out)
+    std.text.from_utf8(out.into_vec()) ?? ""
 }
 
 /// A number that puts IDs in a different order for each `seed`.
@@ -244,18 +252,19 @@ pub fn Item.overview(i: Item) -> view str from { i } {
 
 /// The film as it is when it is played from one of its versions, which then changes places with the first file.
 pub fn Item.turned(i: Item, n: u64) -> Item {
-    let out = i.clone()
-    let v = i.versions[n].clone()
     let old = Version { key: i.file_id().hex(), path: i.path.clone(), size: i.size, modified: i.modified, media: i.media.clone(), beside: i.beside.clone() }
-    out.versions = [old]
-    for k in 0..i.versions.len() { if k != n { out.versions.push(i.versions[k].clone()) } }
-    out.source = Id.parse(v.key)
-    out.path = v.path.clone()
-    out.size = v.size
-    out.modified = v.modified
-    out.media = v.media.clone()
-    out.beside = v.beside.clone()
-    out
+    let versions = Vec.with_capacity(i.versions.len())
+    versions.push(old)
+    for k in 0..i.versions.len() { if k != n { versions.push(i.versions[k].clone()) } }
+    let v = i.versions[n]
+    Item {
+        id: i.id, kind: i.kind, library: i.library, parent: i.parent, name: i.name.clone(), sort: i.sort.clone(), search: i.search.clone()
+        song: i.song.clone(), note: i.note.clone(), told: i.told.clone()
+        year: i.year, number: i.number, season_number: i.season_number, series: i.series, season: i.season
+        path: v.path.clone(), size: v.size, modified: v.modified, added: i.added
+        poster: i.poster.clone(), poster_modified: i.poster_modified, still: i.still, images: i.images.clone()
+        media: v.media.clone(), beside: v.beside.clone(), versions, source: Id.parse(v.key)
+    }
 }
 
 /// The ID that apps know the item's file by. The first file has the film's own.
@@ -679,12 +688,16 @@ priv fn State.bar(mut st: State) {
         let out: Set<Id> = Set.new()
         for i in st.items {
             if i.kind is .Video { continue }
+            if !u.rights.library(i.library) {
+                let _ = out.insert(i.id)
+                continue
+            }
             let show = if i.series is .Some(s) && st.item(s) is .Some(x) { if x.told is .Some(e) { Option<rights.Fact>.Some(e.fact(st.facts.get_cloned(x.path))) } else { st.facts.get_cloned(x.path) } } else { Option<rights.Fact>.None }
             // A season has its show's folder.
             let own = if i.kind is .Season { Option<rights.Fact>.None } else { st.facts.get_cloned(i.path) }
             if i.told is .Some(e) { own = .Some(e.fact(own)) }
             if own is .None { for v in i.versions { if own is .None { own = st.facts.get_cloned(v.path) } } }
-            if !u.rights.library(i.library) || !u.rights.item(if i.kind is .Movie { "Movie" } else { "Series" }, own, show) { let _ = out.insert(i.id) }
+            if !u.rights.item(if i.kind is .Movie { "Movie" } else { "Series" }, own, show) { let _ = out.insert(i.id) }
         }
         // Nothing is left of a show that is out of sight.
         for i in st.items { if i.series is .Some(s) && out.contains(s) || i.kind is .Video && out.contains(i.parent) { let _ = out.insert(i.id) } }
@@ -704,12 +717,15 @@ pub fn State.sees_library(st: State, user: Id, id: Id) -> bool { !st.barred.cont
 pub fn State.leave_seen(st: State, user: Id, mut places: Vec<u64>) { if st.barred.get_view(user) is .Some(out) { places.retain { n => !out.contains(st.items[n].id) } } }
 /// The list with this ID, if `user` may see it. Collections are a library of their own.
 pub fn State.list(st: State, user: Id, id: Id) -> Option<view lists.List> from { st } {
-    let .Some(n) = st.lists.find_index({ l => l.id == id.hex() }) else { return .None }
+    let hex = id.hex()
+    let .Some(n) = st.lists.find_index({ l => l.id == hex }) else { return .None }
     if st.sees_list(user, st.lists[n]) { st.lists.get_view(n) } else { .None }
 }
 priv fn State.sees_list(st: State, user: Id, l: lists.List) -> bool {
     if l.set { return if st.user(user) is .Some(u) { u.rights.library(st.shelf(true)) } else { false } }
-    l.open || l.owner == user.hex() || l.shares.any({ s => s.user == user.hex() })
+    if l.open { return true }
+    let hex = user.hex()
+    l.owner == hex || l.shares.any({ s => s.user == hex })
 }
 /// The ID of what holds all collections (`set`), or all playlists.
 pub fn State.shelf(st: State, set: bool) -> Id { st.secret.id("shelf", if set { "boxsets" } else { "playlists" }) }
@@ -729,8 +745,9 @@ pub fn State.save_list(mut st: State, l: lists.List) needs { sql.Db } fails { sq
     st.sort_lists()
 }
 pub fn State.drop_list(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"DELETE FROM lists WHERE id = ${id.hex()}".exec()?
-    st.lists.retain { l => l.id != id.hex() }
+    let hex = id.hex()
+    let _ = sql"DELETE FROM lists WHERE id = $hex".exec()?
+    st.lists.retain { l => l.id != hex }
 }
 priv fn State.sort_lists(mut st: State) { st.lists.sort_by { a, b => names.sort_name(a.name).cmp(names.sort_name(b.name)).then_with({ => a.added.cmp(b.added) }) } }
 /// What the home screen shows: the libraries, and playlists and collections if there are any to see.
@@ -1327,19 +1344,24 @@ priv fn State.gone(mut st: State, token: Id) {
 }
 
 pub fn State.remove_user(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
+    let hex = id.hex()
     sql.tx_write { mut tx =>
-        let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${id.hex()}")?
-        let _ = tx.exec(sql"DELETE FROM watches WHERE user = ${id.hex()}")?
-        let _ = tx.exec(sql"DELETE FROM app_settings WHERE user = ${id.hex()}")?
-        let _ = tx.exec(sql"DELETE FROM choices WHERE user = ${id.hex()}")?
-        for l in st.lists { if l.owner == id.hex() { let _ = tx.exec(sql"DELETE FROM lists WHERE id = ${l.id}")? } }
-        let _ = tx.exec(sql"DELETE FROM users WHERE id = ${id.hex()}")?
+        let _ = tx.exec(sql"DELETE FROM sessions WHERE user = $hex")?
+        let _ = tx.exec(sql"DELETE FROM watches WHERE user = $hex")?
+        let _ = tx.exec(sql"DELETE FROM app_settings WHERE user = $hex")?
+        let _ = tx.exec(sql"DELETE FROM choices WHERE user = $hex")?
+        for l in st.lists { if l.owner == hex { let _ = tx.exec(sql"DELETE FROM lists WHERE id = ${l.id}")? } }
+        let _ = tx.exec(sql"DELETE FROM users WHERE id = $hex")?
     }?
-    st.lists.retain { l => l.owner != id.hex() }
+    st.lists.retain { l => l.owner != hex }
     if st.user(id) is .Some(u) { st.happened("UserDeleted", "User ${u.name} has been deleted", .None) }
     st.sessions.retain { _, s => s.user != id }
     st.watches.retain { k, _ => k.user != id }
     st.choices.retain { k, _ => k.user != id }
+    let _ = st.barred.remove(id)
+    let keep: Set<Seen> = Set.new()
+    for k in st.unsaved.items_view() { if k.user != id { let _ = keep.insert(k) } }
+    st.unsaved = move keep
     st.users.retain { u => u.id != id }
 }
 
@@ -1434,10 +1456,9 @@ pub fn State.drop_picture(mut st: State, id: Id) -> str needs { sql.Db, std.sys.
     let old = st.uploaded(id)
     let _ = sql"DELETE FROM uploads WHERE item = ${id.hex()}".exec()?
     let _ = st.uploads.remove(id)
-    for i in mut st.items {
-        if i.id != id { continue }
-        i.poster = ""
-        i.poster_modified = 0
+    if st.place(id) is .Some(at) && st.items[at].id == id {
+        st.items[at].poster = ""
+        st.items[at].poster_modified = 0
     }
     st.look_at(id)
     st.redress(id)?
@@ -1497,7 +1518,7 @@ pub fn State.remove_image(mut st: State, id: Id, kind: Shows, n: u64) -> str nee
         if st.extras.get_view(id) is .Some(_) { st.drop_extra(id, p.path) }
         st.extras.push_entry(id, Extra { image: p.clone(), hidden: true })
     }
-    for x in mut st.items { if x.id == id { x.images.retain { y => y.path != p.path } } }
+    if st.place(id) is .Some(at) && st.items[at].id == id { st.items[at].images.retain { y => y.path != p.path } }
     st.redress(id)?
     if ours { p.path } else { "" }
 }
@@ -1545,7 +1566,8 @@ pub fn State.forget_picture(mut st: State, user: Id) -> str needs { sql.Db } fai
     old
 }
 priv fn State.redress(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
-    let .Some(at) = st.items.find_index({ i => i.id == id }) else { return }
+    let .Some(at) = st.place(id) else { return }
+    if st.items[at].id != id { return }
     let i = st.items[at].clone()
     st.dress(mut i)
     let _ = sql"UPDATE items SET poster = ${i.poster}, poster_modified = ${i.poster_modified}, still = ${bit(i.still)}, images = ${std.json.encode<Vec<Image>>(i.images)} WHERE id = ${id.hex()}".exec()?
@@ -1562,7 +1584,8 @@ pub fn State.edit(mut st: State, id: Id, move e: Option<edits.Edit>) needs { sql
         let _ = st.edits.remove(id)
         return
     }
-    let .Some(at) = st.items.find_index({ i => i.id == id }) else { return }
+    let .Some(at) = st.place(id) else { return }
+    if st.items[at].id != id { return }
     let old = st.edits.get_cloned(id)
     st.edits.insert(id, x.clone())
     let i = st.items[at].clone()
@@ -1597,9 +1620,15 @@ pub fn State.remove_library(mut st: State, id: Id) needs { sql.Db, std.sys.Clock
 pub fn State.forget(mut st: State, gone: (view Item) -> bool) needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
     st.finish_saving()
     let ids: Vec<Id> = []
-    for it in st.items { if gone(it) { ids.push(it.id) } }
+    let drop: Set<Id> = Set.new()
+    for it in st.items {
+        if gone(it) {
+            ids.push(it.id)
+            let _ = drop.insert(it.id)
+        }
+    }
     sql.tx_write { mut tx => for id in ids { let _ = tx.exec(sql"DELETE FROM items WHERE id = ${id.hex()}")? } }?
-    st.items.retain { it => !ids.contains(it.id) }
+    st.items.retain { it => !drop.contains(it.id) }
     st.arrange()
 }
 

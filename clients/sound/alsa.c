@@ -56,7 +56,9 @@ static int feed(Ear *e) {
     long room = CARD, ahead = 0;
     if (e->runs) {
         // Not every way behind ALSA says that it ran dry, but the clock does.
-        int dry = e->lasts && now() > e->lasts, r = dry ? -EPIPE : e->pcm_avail_delay(e->pcm, &room, &ahead);
+        int dry = e->lasts && now() > e->lasts, r;
+        if (dry) r = -EPIPE;
+        else { do { r = e->pcm_avail_delay(e->pcm, &room, &ahead); } while (r == -EINTR); }
         if (r == -EPIPE) { if (again(e) < 0) return -1; room = CARD; ahead = 0; }
         else if (r < 0) return -1;
         else {
@@ -69,7 +71,8 @@ static int feed(Ear *e) {
     int64_t n = least_of(least_of(e->written - e->given, CARD - ahead), room);
     while (n > 0) {
         int64_t at = e->given % KEPT;
-        long some = e->pcm_writei(e->pcm, &e->kept[at * 2], (unsigned long)least_of(n, KEPT - at));
+        long some;
+        do { some = e->pcm_writei(e->pcm, &e->kept[at * 2], (unsigned long)least_of(n, KEPT - at)); } while (some == -EINTR);
         if (some == -EAGAIN || some == 0) break;
         if (some == -EPIPE) return again(e);
         if (some < 0) return -1;
@@ -94,7 +97,15 @@ static int32_t step(void *ear, int64_t wait_us, int64_t least, int64_t *out, siz
         int ms = e->held ? (wait_us < 0 ? -1 : (int)(least_of(left, 1000000000) / 1000000) + 1) : 10;
         struct pollfd f = { .fd = e->bell, .events = POLLIN };
         char some[64];
-        if ((rung = poll(&f, 1, ms) > 0)) while (read(e->bell, some, sizeof some) == sizeof some) {}
+        int pr;
+        do { pr = poll(&f, 1, ms); } while (pr < 0 && errno == EINTR);
+        if ((rung = pr > 0)) {
+            for (;;) {
+                ssize_t got = read(e->bell, some, sizeof some);
+                if (got < 0 && errno == EINTR) continue;
+                if (got < (ssize_t)sizeof some) break;
+            }
+        }
     }
     out[0] = ROOM - (e->written - e->given);
     out[1] = e->written;
@@ -106,7 +117,15 @@ static int32_t step(void *ear, int64_t wait_us, int64_t least, int64_t *out, siz
 
 static int32_t give(void *ear, const float *sound, size_t n) {
     Ear *e = ear;
-    for (size_t i = 0; i + 1 < n; i += 2, e->written++) memcpy(&e->kept[e->written % KEPT * 2], &sound[i], FRAME);
+    size_t frames = n / 2;
+    if ((int64_t)frames > KEPT - (e->written - e->given)) return -1;
+    if (frames > 0) {
+        size_t at = (size_t)(e->written % KEPT);
+        size_t first = frames < (size_t)KEPT - at ? frames : (size_t)KEPT - at;
+        memcpy(&e->kept[at * 2], sound, first * FRAME);
+        if (frames > first) memcpy(e->kept, sound + first * 2, (frames - first) * FRAME);
+        e->written += (int64_t)frames;
+    }
     return 0;
 }
 
@@ -185,5 +204,13 @@ void peebee_ear_close(void *ear) { WAY(ear)->close(ear); }
 void peebee_ear_nap(int32_t bell, int32_t ms) {
     struct pollfd f = { .fd = bell, .events = POLLIN };
     char rung[64];
-    if (poll(&f, 1, ms) > 0) while (read(bell, rung, sizeof rung) == sizeof rung) {}
+    int pr;
+    do { pr = poll(&f, 1, ms); } while (pr < 0 && errno == EINTR);
+    if (pr > 0) {
+        for (;;) {
+            ssize_t got = read(bell, rung, sizeof rung);
+            if (got < 0 && errno == EINTR) continue;
+            if (got < (ssize_t)sizeof rung) break;
+        }
+    }
 }

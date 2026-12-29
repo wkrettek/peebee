@@ -2,8 +2,9 @@
 import { after, before } from 'node:test'
 import { player as test } from './shard.mjs'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, talking, until } from './lib.mjs'
@@ -49,13 +50,15 @@ const leave = async () => {
   const page = ms => until('Play on the film page', async () => await app.find('Add to a list', 'button') && await app.find('Play', 'button'), ms)
   // The first press may only leave the full screen. A second one too early would leave the film's page as well.
   await app.key('Escape'); await page(1500).catch(() => app.key('Escape')); await page(10000)
-  await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+  await app.click('Back', 'button'); await app.gone('Add to a list'); await app.see('Films', { role: 'heading' })
 }
 /// Opens a film, does something in it, and goes back to the list.
 let began = 0
 const watching = async (name, what) => {
   // What the eye says is read late while a key is pressed, so what it saw of the film before may still come.
-  await app.click(named(name), 'button'); await app.see('Play', { role: 'button' }); await eye.still(150); eye.seen.length = 0; began = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
+  await app.click(named(name), 'button')
+  await Promise.all([app.see(named(name), { role: 'heading' }), waitForPlay(10000), eye.still(150)])
+  eye.seen.length = 0; began = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   try { await what(truth(name)) } finally { await leave() }
 }
 /// Stops at the film's very start.
@@ -86,13 +89,13 @@ for (const name of FILMS) {
   }))
 }
 
-const waitForPlay = async () => {
+const waitForPlay = async (ms = 5000) => {
   let previous
   await until('Play to settle inside the window', async () => {
     const play = await app.find('Play', 'button'), settled = play && play.y === previous && play.y >= 0 && play.y + play.h <= SIZE.height
     previous = play?.y
     return settled
-  }, 5000)
+  }, ms)
 }
 
 test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
@@ -386,9 +389,19 @@ test('APP-3497 APP-6930 the server goes away while a film plays, and comes back'
 test('APP-34950 the sound of a film is heard with its picture, and only then', { timeout: 40000 }, async () => {
   await app.click('Lips', 'button'); eye.seen.length = 0; await room.listen(); await room.further(100); await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   try {
-    const wait = ms => sleep(ms), press = async key => await eye.press(`key ${key}`) * 1e6 // sleep: it plays, and is listened to
-    await wait(2200); const stops = await press('space'); await wait(800); const goes = await press('space'); await wait(1400); const jumps = await press('Right'); await wait(2200)
-    const hushed = await press('m'); await wait(1000); const loud = await press('m'); await wait(1700); const ends = await press('space'); await room.further(300)
+    // The first half of each second encodes its number. Press in the gap between tones.
+    const press = async (key, second) => {
+      if (second !== undefined) {
+        const signal = AbortSignal.timeout(5000)
+        while (!eye.seen.some(s => s.top >= second * 24 + 16)) await once(eye.kid.stdout, 'data', { signal })
+      }
+      return await eye.press(`key ${key}`) * 1e6
+    }
+    const stops = await press('space', 2)
+    await sleep(800) // sleep: listen for silence while paused
+    const goes = await press('space'), jumps = await press('Right', 3)
+    const hushed = await press('m', 15), loud = await press('m', 16), ends = await press('space', 18)
+    await room.further(300)
     const seen = eye.seen.filter(s => s.top >= 0).map(s => ({ t: s.t * 1e6, at: s.top / 24 })), shown = t => { const s = seen.findLast(s => s.t <= t); return s ? s.at + Math.min((t - s.t) / 1e9, 1 / 24) : NaN }
     // A number that a key cut off can't be understood.
     const cut = m => [stops, jumps, hushed, ends].some(p => p > m.at && p < m.at + 6e8), marks = room.marks().filter(m => !cut(m)), off = marks.map(m => ({ second: m.second, off: Math.round((m.second - shown(m.at)) * 1000) }))
@@ -415,7 +428,8 @@ test('APP-34956 a song plays, stands still, jumps and ends', { timeout: 40000 },
 })
 
 test('APP-3518 a film that the server converts', { timeout: 90000 }, async () => {
-  await app.click('Other', 'button'); eye.seen.length = 0; await room.listen(); const tried = door.log.length; await app.click('Resume from 3:23', 'button')
+  await eye.still(150); eye.seen.length = 0
+  await app.click('Other', 'button'); await room.listen(); const tried = door.log.length; await app.click('Resume from 3:23', 'button')
   // The numbers and the spoken seconds begin anew every 20 s. A keyframe may show first, and an encoder can make a number unreadable.
   const all = [], shown = () => eye.seen.filter(s => s.top >= 0), here = async (what, to) => {
     const n = Math.round(to % 20 * 24), right = s => s.t >= at + 100 && Math.abs(s.top - n) < 6; await until(what, () => shown().some(right), 15000); await until('it plays on', () => shown().length > shown().findIndex(right) + 36, 5000)
@@ -507,7 +521,10 @@ test('APP-1191 a film from a phone is upright', { timeout: 30000 }, async () => 
   mkdirSync(join(own, 'Phone')); ff('-f', 'lavfi', '-i', 'color=blue:s=640x360:r=25:d=5,drawbox=0:0:320:180:red:fill', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', join(own, 'flat.mp4')); ff('-display_rotation', '90', '-i', join(own, 'flat.mp4'), '-c', 'copy', join(own, 'Phone/Phone.mp4')); rmSync(join(own, 'flat.mp4'))
   try {
     await addLibrary(api, 'Phones', 'movies', own); await scan(api, 'the film', async () => (await api.movies()).Items.some(i => i.Name === 'Phone' && i.RunTimeTicks))
-    await app.click('Back', 'button'); await app.see('Phones', { role: 'button' }); await app.click('Phones', 'button'); await app.click('Phone', 'button'); await app.click('Play', 'button')
+    await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+    // Home can show the same film under Recently added.
+    await app.click('Phones', 'button'); await app.see('Phones', { role: 'heading' })
+    await app.click('Phone', 'button'); await app.click('Play', 'button')
     const shot = join(own, 'shot.png'), corners = async () => { await app.screenshot(shot); const d = ff('-i', shot, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'); return [[540, 180], [740, 180], [540, 540], [740, 540], [200, 360]].map(([x, y]) => { const [r, , b] = d.subarray((y * 1280 + x) * 3); return r > 150 ? 'red' : b > 150 ? 'blue' : 'black' }).join(' ') }
     await until('the film, upright', async () => { const c = await corners(); if (c !== 'blue blue red blue black') throw Error(c); return true }, 5000)
   } finally { await api.del('/Library/VirtualFolders?name=Phones'); rmSync(own, { recursive: true, force: true }) }
@@ -530,4 +547,46 @@ test('APP-3230 the quality follows the line, where that is switched on', { timeo
     // The film says its second, and begins anew every 20 s.
     const said = room.marks().map(m => m.second), jumps = said.slice(1).map((n, i) => (n - said[i] + 20) % 20); assert.ok(said.length > 30, `${said}`); assert.ok(jumps.every(n => n === 1), `${said}`)
   }) } finally { door.always({}); look?.close(); await other.leave() }
+})
+
+test('APP-8150 embedded decoder cache-file fallback handles unusable dir, stale cache pruning, corruption, and mid-session deletion', { timeout: 90000 }, async () => {
+  const client = process.env.PEEBEE_CLIENT ?? process.env.PEEBEE_NATIVE ?? new URL('../build/peebee-client', import.meta.url).pathname
+  const base = mkdtempSync(join(tmpdir(), 'cache-fb-'))
+  const badRt = join(base, 'rt-bad'), cacheRoot = join(base, 'cache'), cacheDir = join(cacheRoot, 'peebee')
+  mkdirSync(join(badRt, 'peebee'), { recursive: true }); chmodSync(join(badRt, 'peebee'), 0o770)
+  mkdirSync(cacheDir, { recursive: true }); chmodSync(cacheDir, 0o700)
+  const stale = join(cacheDir, 'peebee-decode-00000000000000000000000000000000'); writeFileSync(stale, 'old', { mode: 0o500 })
+  const fbEnv = { ...process.env, PEEBEE_DECODER_NO_MEMFD: '1', XDG_RUNTIME_DIR: badRt, XDG_CACHE_HOME: cacheRoot, HOME: base }
+  const saved = Object.fromEntries(['PEEBEE_DECODER_NO_MEMFD', 'XDG_RUNTIME_DIR', 'XDG_CACHE_HOME'].map(k => [k, process.env[k]]))
+  const two = new Person(door.url); let a
+  try {
+    // 1. CLI exec_embedded fallback: skips group-writable XDG_RUNTIME_DIR/peebee, extracts 0500 into XDG_CACHE_HOME/peebee, and prunes stale sibling.
+    const k1 = spawnSync(client, ['--kinds'], { env: fbEnv, encoding: 'utf8', timeout: 15000 })
+    assert.equal(k1.status, 0, k1.stderr); assert.ok(JSON.parse(k1.stdout).video.includes('h264'))
+    assert.ok(!existsSync(stale), 'stale peebee-decode-* file was not pruned')
+    const files = readdirSync(cacheDir).filter(f => f.startsWith('peebee-decode-'))
+    assert.equal(files.length, 1, `expected 1 cached decoder in ${cacheDir}, got ${files}`)
+    const cached = join(cacheDir, files[0])
+    assert.equal(statSync(cached).mode & 0o777, 0o500, 'cached decoder must be 0500')
+    // 2. Corrupted cached file of the same size must be detected by byte comparison and rewritten.
+    chmodSync(cached, 0o700)
+    const orig = readFileSync(cached), corrupt = Buffer.from(orig); corrupt[0] ^= 0xff; corrupt[corrupt.length - 1] ^= 0xff
+    writeFileSync(cached, corrupt); chmodSync(cached, 0o500)
+    const k2 = spawnSync(client, ['--kinds'], { env: fbEnv, encoding: 'utf8', timeout: 15000 })
+    assert.equal(k2.status, 0, k2.stderr); assert.ok(readFileSync(cached).equals(orig), 'corrupted cache file was not rewritten')
+    // 3. Real peebee-client GUI start_embedded -> spawn_from_cache + mid-session deletion recovery.
+    rmSync(cached)
+    process.env.PEEBEE_DECODER_NO_MEMFD = '1'; process.env.XDG_RUNTIME_DIR = badRt; process.env.XDG_CACHE_HOME = cacheRoot
+    a = await two.open(); await a.fill('Name', USER); await a.fill('Password', PASS); await a.click('Sign in', 'button')
+    await a.click('Films', 'button'); await a.click(named('h264.mp4'), 'button'); await a.click('Play', 'button')
+    await until('plays via cache fallback', async () => await a.position() > 1.0, 15000)
+    assert.ok(existsSync(cached) && readFileSync(cached).equals(orig), 'GUI did not create verified cache file')
+    await a.key('Escape'); await a.see('Play', { role: 'button' })
+    rmSync(cached)
+    await a.click('Play', 'button'); await until('replays after cache deletion', async () => await a.position() > 1.5, 15000)
+    assert.ok(existsSync(cached) && readFileSync(cached).equals(orig), 'GUI did not recreate deleted cache file mid-session')
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    await two.leave(); rmSync(base, { recursive: true, force: true })
+  }
 })

@@ -31,7 +31,7 @@ priv struct Cue { from: i64, to: i64, words: str }
 
 /// `vtt` in another form, with what to call it.
 pub fn turn(vtt: str, form: Form) -> (std.bytes.Bytes, str) {
-    let out = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.with_capacity(vtt.len())
     match form {
         .Vtt | .Ass | .Sup => {
             out.push_str(vtt)
@@ -74,26 +74,28 @@ priv fn read(vtt: str) -> Vec<Cue> {
     let to: i64 = 0
     let words = ""
     let inside = false
-    for raw in "$vtt\n\n".split("\n") {
+    for raw in vtt.split("\n") {
         let l = raw.trim_end()
         if l.is_empty() {
-            if inside && !words.is_empty() { out.push(Cue { from, to, words: words.clone() }) }
+            if inside && !words.is_empty() { out.push(Cue { from, to, words: std.mem.take(mut words) }) }
             inside = false
         } else if inside {
-            let plain = l.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&amp;", "&")
             // Added to in place. Copying what is there for each line would take seconds for a long caption, and
             // everyone's streams would wait.
             if !words.is_empty() { words.push("\n") }
-            words.push(plain)
+            if l.contains("&") {
+                words.push(l.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&amp;", "&"))
+            } else { words.push(l) }
         } else {
             let sides = l.split(" --> ")
             if sides.len() != 2 { continue }
             from = time(sides[0].trim()) ?? continue
             to = time(sides[1].trim().split(" ")[0]) ?? continue
-            words = ""
+            words.clear()
             inside = true
         }
     }
+    if inside && !words.is_empty() { out.push(Cue { from, to, words }) }
     out
 }
 

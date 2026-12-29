@@ -69,10 +69,10 @@ pub struct Core {
     /// Which sound track, if somebody chose one.
     track: Option<u64> = .None
     /// Sound that lies in the ring and waits, up to where the helper filled it, and up to where it was given back.
-    sounds: Vec<Heard> = [], filled: u64 = 0, freed: u64 = 0
+    sounds: Vec<Heard> = [], sounds_head: u64 = 0, filled: u64 = 0, freed: u64 = 0
     /// Only the newest goal waits, so an old jump never stands in line.
     unsaid: Option<Goal> = .None
-    out: Vec<std.bytes.Bytes> = []
+    out: Vec<std.bytes.Bytes> = [], out_head: u64 = 0
     slots: Vec<Slot> = []
     /// In which slot a block lies, or will.
     places: Map<u64, u64> = Map.new()
@@ -104,12 +104,14 @@ pub fn Core.renew(mut c: Core) {
     c.shape.pictures = 0
     c.shape.picture_bytes = 0
     c.out = [say_open(c.shape)]
+    c.out_head = 0
     c.loans.clear()
     for s in mut c.slots { s.lent = 0 }
     c.readers = [.None, .None]
     c.tracks = []
     c.newest = 0
     c.sounds = []
+    c.sounds_head = 0
     c.filled = 0
     c.freed = 0
     c.kept.clear()
@@ -171,15 +173,25 @@ pub fn Core.choose(mut c: Core, track: Option<u64>, at_us: i64) {
 }
 
 /// The next piece of sound. It may be read until [[Core.took_sound]] gives its room back.
-pub fn Core.sound(c: Core) -> Option<Heard> { if c.sounds.is_empty() { .None } else { .Some(c.sounds[0]) } }
+pub fn Core.sound(c: Core) -> Option<Heard> { if c.sounds_head >= c.sounds.len() { .None } else { .Some(c.sounds[c.sounds_head]) } }
 pub fn Core.took_sound(mut c: Core) {
-    if c.sounds.is_empty() { return }
-    let h = c.sounds.remove(0) ?? return
+    if c.sounds_head >= c.sounds.len() { return }
+    let h = c.sounds[c.sounds_head]
+    c.sounds_head += 1
+    if c.sounds_head >= c.sounds.len() {
+        c.sounds.clear()
+        c.sounds_head = 0
+    } else if c.sounds_head >= 64 {
+        let rest = c.sounds[c.sounds_head..c.sounds.len()].to_vec()
+        c.sounds = rest
+        c.sounds_head = 0
+    }
     c.free(h.place + h.frames)
 }
 /// Sound of another place, or of another track, isn't wanted any more.
 fn Core.hush(mut c: Core) {
-    c.sounds = []
+    c.sounds.clear()
+    c.sounds_head = 0
     c.free(c.filled)
 }
 fn Core.free(mut c: Core, place: u64) {
@@ -200,10 +212,26 @@ pub fn Core.give(mut c: Core, p: Picture) { if c.kept.remove(p.number) { c.out.p
 pub fn Core.speech(c: Core) -> Option<std.bytes.Bytes> {
     // It has to know the film first, and a new place goes before everything else.
     if c.state != .Opening && c.unsaid is .Some(g) { return .Some(say_goal(g)) }
-    c.out.get_cloned(0)
+    c.out.get_cloned(c.out_head)
 }
 pub fn Core.heard(mut c: Core) {
-    if c.state != .Opening && c.unsaid is .Some(_) { c.unsaid = .None } else if !c.out.is_empty() { let _ = try c.out.remove(0) }
+    if c.state != .Opening && c.unsaid is .Some(_) { c.unsaid = .None } else if c.out_head < c.out.len() {
+        c.out_head += 1
+        if c.out_head >= c.out.len() {
+            c.out.clear()
+            c.out_head = 0
+        } else if c.out_head >= 64 {
+            let rest: Vec<std.bytes.Bytes> = Vec.with_capacity(c.out.len() - c.out_head)
+            let old = std.mem.take(mut c.out)
+            let idx: u64 = 0
+            for item in move old {
+                if idx >= c.out_head { rest.push(move item) }
+                idx += 1
+            }
+            c.out = rest
+            c.out_head = 0
+        }
+    }
 }
 
 /// How many blocks are fetched ahead of each reader. Both together always leave one for a new place and one besides, so

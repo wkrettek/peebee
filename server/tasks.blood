@@ -95,7 +95,7 @@ priv fn next(when: str, home: i64) -> Option<i64> {
         let wait = match peebee.field(one, "Type") {
             "IntervalTrigger" => std.num.max(ticks(one, "IntervalTicks") ?? 0, LEAST_NS)
             "DailyTrigger" => ahead(at - home % DAY_NS, DAY_NS)
-            "WeeklyTrigger" => ahead((day(peebee.field(one, "DayOfWeek")) ?? 0 - today) * DAY_NS + at - home % DAY_NS, 7 * DAY_NS)
+            "WeeklyTrigger" => ahead(((day(peebee.field(one, "DayOfWeek")) ?? 0) - today) * DAY_NS + at - home % DAY_NS, 7 * DAY_NS)
             // It always runs at the start.
             _ => continue
         }

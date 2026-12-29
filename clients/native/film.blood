@@ -110,7 +110,10 @@ fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, sound: i64, o
     }
     f.stop(line)
     if url != f.url { f.mended = .None }
-    if f.joint == 0 { f.joint = peebee.film.JointHost.new(BLOCKS) }
+    if f.joint == 0 {
+        f.joint = peebee.film.JointHost.new(BLOCKS)
+        if f.joint == 0 { return }
+    }
     f.on = true
     f.going = going
     f.url = url.clone()
@@ -244,8 +247,10 @@ fn Own.place(f: Own, now: u64) -> i64 {
 }
 /// When the film will be at `at`.
 fn Own.when(f: Own, at: i64) -> u64 {
-    let ahead = (at - f.at).to_f64() * 1000.0 / f.rate()
-    if ahead >= 0.0 { f.ns + ahead.to_u64() } else { f.ns - std.num.min((-ahead).to_u64(), f.ns) }
+    let r = f.rate()
+    if !(r > 0.0) { return f.ns }
+    let ahead = (at - f.at).to_f64() * 1000.0 / r
+    if ahead >= 0.0 { f.ns.saturating_add(ahead.to_u64()) } else { f.ns.saturating_sub((-ahead).to_u64()) }
 }
 
 /// The film moves on from `at`.
@@ -305,9 +310,10 @@ fn Own.go_on(mut f: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sy
     let drawn = false
     let shown: i64 = 0
     f.due = 0
-    while !drawn && !f.next.is_empty() {
-        let p = f.next[0]
-        let after = if f.next.len() > 1 { Option<u64>.Some(f.when(f.next[1].at_us)) } else { Option<u64>.None }
+    let used: u64 = 0
+    while !drawn && used < f.next.len() {
+        let p = f.next[used]
+        let after = if used + 1 < f.next.len() { Option<u64>.Some(f.when(f.next[used + 1].at_us)) } else { Option<u64>.None }
         let turn = f.pace.turn(now, f.when(p.at_us), after)
         if turn is .At(t) { f.due = t; break }
         if turn == .Now {
@@ -317,9 +323,10 @@ fn Own.go_on(mut f: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sy
         }
         f.until = p.at_us + p.lasts_us
         f.core.give(p)
-        let _ = try f.next.remove(0)
+        used += 1
         if turn == .Now { break }
     }
+    if used == f.next.len() { f.next.clear() } else if used > 0 { f.next = f.next[used..].to_vec() }
     let at = f.place(now)
     if f.next.is_empty() && at >= f.until {
         if f.over {
@@ -450,9 +457,12 @@ fn Own.act_on(mut f: Own, acts: Vec<peebee.film.Act>, line: std.sync.Shared<std.
 fn Own.catch_up(mut f: Own, current: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sys.Clock, peebee.film.JointHost, ScreenMemory } {
     if !f.opened || f.since != 0 || current.since != 0 { return false }
     let at = current.place(std.sys.Clock.now())
-    while !f.next.is_empty() && f.next[0].at_us + f.next[0].lasts_us <= at {
-        f.core.give(f.next.remove(0) ?? return false)
+    let drop: u64 = 0
+    while drop < f.next.len() && f.next[drop].at_us + f.next[drop].lasts_us <= at {
+        f.core.give(f.next[drop])
+        drop += 1
     }
+    if drop == f.next.len() { f.next.clear() } else if drop > 0 { f.next = f.next[drop..].to_vec() }
     while f.core.sound() is .Some(h) && h.at_us + h.frames.to_i64() * 1000000 / 48000 <= at { f.core.took_sound() }
     if f.next.len() < 2 && !f.over || f.next.is_empty() { return false }
     let p = f.next[0]
@@ -460,7 +470,7 @@ fn Own.catch_up(mut f: Own, current: Own, mut news: Vec<peebee.app.Event>) -> bo
     f.pictures = current.pictures
     if !f.show(p) { return false }
     f.core.give(p)
-    let _ = try f.next.remove(0)
+    if f.next.len() == 1 { f.next.clear() } else { f.next = f.next[1..].to_vec() }
     f.until = p.at_us + p.lasts_us
     f.staging = false
     f.shown = true
