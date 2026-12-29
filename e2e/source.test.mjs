@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { openDoor, trouble } from './door.mjs'
 import { sleep, until } from './lib.mjs'
 
-const root = fileURLToPath(new URL('..', import.meta.url)), program = join(root, 'build/peebee-try'), helper = process.env.PEEBEE_DECODER ?? process.env.PEEBEE_FILM ?? join(root, 'build/peebee-client'); let dir, mp4, mkv, other, front
+const root = fileURLToPath(new URL('..', import.meta.url)), program = process.env.PEEBEE_TRY ?? join(root, 'build/peebee-try'), helper = process.env.PEEBEE_DECODER ?? process.env.PEEBEE_FILM ?? join(root, 'build/peebee-client'); let dir, mp4, mkv, other, front
 /// Writes down when each picture of `f` is due.
 const timed = f => {
   const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 })); writeFileSync(`${f}.times`, [format.start_time, ...frames.map(x => x.best_effort_timestamp_time)].map(t => Math.round(t * 1e6)).join('\n'))
@@ -33,7 +33,7 @@ describe('the film\'s bytes', { concurrency: false }, () => {
   before(() => {
     dir = mkdtempSync(join(tmpdir(), 'source-')); mp4 = film('a.mp4', '3M'); mkv = film('a.mkv', '3M'); other = film('b.mp4', '4M')
     front = join(dir, 'front.mp4'); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', mp4, '-c', 'copy', '-movflags', '+faststart', front]); copyFileSync(`${mp4}.times`, `${front}.times`)
-    execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] })
+    if (!process.env.PEEBEE_TRY) execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] })
   })
   after(() => rmSync(dir, { recursive: true, force: true }))
   test('APP-3509 each kind of trouble by itself, and all of them at random', async () => {
