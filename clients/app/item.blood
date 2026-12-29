@@ -236,8 +236,14 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
         a.panel.steps = REVEAL_STEPS
         a.scrolling = true
     }
+    let visible = if a.host.overlays && a.host.under && (key == "resume" || key == "next") && a.shelf(key).is_some() {
+        let row = a.going_on()
+        let first = a.resume_start(row.len(), a.wide)
+        if first < row.len() { row[first].id.clone() } else { "" }
+    } else { "" }
     a.shelves.retain { s => s.key != key }
     a.shelves.push(Shelf { key: key.clone(), partial: total > items.len().to_i64(), items })
+    if !visible.is_empty() && a.going_on().find_index({ i => i.id == visible }) is .Some(n) { a.resume_from = n }
     // An item opened by its address is only now known to be a show or album.
     if a.screen() is .Page { id } && key == "page/$id" && a.shelf("show/$id") is .None && !a.expects(.Shelf { key: "show/$id" }) {
         if a.item(id) is .Some(i) {

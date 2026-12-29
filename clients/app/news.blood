@@ -98,7 +98,8 @@ fn App.rested(mut a: App) {
 fn App.saving_place(a: App) -> bool { a.returning.is_some() || a.expects(.Stopped) || a.expects(.Returned) }
 
 fn App.foreground(mut a: App) {
-    if !a.signed_in() || a.player.open || a.saving_place() { return }
+    if !a.signed_in() || a.saving_place() { return }
+    if a.player.open { a.missed = true; return }
     if a.browsing() is .Home { a.ask_onward() }
     if a.screen() is .Page { .. } { a.enter() }
 }

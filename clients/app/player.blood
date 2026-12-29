@@ -740,7 +740,11 @@ fn App.media(mut a: App, now: Playback, at: f64) {
         a.look_for_file()
         return
     }
-    if at >= 0.0 { a.player.at = at }
+    if at >= 0.0 {
+        // AVKit can jump without sending the in-app seek command.
+        if a.player.told && a.system_player() && (at - a.player.at).abs() > 1.0 { a.player.guess = .None }
+        a.player.at = at
+    }
     if a.note.starts_with("Couldn't switch ") && at >= a.player.awake { a.note = "" }
     a.player.waiting = now is .Waiting
     match now {
@@ -888,6 +892,7 @@ fn App.closing(mut a: App) {
     a.player.told = false
     a.player.told_at = a.player.at
     a.note_place()
+    if a.host.overlays && a.host.under { a.left_at(a.player.item.clone(), ticks(a.player.at)) }
     a.player.going = false
     let body = a.player.report()
     a.todo.push(.Pause)
