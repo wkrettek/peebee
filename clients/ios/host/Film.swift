@@ -10,7 +10,7 @@ final class Film: UIView {
 
     private var player = AVPlayer()
     private var picture = AVPlayerLayer()
-    private var prepared: AVURLAsset?
+    private var prepared: (url: URL, item: AVPlayerItem)?
     private var pending: AVPlayerLayer?
     private var pendingWatches: [NSKeyValueObservation] = []
     private var seeking = false, lead = 0.0
@@ -66,16 +66,17 @@ final class Film: UIView {
         unprepare()
         guard let url = URL(string: address) else { return }
         let asset = AVURLAsset(url: url)
-        prepared = asset
+        let item = Self.item(asset)
+        prepared = (url, item)
         if !on { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
         if hls {
-            // Duration needs the playlist but no media segments.
+            // Attaching an HLS item to the player here would request segment zero.
             Task { _ = try? await asset.load(.duration) }
         } else if on {
             Task { _ = try? await asset.load(.isPlayable) }
         } else {
             // A direct file can show its first frame before Play, behind the detail page.
-            player.replaceCurrentItem(with: Self.item(asset))
+            player.replaceCurrentItem(with: item)
             start = at
             if at > 0 { player.seek(to: time(at), toleranceBefore: .zero, toleranceAfter: .zero) }
         }
@@ -83,7 +84,7 @@ final class Film: UIView {
 
     func unprepare() {
         if !on { player.replaceCurrentItem(with: nil) }
-        prepared?.cancelLoading()
+        prepared?.item.asset.cancelLoading()
         prepared = nil
     }
 
@@ -92,21 +93,17 @@ final class Film: UIView {
             stop()
             return hear(["Media": ["now": "Failed", "at": at]])
         }
-        let asset = prepared?.url == url ? prepared : nil
+        let ready = prepared?.url == url ? prepared?.item : nil
         prepared = nil
-        let item: AVPlayerItem
-        if let asset, !on, let ready = player.currentItem, ready.asset === asset, ready.status != .failed {
-            item = ready
-        } else {
+        let item = if let ready, ready.status != .failed { ready } else { Self.item(AVURLAsset(url: url)) }
+        if player.currentItem !== item {
             stop()
-            item = Self.item(asset ?? AVURLAsset(url: url))
             player.replaceCurrentItem(with: item)
             start = 0
         }
         if at != start { seek(to: at) }
-        // Films are heard even when the phone is set to silent.
-        if asset == nil { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
-        try? AVAudioSession.sharedInstance().setActive(true)
+        // AVPlayer activates the session when playback starts.
+        if ready == nil { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
         watch(item)
         guard going else { return }
         // An early playImmediately can still wait for a second HLS segment.

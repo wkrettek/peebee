@@ -1125,3 +1125,42 @@ test "APP-5876 a button that hears the pointer is one stop for the Tab key" {
     }
     assert stops.len() == 29 && stops.contains("Play") && stops.contains("Play One")
 }
+
+test "APP-4730 tapping Resume during preparation reuses a playable reply and bounds the wait" {
+    for answer in [STREAM, "{}", "late"] {
+        let a = signed_in()
+        a.host.readies = true
+        a.host.overlays = true
+        let _ = a.take()
+        a.stock("resume", [Item { id: "f1", title: "One", kind: "Movie", ticks: ticks(400.0), position: ticks(80.0) }], 0)
+        let (id, _, _, _, _) = request(mut a)
+        press(mut a, .Play { id: "f1", from: ticks(80.0) })
+        let jobs = a.take()
+        assert !a.expects(.Stream)
+        if answer == "late" {
+            for job in jobs { if job is .Wake { id: timer, after: 100 } { a.hear(.Awake { id: timer }) } }
+            a.hear(.Reply { id, status: 200, body: STREAM })
+        } else { a.hear(.Reply { id, status: 200, body: answer.clone() }) }
+        assert a.expects(.Stream) == (answer != STREAM)
+        assert a.take().any({ d => d is .Play { at, .. } && at == 80.0 }) == (answer == STREAM)
+    }
+}
+
+test "APP-4730 a delayed dub cannot override a reset to server audio" {
+    let a = signed_in()
+    a.host.readies = true
+    a.host.overlays = true
+    a.likes.audio = "eng"
+    let _ = a.take()
+    a.stock("resume", [Item { id: "f1", title: "One", kind: "Movie", ticks: ticks(400.0) }], 0)
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: r#"{"MediaSources":[{"Id":"f1","DefaultAudioStreamIndex":1,"TranscodingUrl":"/jp.m3u8","MediaStreams":[{"Type":"Audio","Index":2,"Language":"eng"}]}]}"# })
+    let (dub, _, _, _, body) = request(mut a)
+    assert body.contains("AudioStreamIndex")
+    press(mut a, .OpenSettings)
+    press(mut a, .Prefer(.Audio("")))
+    press(mut a, .Back)
+    let _ = a.take()
+    a.hear(.Reply { id: dub, status: 200, body: STREAM })
+    assert !a.take().any({ d => d is .Ready { .. } })
+}

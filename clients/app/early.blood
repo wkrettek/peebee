@@ -70,20 +70,33 @@ fn App.lay_next(mut a: App) {
     }
 }
 
+fn App.cancel_probes(mut a: App) {
+    a.waiting.retain { w => !(w.want is .Readied { .. }) }
+    a.held.retain { w => !(w.want is .Readied { .. }) }
+}
+fn App.forget_preparation(mut a: App) {
+    a.cancel_probes()
+    a.usual = Usual {}
+    a.laid.clear()
+    a.laying = ""
+    a.player.laid = false
+    if !a.ready.is_empty() { a.drop_following() }
+}
+
 /// On a phone only the first Continue Watching title gets a playlist.
 fn App.lay_first(mut a: App) {
     if a.expects(.Shelf { key: "resume" }) && a.shelf("resume") is .None { return }
     let all = a.going_on()
     if !all.is_empty() && a.laying == all[0].id && a.laying_at == all[0].position {
         if a.prepared is .Some(p) && p.item == a.laying && p.quality == a.likes.quality { return }
-        if a.expects(.Readied { id: a.laying.clone(), quality: a.likes.quality }) { return }
+        if a.expects(.Readied { id: a.laying.clone(), quality: a.likes.quality, at: a.laying_at }) { return }
     }
     if !a.ready.is_empty() {
         a.ready = ""
         a.prepared = .None
         a.todo.push(.Unready)
     }
-    a.waiting.retain { w => !(w.want is .Readied { .. }) }
+    a.cancel_probes()
     a.laying = ""
     if all.is_empty() || all[0].ticks == 0 || a.laid.contains(a.place_of(all[0])) { return }
     a.laying = all[0].id.clone()

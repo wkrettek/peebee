@@ -72,14 +72,13 @@ fn Preference.options(p: Preference) -> Vec<Preference> {
 }
 
 fn App.prefer(mut a: App, move p: Preference) {
+    if p is .Quality(_) | .Audio(_) | .Subtitles(_) { a.forget_preparation() }
     match move p {
         .Quality(rate) => a.likes.quality = rate
         .Audio(code) => {
             a.likes.audio = move code
             // How films would be played is asked again.
             a.how = []
-            a.laid.clear()
-            a.usual = Usual {}
         }
         .Subtitles(code) => a.likes.subtitles = move code
         .CaptionSize(size) => a.likes.caption_size = size

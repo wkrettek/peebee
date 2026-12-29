@@ -18,12 +18,11 @@ fn App.show_tracks_of(a: App, move show: str) -> ShowTracks {
 }
 fn App.keep_show(mut a: App, move tracks: ShowTracks) {
     let was = a.show_tracks_of(tracks.show.clone())
-    if was.audio != tracks.audio || was.audio_name != tracks.audio_name {
+    if was.audio != tracks.audio || was.audio_name != tracks.audio_name || was.subtitles != tracks.subtitles || was.subtitles_name != tracks.subtitles_name {
         // How its episodes would be played is asked again.
         let others = a.how.filter { k => !(a.item(k.item) is .Some(i) && i.show == tracks.show) }
         a.how = others
-        a.laid.clear()
-        a.player.laid = false
+        a.forget_preparation()
     }
     a.likes.shows.retain { s => s.show != tracks.show }
     if a.likes.shows.len() >= SHOWS { let _ = try a.likes.shows.remove(0) }
