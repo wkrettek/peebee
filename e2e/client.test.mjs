@@ -2311,7 +2311,7 @@ scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') {
     await app.key('F11'); await goes(true, 'F11')
     app.x11('keydown', 'Escape')
-    try { await goes(false, 'Escape'); await sleep(1200) } finally { app.x11('keyup', 'Escape') }
+    try { await goes(false, 'Escape'); await sleep(1200) } finally { app.x11('keyup', 'Escape') } // sleep: hold Escape beyond the keyboard repeat delay
     await app.see('Pause', { role: 'button' })
   }
   await twice(); await goes(true, 'a double click'); await app.see('Pause', { role: 'button' }); await moves()
