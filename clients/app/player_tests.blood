@@ -1474,43 +1474,54 @@ test "APP-2863 the same title stays visible after a different title moves to the
     let another = Item { id: "c", title: "New", kind: "Movie" }
     a.stock("resume", [first.clone(), second.clone()], 0)
     press(mut a, .ResumePage(1))
-    a.stock("resume", [another, first, second], 0)
+    a.stock("resume", [another.clone(), first.clone(), second.clone()], 0)
     assert a.shows_card("b")
+    press(mut a, .ResumePage(0))
+    a.stock("resume", [first, another, second], 0)
+    assert a.shows_card("a")
 }
 
 test "APP-2863 returning and closing a paused film retains the position reported in the background" {
-    let a = at_home()
-    a.host.overlays = true
-    a.host.under = true
-    a.stock("resume", [Item { id: "f1", title: "Red Tide", kind: "Movie", ticks: ticks(400.0), position: ticks(100.0) }], 0)
-    press(mut a, .Play { id: "f1", from: ticks(100.0) })
-    let (id, _, _, _, _) = request(mut a)
-    a.hear(.Reply { id, status: 200, body: STREAM })
-    a.hear(.Media { now: .Playing, at: 200.0 })
-    heard(mut a)
-    a.hear(.Closing)
-    heard(mut a)
-    a.hear(.Foreground)
-    a.hear(.Remote { press: .Stop })
-    assert a.going_on()[0].position == ticks(200.0)
-    assert a.expects(.Shelf { key: "resume" })
+    for late in [false, true] {
+        let a = at_home()
+        a.host.overlays = true
+        a.host.under = true
+        a.stock("resume", [Item { id: "f1", title: "Red Tide", kind: "Movie", ticks: ticks(400.0), position: ticks(100.0) }], 0)
+        press(mut a, .Play { id: "f1", from: ticks(100.0) })
+        let (id, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id, status: 200, body: STREAM })
+        a.hear(.Media { now: .Playing, at: 200.0 })
+        heard(mut a)
+        a.hear(.Closing)
+        if !late { heard(mut a) }
+        a.hear(.Foreground)
+        a.hear(.Remote { press: .Stop })
+        assert a.going_on()[0].position == ticks(200.0)
+        if late {
+            assert !a.expects(.Shelf { key: "resume" })
+            heard(mut a)
+        }
+        assert a.expects(.Shelf { key: "resume" })
+    }
 }
 
 test "APP-2863 a native scrub wins over a delayed progress refresh" {
-    let a = at_home()
-    a.host.overlays = true
-    a.host.under = true
-    a.stock("resume", [Item { id: "f1", title: "Red Tide", kind: "Movie", ticks: ticks(400.0), position: ticks(100.0) }], 0)
-    a.hear(.Foreground)
-    let pending = asked(mut a)
-    press(mut a, .Play { id: "f1", from: ticks(100.0) })
-    let (id, _, _, _, _) = request(mut a)
-    a.hear(.Reply { id, status: 200, body: STREAM })
-    a.hear(.Media { now: .Playing, at: 100.0 })
-    a.hear(.Media { now: .Paused, at: 100.0 })
-    a.hear(.Media { now: .Paused, at: 200.0 })
-    for (n, _, path) in pending { if path.contains("/Resume") {
-        a.hear(.Reply { id: n, status: 200, body: r#"[{"Id":"f1","Name":"Red Tide","Type":"Movie","RunTimeTicks":4000000000,"UserData":{"PlaybackPositionTicks":700000000}}]"# })
-    } }
-    assert a.player.at == 200.0 && !a.take().any({ d => d is .Seek { .. } })
+    for reported in [false, true] {
+        let a = at_home()
+        a.host.overlays = true
+        a.host.under = true
+        a.stock("resume", [Item { id: "f1", title: "Red Tide", kind: "Movie", ticks: ticks(400.0), position: ticks(100.0) }], 0)
+        a.hear(.Foreground)
+        let pending = asked(mut a)
+        press(mut a, .Play { id: "f1", from: ticks(100.0) })
+        let (id, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id, status: 200, body: STREAM })
+        if reported { a.hear(.Media { now: .Playing, at: 100.0 }) }
+        a.hear(.Media { now: .Paused, at: 100.0 })
+        a.hear(.Media { now: .Paused, at: 200.0 })
+        for (n, _, path) in pending { if path.contains("/Resume") {
+            a.hear(.Reply { id: n, status: 200, body: r#"[{"Id":"f1","Name":"Red Tide","Type":"Movie","RunTimeTicks":4000000000,"UserData":{"PlaybackPositionTicks":700000000}}]"# })
+        } }
+        assert a.player.at == 200.0 && !a.take().any({ d => d is .Seek { .. } })
+    }
 }

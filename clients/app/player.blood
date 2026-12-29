@@ -742,7 +742,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
     }
     if at >= 0.0 {
         // AVKit can jump without sending the in-app seek command.
-        if a.player.told && a.system_player() && (at - a.player.at).abs() > 1.0 { a.player.guess = .None }
+        if a.system_player() && (now is .Paused || a.player.told) && (at - a.player.at).abs() > 1.0 { a.player.guess = .None }
         a.player.at = at
     }
     if a.note.starts_with("Couldn't switch ") && at >= a.player.awake { a.note = "" }
@@ -896,7 +896,7 @@ fn App.closing(mut a: App) {
     a.player.going = false
     let body = a.player.report()
     a.todo.push(.Pause)
-    a.ask(.Ignored, "POST", "/Sessions/Playing/Stopped", body)
+    a.ask(if a.host.overlays && a.host.under { .Stopped } else { .Ignored }, "POST", "/Sessions/Playing/Stopped", body)
 }
 
 /// Has the host fill the screen, or stop that.

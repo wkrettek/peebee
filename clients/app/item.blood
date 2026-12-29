@@ -236,7 +236,7 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
         a.panel.steps = REVEAL_STEPS
         a.scrolling = true
     }
-    let visible = if a.host.overlays && a.host.under && (key == "resume" || key == "next") && a.shelf(key).is_some() {
+    let visible = if a.resume_from > 0 && a.host.overlays && a.host.under && (key == "resume" || key == "next") && a.shelf(key).is_some() {
         let row = a.going_on()
         let first = a.resume_start(row.len(), a.wide)
         if first < row.len() { row[first].id.clone() } else { "" }
