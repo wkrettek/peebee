@@ -50,13 +50,15 @@ const leave = async () => {
   const page = ms => until('Play on the film page', async () => await app.find('Add to a list', 'button') && await app.find('Play', 'button'), ms)
   // The first press may only leave the full screen. A second one too early would leave the film's page as well.
   await app.key('Escape'); await page(1500).catch(() => app.key('Escape')); await page(10000)
-  await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+  await app.click('Back', 'button'); await app.gone('Add to a list'); await app.see('Films', { role: 'heading' })
 }
 /// Opens a film, does something in it, and goes back to the list.
 let began = 0
 const watching = async (name, what) => {
   // What the eye says is read late while a key is pressed, so what it saw of the film before may still come.
-  await app.click(named(name), 'button'); console.log('INITIAL',name,(await app.see('Play', { role: 'button' })).y); await eye.still(150); eye.seen.length = 0; began = door.log.length; await app.click('Play', 'button'); try { await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000) } catch(e) { console.log('SCREEN', name, (await app.controls()).filter(c=>c.role==='heading'||c.name==='Play'||c.name==='Position').map(c=>[c.name,c.y]));throw e }
+  await app.click(named(name), 'button')
+  await Promise.all([app.see(named(name), { role: 'heading' }), waitForPlay(10000), eye.still(150)])
+  eye.seen.length = 0; began = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   try { await what(truth(name)) } finally { await leave() }
 }
 /// Stops at the film's very start.
@@ -87,13 +89,13 @@ for (const name of FILMS) {
   }))
 }
 
-const waitForPlay = async () => {
+const waitForPlay = async (ms = 5000) => {
   let previous
   await until('Play to settle inside the window', async () => {
     const play = await app.find('Play', 'button'), settled = play && play.y === previous && play.y >= 0 && play.y + play.h <= SIZE.height
     previous = play?.y
     return settled
-  }, 5000)
+  }, ms)
 }
 
 test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
@@ -426,7 +428,9 @@ test('APP-34956 a song plays, stands still, jumps and ends', { timeout: 40000 },
 })
 
 test('APP-3518 a film that the server converts', { timeout: 90000 }, async () => {
-  await app.click('Other', 'button'); const clear = now()/1e6; console.log('CLEAR', clear, eye.seen.slice(-3)); eye.seen.length = 0; await room.listen(); console.log('LISTEN', now()/1e6, eye.seen.slice(-3)); const tried = door.log.length; await app.click('Resume from 3:23', 'button')
+  const previous = eye.seen.length, clock = () => Number(process.hrtime.bigint()) / 1e6, after = clock()
+  await eye.still(150); console.log('DRAIN', after, clock(), JSON.stringify(eye.seen.slice(previous, previous + 8))); eye.seen.length = 0
+  await app.click('Other', 'button'); await room.listen(); const tried = door.log.length; await app.click('Resume from 3:23', 'button')
   // The numbers and the spoken seconds begin anew every 20 s. A keyframe may show first, and an encoder can make a number unreadable.
   const all = [], shown = () => eye.seen.filter(s => s.top >= 0), here = async (what, to) => {
     const n = Math.round(to % 20 * 24), right = s => s.t >= at + 100 && Math.abs(s.top - n) < 6; await until(what, () => shown().some(right), 15000); await until('it plays on', () => shown().length > shown().findIndex(right) + 36, 5000)
@@ -438,7 +442,7 @@ test('APP-3518 a film that the server converts', { timeout: 90000 }, async () =>
     const says = await app.position(); assert.ok(says > to - 1 && says < to + 6, `${what}: the app says ${says}`)
   }
   let at = 0; const go = async (to, what) => { const b = await app.see('Position').catch(async () => { eye.tell('move 640 300', 'move 660 310'); return await app.see('Position') }), x = Math.round(b.x + 7 + (b.w - 14) * to / 320); eye.seen.length = 0; at = await eye.press(`move ${x} ${Math.round(b.y + b.h / 2)}`, 'click'); await here(what, (x - b.x - 7) / (b.w - 14) * 320) }
-  console.log('RESUME',now()/1e6,eye.seen.slice(0,5)); try { await here('where it was left', 203.3) } catch(e) { console.log('HEAD',eye.seen.slice(0,10)); throw e }
+  console.log('RESUME',clock(),JSON.stringify(eye.seen.slice(0,5))); try { await here('where it was left', 203.3) } catch(e) { console.log('HEAD',JSON.stringify(eye.seen.slice(0,10))); throw e }
   assert.ok(!door.log.slice(tried).some(l => /\/stream$/.test(l.path)), 'the file itself is not tried')
   ours()
   for (const to of [65, 251, 247, 33, 309]) await go(to, `a jump to ${to} s`)
