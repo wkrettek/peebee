@@ -24,7 +24,7 @@ class Client {
   }
   see(name, { role, ms = 10000 } = {}) { return until(`"${name}"${role ? ` (${role})` : ''} to appear`, () => this.find(name, role), ms) }
   gone(name, ms = 10000) { return until(`"${name}" to go`, async () => !(await this.find(name)), ms) }
-  async click(name, role) { const c = await this.see(name, { role }); await this.clickAt(c.x + c.w / 2, c.y + c.h / 2) }
+  async click(name, role) { const c = await this.see(name, { role }); if (['Play','Resume from 3:23','Back','vfr mkv','line mp4'].includes(name)) console.log('CLICK',name,c.x,c.y,c.w,c.h,Number(process.hrtime.bigint())/1e6); await this.clickAt(c.x + c.w / 2, c.y + c.h / 2) }
   async fill(name, text) { await this.click(name, 'textbox'); await this.key('ctrl+a'); await this.type(text) }
   /// Names of buttons, in the order they are on screen.
   async buttons() { return (await this.controls()).filter(c => c.role === 'button').map(c => c.name) }
