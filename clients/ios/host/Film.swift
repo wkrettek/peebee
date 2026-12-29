@@ -6,7 +6,29 @@ import UIKit
 final class Film: UIView {
     var hear: (Any) -> Void = { _ in }
 
-    weak var system: SystemPlayer? { didSet { system?.controller?.player = player } }
+    weak var system: SystemPlayer? {
+        didSet {
+            system?.controller?.player = player
+            display = system?.controller?.observe(\.isReadyForDisplay) { [weak self] controller, _ in
+                DispatchQueue.main.async { if self?.system?.controller === controller { self?.say() } }
+            }
+        }
+    }
+    private var display: NSKeyValueObservation?
+    private var startupVolume: Float?
+    private var playWhenVisible = false
+    private let waiting: UILabel = {
+        let label = UILabel(frame: CGRect(x: 0, y: 0, width: 112, height: 32))
+        label.text = "Buffering…"
+        label.textAlignment = .center
+        label.font = .systemFont(ofSize: 15, weight: .semibold)
+        label.textColor = .white
+        label.backgroundColor = UIColor.black.withAlphaComponent(0.65)
+        label.layer.cornerRadius = 6
+        label.clipsToBounds = true
+        label.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        return label
+    }()
     private(set) var player = AVPlayer() { didSet { system?.controller?.player = player } }
     private var picture = AVPlayerLayer()
     private var priming: NSKeyValueObservation?
@@ -43,7 +65,7 @@ final class Film: UIView {
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError() }
 
     private static func item(_ asset: AVAsset) -> AVPlayerItem {
-        let item = AVPlayerItem(asset: asset)
+        let item = FilmItem(asset: asset)
         // Peebee draws text subtitles. The server draws picture subtitles into the video.
         let captions = AVPlayerItemLegibleOutput()
         captions.suppressesPlayerRendering = true
@@ -166,24 +188,31 @@ final class Film: UIView {
         if at != start { seek(to: at) }
         // AVPlayer activates the session when playback starts.
         if ready == nil { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
+        // A preloaded item can advance while AVKit is still being presented.
+        playWhenVisible = going && picture.isReadyForDisplay
+        startupVolume = player.volume
+        player.volume = 0
         watch(item)
-        guard going else { return }
-        // An early playImmediately can still wait for a second HLS segment.
-        watches.append(picture.observe(\.isReadyForDisplay) { [weak self] layer, _ in
-            DispatchQueue.main.async {
-                guard layer.isReadyForDisplay, let player = self?.player, player.currentItem === item,
-                      player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
-                player.playImmediately(atRate: player.rate)
-            }
-        })
-        player.playImmediately(atRate: player.defaultRate)
+        if going && !playWhenVisible { player.playImmediately(atRate: player.defaultRate) }
     }
 
     private func watch(_ item: AVPlayerItem) {
         on = true
         over = false
         player.allowsExternalPlayback = true
+        (item as? FilmItem)?.seekChanged = { [weak self, weak item] done in
+            guard let self, let item, self.player.currentItem === item else { return }
+            // Resume on the requested segment if there is enough video left in it.
+            if done, self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+               item.loadedTimeRanges.contains(where: { $0.timeRangeValue.containsTime(self.time(self.now + 0.5)) }) {
+                self.player.playImmediately(atRate: self.player.rate)
+            }
+            self.say()
+        }
         watches = [
+            picture.observe(\.isReadyForDisplay) { [weak self] _, _ in
+                DispatchQueue.main.async { if self?.player.currentItem === item { self?.say() } }
+            },
             player.observe(\.timeControlStatus) { [weak self] _, _ in
                 DispatchQueue.main.async { if self?.player.currentItem === item { self?.say() } }
             },
@@ -327,8 +356,14 @@ final class Film: UIView {
         if player.rate != 0 { player.rate = rate }
     }
 
-    func pause() { reading?.going = false; player.pause() }
-    func resume() { reading?.going = true; player.play() }
+    func pause() {
+        playWhenVisible = false
+        reading?.going = false
+        clearWait()
+        player.pause()
+    }
+
+    func resume() { playWhenVisible = false; reading?.going = true; player.play() }
 
     func seek(to at: Double) {
         start = at
@@ -353,10 +388,10 @@ final class Film: UIView {
     func stop() {
         unstage()
         on = false
+        clearWait()
+        playWhenVisible = false
         reading?.ranges.cancel()
         reading = nil
-        buffering?.cancel()
-        buffering = nil
         drop(&clock)
         drop(&bell)
         endings.forEach(NotificationCenter.default.removeObserver)
@@ -364,6 +399,8 @@ final class Film: UIView {
         watches.removeAll()
         player.pause()
         player.replaceCurrentItem(with: nil)
+        if let startupVolume { player.volume = startupVolume }
+        startupVolume = nil
     }
 
     private func time(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 1000) }
@@ -382,6 +419,7 @@ final class Film: UIView {
     private func tell(_ what: String) {
         guard on else { return }
         let at = now
+        if what == "Failed" { clearWait() }
         if what == "Failed", let reading {
             // Retry the original file before asking the server to convert it.
             return play(reading.url.absoluteString, at: at, going: reading.going)
@@ -395,25 +433,75 @@ final class Film: UIView {
         hear(["Buffered": ["end": end.isFinite ? end : 0]])
         hear(["Media": ["now": what, "at": at]])
     }
+
+    private func clearWait() {
+        buffering?.cancel()
+        buffering = nil
+        waiting.removeFromSuperview()
+    }
+
     private func say() {
-        // AVPlayer can briefly report waiting even when the replacement frame is visible.
-        if !over && player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+        guard on, let item = player.currentItem, item.status != .failed else { return }
+        let visible = system?.controller?.isReadyForDisplay ?? picture.isReadyForDisplay
+        let local = system?.inPicture != true && !player.isExternalPlaybackActive
+        if let startupVolume, visible || !local {
+            self.startupVolume = nil
+            player.volume = startupVolume
+            if playWhenVisible {
+                playWhenVisible = false
+                player.playImmediately(atRate: player.defaultRate)
+            } else if player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+                player.playImmediately(atRate: player.rate)
+            }
+        }
+        let playing = player.timeControlStatus == .playing
+        let jumping = (item as? FilmItem)?.pending == true
+        // Only an advancing clock with neither view ready indicates missing video.
+        let attaching = startupVolume != nil && (picture.isReadyForDisplay || item.timebase.map(CMTimebaseGetEffectiveRate) == 0)
+        let stalled = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || playing && (jumping || attaching)
+        if !over && (playWhenVisible || stalled) {
             guard buffering == nil else { return }
             let work = DispatchWorkItem { [weak self] in
-                if self?.player.timeControlStatus == .waitingToPlayAtSpecifiedRate { self?.tell("Waiting") }
+                guard let self, self.player.currentItem === item, self.playWhenVisible || self.player.rate != 0 else { return }
+                if let overlay = self.system?.controller?.contentOverlayView {
+                    self.waiting.center = CGPoint(x: overlay.bounds.midX, y: overlay.bounds.midY - 82)
+                    overlay.addSubview(self.waiting)
+                }
+                self.tell("Waiting")
             }
             buffering = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
             return
         }
-        buffering?.cancel()
-        buffering = nil
+        clearWait()
         if over { return tell("Ended") }
-        let visible = system?.controller?.isReadyForDisplay ?? picture.isReadyForDisplay
-        if player.timeControlStatus == .playing && !visible && system?.inPicture != true &&
-            !player.isExternalPlaybackActive && UIApplication.shared.applicationState == .active {
+        if startupVolume != nil && playing && UIApplication.shared.applicationState == .active {
             return tell("NoPicture")
         }
-        tell(player.timeControlStatus == .playing ? "Playing" : "Paused")
+        tell(playing ? "Playing" : "Paused")
+    }
+}
+
+// Both AVKit and the in-app player seek through the item. Sample-accurate HLS seeks
+// can download several previous segments. Allow one millisecond after the target.
+private final class FilmItem: AVPlayerItem {
+    @MainActor var seekChanged: ((Bool) -> Void)?
+    @MainActor private var seeks = 0
+    @MainActor var pending: Bool { seeks > 0 }
+
+    override func seek(to time: CMTime, toleranceBefore before: CMTime, toleranceAfter after: CMTime,
+                       completionHandler: (@Sendable (Bool) -> Void)? = nil) {
+        let exact = status == .readyToPlay && before == .zero && after == .zero
+        DispatchQueue.main.async {
+            self.seeks += 1
+            self.seekChanged?(false)
+        }
+        super.seek(to: time, toleranceBefore: before, toleranceAfter: exact ? CMTime(value: 1, timescale: 1000) : after) { done in
+            completionHandler?(done)
+            DispatchQueue.main.async {
+                self.seeks -= 1
+                if !self.pending { self.seekChanged?(done) }
+            }
+        }
     }
 }
