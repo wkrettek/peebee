@@ -185,8 +185,11 @@ fn player_hint(a: App, sign: Sign, mut v: ui.View<Msg>) {
     v.col("hint", ui.Box { align, h: .Fixed(0.0), justify: if top { .Start } else { .End } }) { mut v =>
         if top { v.spacer("above", .Fill, .Fixed(HIT + 6.0)) }
         v.col("tip", ui.Box { w: .Fixed(wide), align: .Center, style }) { mut v =>
-            say(mut v, "name", hint, ui.Style { font, color: .Some(paint(0xffffff)) })
-            v.decorative()
+            let lines = wrap(mut v, hint, font, wide - 18.0, 2)
+            for i in 0..lines.len() {
+                say(mut v, "line$i", lines[i], ui.Style { font, color: .Some(paint(0xffffff)) })
+                v.decorative()
+            }
         }
         if !top { v.spacer("below", .Fill, .Fixed(if below { 94.0 } else { 44.0 })) }
     }
@@ -207,7 +210,7 @@ fn player_top(a: App, status: bool, mut v: ui.View<Msg>) {
     let captions = a.captions_in_bar(v.width(), v.height())
     let lines: Vec<str> = if status || offer || captions { [] } else { wrap(mut v, p.title, font, room, 2) }
     v.row("top", ui.Box { align: .Center, gap }) { mut v =>
-        v.key(.Escape, ui.Mods {}, if a.full && p.choosing == .Nothing { Msg.FullScreen } else { Msg.Back })
+        v.key(.Escape, ui.Mods {}, Msg.PlayerEscape)
         player_button(a, mut v, "back", Sign { name: "Back", mark: RETURN }, .Back)
         v.col("title", ui.Box { w: .Fill, align: if offer || captions { .Center } else { .Start } }) { mut v =>
             if status || offer || captions || lines.len() > 1 {
