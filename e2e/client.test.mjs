@@ -792,6 +792,13 @@ scenario('APP-10 APP-12208 APP-12209 home shows only rows that have something', 
     await until('Home to scroll vertically', async () => await recent() < y, 3000)
     await app.key('home')
     await until('Home to return to the top', async () => await recent() === y, 3000)
+  } else {
+    const card = await app.see('Resume Long Drift', { role: 'button' })
+    app.x11('mousemove', '--window', app.win, Math.round(card.x + card.w / 2), Math.round(card.y + card.h / 2), 'click', 7)
+    await app.see('Play Fin Tales S01E02', { role: 'button' })
+    assert.equal(await recent(), y)
+    app.x11('click', 6)
+    await app.see('Resume Long Drift', { role: 'button' })
   }
   await tabTo('Resume Long Drift'); await app.key('up')
   await until('the enabled arrow', async () => (await focused())?.name === 'Next titles', 3000)
@@ -1886,6 +1893,7 @@ scenario('APP-29 the controls get out of the way', async () => {
   await until('the controls to go', async () => !(await words()), 8000); for (const n of ['Pause', 'Position', 'Back']) await app.see(n)
   await app.key('right'); await until('the controls to return', words, 2000)
   await until('the controls to go again', async () => !(await words()), 8000)
+  if (CLIENT === 'native') { await app.key('m'); await until('M to restore the controls', words, 2000) }
 })
 
 // Jellyfin makes previews ahead of time, only for libraries that ask for them.

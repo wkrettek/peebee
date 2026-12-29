@@ -523,7 +523,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                         scene.invalidate()
                     }
                 }
-                if (k == ui.engine.EV_MOVE || k == ui.engine.EV_DOWN || k == ui.engine.EV_KEY) && t - stirred > 500000000 {
+                if (k == ui.engine.EV_MOVE || k == ui.engine.EV_DOWN || k == ui.engine.EV_KEY || k == ui.engine.EV_TEXT) && t - stirred > 500000000 {
                     stirred = t
                     app.hear(.Moved)
                     scene.invalidate()
