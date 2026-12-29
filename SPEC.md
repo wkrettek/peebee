@@ -1010,7 +1010,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-1691 | A jump of 10 seconds, with a key or a button, shows the picture and the time of the place it goes to, for as long as the controls stay. |
 | APP-1692 | Until the server has made the pictures, and for a film that has none, there is the time alone. Pictures around the place where the film starts are asked for once it plays, and the next ones when the pointer comes near them, but not those that it only flies over. |
 | APP-1693 | Subtitles, and the time above the time line, are on a dark box, so they can be read over a white picture too. |
-| APP-60 | A film with AV1, HEVC or VP9 keeps its own picture on a device that can show it, also when only its sound or its kind of file has to be converted. If it can't be shown after all, it is converted. A browser on an ordinary screen needs an HDR picture converted even when it can decode the film (DIFF-779). On iPhone offer fragmented MP4 for compatible HEVC with AAC, AC-3 or E-AC-3. Respect bandwidth limits and subtitle burn-in. |
+| APP-60 | A film with AV1, HEVC or VP9 keeps its own picture on a device that can show it, also when only its sound or its kind of file has to be converted. If it can't be shown after all, it is converted. A browser on an ordinary screen needs an HDR picture converted even when it can decode the film (DIFF-779). On iPhone offer fragmented MP4 for compatible HEVC with AAC, AC-3 or E-AC-3. Respect bandwidth limits and subtitle burn-in. On iOS a failed copied stream may retry once with both audio and video copying disabled. |
 
 ### Using it
 
