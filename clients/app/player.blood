@@ -1600,7 +1600,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             }
             if !p.failed { v.col("below", ui.Box { gap: ROW_GAP, style: bar(a, opacity, false, mut v) }) { mut v => controls(a, t, mut v) } }
         }
-        up_next(a, top, bottom, mut v)
+        up_next(a, top, bottom, layout, mut v)
         if words {
             let side = a.player_inset(v.width())
             v.col("captions", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side, top, bottom } }) { mut v =>
@@ -1742,7 +1742,8 @@ fn caption_layout(a: App, top: f32, space: f32, mut v: ui.View<Msg>) -> CaptionL
         upper = p.upper
         size = caption_size(mut v, rows, room, size)
     }
-    size = std.num.min(size, std.num.max(1.0, (space / rows.len().to_f32() - 8.0).floor() / 1.25))
+    let available = if space >= 2.0 * MIN_NEXT && a.up_next_seconds() > 0 { space - MIN_NEXT } else { space }
+    size = std.num.min(size, std.num.max(1.0, (available / rows.len().to_f32() - 8.0).floor() / 1.25))
     let free = std.num.max(0.0, space - rows.len().to_f32() * ((size * 1.25).ceil() + 8.0))
     if p.video_aspect > 0.0 && v.height() > v.width() && upper == 0 {
         let below = (v.height() + v.width() / p.video_aspect) * 0.5 + 8.0 - top

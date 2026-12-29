@@ -130,11 +130,14 @@ fn App.send_up_next(mut a: App) {
     a.todo.push(.UpNext { seconds, style: a.likes.next_card.clone(), title, place, details })
 }
 
-fn up_next(a: App, top: f32, controls: f32, mut v: ui.View<Msg>) {
+const MIN_NEXT: f32 = 56.0
+
+fn up_next(a: App, top: f32, controls: f32, layout: CaptionLayout, mut v: ui.View<Msg>) {
     let p = a.player
     let seconds = a.up_next_seconds()
     let opacity = v.spring("up-next", if seconds > 0 { 1.0 } else { 0.0 }, ui.motion.SWIFT)
     if seconds == 0 || opacity <= 0.0 || p.choosing != .Nothing || p.offering() || p.looked_at().is_some() { return }
+    if p.waiting || p.change.is_some() || !a.note.is_empty() { return }
     let .Some(i) = a.item(p.next) else { return }
     let edge = std.num.max(12.0, a.player_inset(v.width()))
     // Keep both targets still while the controls appear under the pointer.
@@ -145,16 +148,19 @@ fn up_next(a: App, top: f32, controls: f32, mut v: ui.View<Msg>) {
             bottom = std.num.max(bottom, (v.height() - v.width() / p.video_aspect) * 0.5)
         }
     }
-    let room = v.height() - bottom - top
+    // Wrapped dialogue can take more than two lines. Keep the card between it and upper captions.
+    let ceiling = v.height() - top - layout.upper.to_f32() * ((layout.size * 1.25).ceil() + 8.0)
+    bottom = std.num.max(controls, std.num.min(bottom, ceiling - MIN_NEXT))
+    if !layout.rows.is_empty() { bottom = std.num.max(bottom, ceiling - layout.free) }
+    let room = ceiling - bottom
     let wide = std.num.min(320.0, v.width() - 2.0 * edge)
-    if room < 56.0 { return }
+    if room < MIN_NEXT { return }
     let minimal = a.likes.next_card == "minimal" || room < 116.0 || wide < 250.0
     let compact = a.likes.next_card == "compact" || room < 170.0
-    let style = v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.76)), radius: 16.0, opacity })
+    let style = v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.76)), radius: 16.0, overlay: true, opacity })
     v.col("up-next", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets { right: edge, bottom, specified: true } }) { mut v =>
         if minimal {
             v.row("small", ui.Box { w: .Hug, pad: ui.Insets.all(8.0), gap: 8.0, style }) { mut v =>
-                v.on_drag({ _ => .None })
                 action_button(mut v, "play", "Next episode in ${seconds}s", .Fixed(166.0), TALL, .Primary, .NextAction { play: true })
                 button(mut v, "hide", "Hide", .NextAction { play: false })
             }
@@ -164,7 +170,6 @@ fn up_next(a: App, top: f32, controls: f32, mut v: ui.View<Msg>) {
         let width = if compact { std.num.min(wide, 280.0) } else { wide }
         let text_room = width - 2.0 * pad - (if compact { 60.0 } else { 0.0 })
         v.row("card", ui.Box { w: .Fixed(width), gap: 12.0, pad: ui.Insets.all(pad), align: .Center, style }) { mut v =>
-            v.on_drag({ _ => .None })
             if compact { next_dial(seconds, a.host.web(), mut v) }
             v.col("episode", ui.Box { gap: 6.0 }) { mut v =>
                 let (title, place, info) = i.next_info()
@@ -281,7 +286,9 @@ fn App.reveal_choice(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         _ => return false
     }
     let id = list.child("option$n").child("open")
+    if old.w > 0.0 && a.in_list && a.focus != size_key("less") && a.focus != size_key("more") { id = a.focus }
     let .Some(it) = scene.rect_of(id) else { return false }
+    if id == a.focus { a.focus_y = it.y - area.y + scene.scroll_of(list) }
     let offset = (area.h - it.h) / 2.0
     if p.choosing == .Speed {
         let step = it.h + 2.0
