@@ -1188,6 +1188,8 @@ around open groups and at the end of the film.
 | Checks the picture by | Screenshot | Screenshot |
 
 Each test film is one flat colour, so a screenshot proves which film is on screen.
+The iOS simulator uses a separate copy of the test library. Before launching, check that every film
+and episode has video and no audio. Serve the same silent file in the cache tests.
 
 `--a11y-file` only writes the names, roles, values and positions of controls. It can't control the
 client, and never includes a password.
