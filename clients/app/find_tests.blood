@@ -277,6 +277,25 @@ test "Home loads when the saved server misses the first identity check" {
     assert sent_by(mut a).any({ q => q.1.starts_with("http://nas:8096/UserViews?") && q.2.contains("tok") })
 }
 
+test "a late recovery reply cannot verify a new address" {
+    let a = lone(SAVED)
+    answer(mut a, [])
+    answer(mut a, [])
+    a.hear(.Awake { id: WAKE_BACK })
+    let old = sent_by(mut a)[0]
+    press(mut a, .Retry)
+    answer(mut a, [])
+    answer(mut a, [("http://nas:8099", "aa", "den")])
+    let home = sent_by(mut a)[0]
+    assert home.1.starts_with("http://nas:8099/")
+    a.hear(.Reply { id: home.0, status: 0, body: "" })
+    answer(mut a, [])
+    answer(mut a, [])
+    assert a.misses()
+    a.hear(.Reply { id: old.0, status: 200, body: info("aa", "den") })
+    assert !a.trusts() && sent_by(mut a).is_empty()
+}
+
 test "when restoring, connection failures get a grace period" {
     let a = lone(SAVED)
     answer(mut a, [])

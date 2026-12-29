@@ -276,6 +276,8 @@ fn App.check(mut a: App) {
 }
 
 fn App.checked(mut a: App, status: u64, body: str) {
+    // A pending recovery reply could otherwise verify a different address after a move.
+    a.waiting.retain { w => !(w.want is .Back) }
     let got = server_in(a.me.server, status, body)
     a.stranger = false
     if got is .Some(f) {
