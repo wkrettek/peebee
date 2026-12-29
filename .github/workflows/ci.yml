@@ -6,12 +6,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
+      fail-fast: false
       matrix: { order: [fresh, reuse] }
     env: { PART: native, FIRST: "${{ matrix.order }}" }
     steps:
       -
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, fetch-depth: 2 } # a pull request's first parent is main
+        with: { persist-credentials: false, fetch-depth: 3 } # a pull request's first parent is main
       -
         id: which
         shell: bash
@@ -79,11 +80,14 @@ jobs:
           . ~/.peebee/env
           export XDG_CACHE_HOME="$PWD/clients/.blood/cache"
           mkdir -p build
+          export BLOOD_OBJ_CACHE="$HOME/.cache/blood/objs"
+          mkdir -p "$BLOOD_OBJ_CACHE"
           PEEBEE_CI=build clients/build.sh native
+          du -h -d 2 clients/.blood | sort -hr | head -20 || true
           du -sh "$HOME/.cache/blood/objs" "$XDG_CACHE_HOME" clients/.blood
           cp -a clients/.blood "$RUNNER_TEMP/baseline"
           mv "$HOME/.cache/blood" "$RUNNER_TEMP/host"
-          git restore --source=HEAD^ -- clients/app
+          git restore --source=HEAD~2 -- clients/app
           git diff --stat
           for variant in "$FIRST" other; do
             mkdir -p "$HOME/.cache/blood"
@@ -93,8 +97,9 @@ jobs:
             else
               part=fresh
             fi
+            mkdir -p "$BLOOD_OBJ_CACHE"
             echo "Measuring $part"
-            (cd clients && time blood build peebee.native.main --self-profile-json -o "../build/$part" 2>../build/"$part".log)
+            (cd clients && time blood build peebee.native.main --self-profile-json -o "../build/$part" 2>../build/"$part".log) || { tail -4 build/"$part".log | cut -c1-400; exit 1; }
             node -e 'const line = require("node:fs").readFileSync(process.argv[1],"utf8").split("\n").find(l => l.startsWith("{")); if (line) {const p=JSON.parse(line); console.log("total_ms", p.wall_ns / 1e6, p.stages.sort((a,b)=>b.total_ns-a.total_ns).slice(0,6).map(s=>[s.stage,s.total_ns/1e6]))}' build/"$part".log
             du -sh "$HOME/.cache/blood/objs" clients/.blood
             mv "$HOME/.cache/blood" "$RUNNER_TEMP/cache-$part"
