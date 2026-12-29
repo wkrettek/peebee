@@ -60,10 +60,17 @@ priv const NOBODY: str = "00000000000000000000000000000000"
 /// The sign-in that is meant, if whoever asks may tell it something and it can hear that.
 priv fn target(a: peebee.Ask, st: peebee.State) -> peebee.Session fails { peebee.Refuse } {
     let me = a.user()?
-    let there = st.sessions.values().filter({ s => peebee.devices.session_id(s, st) == a.ids[0] })
-    if there.is_empty() { fail peebee.Refuse { status: 404 } }
-    if !may(me, there[0].user, st) { fail peebee.Refuse { status: 403 } }
-    for s in there { if st.ears.contains(s.token) { return s.clone() } }
+    let found = false
+    let allowed = false
+    for s in st.sessions.values_view() {
+        if peebee.devices.session_id(s, st) != a.ids[0] { continue }
+        if !found {
+            found = true
+            allowed = may(me, s.user, st)
+            if !allowed { fail peebee.Refuse { status: 403 } }
+        }
+        if st.ears.contains(s.token) { return s.clone() }
+    }
     fail peebee.Refuse { status: 404 }
 }
 
@@ -91,7 +98,10 @@ priv fn general(from: str, to: peebee.Session, name: str, said: Vec<(str, str)>,
     j.s("ControllingUserId", from)
     j.key("Arguments")
     j.open("{")
-    for (key, value) in said { j.s(key, value) }
+    for (key, value) in said {
+        j.odd_key(key)
+        j.text(value)
+    }
     j.close("}")
     send(to, move j, mut st)
 }

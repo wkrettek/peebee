@@ -15,7 +15,11 @@ pub struct List { pub id: str, pub set: bool, pub name: str, pub owner: str = ""
 priv const MOST: u64 = 100_000
 
 pub fn List.kind(l: List) -> str { if l.set { "BoxSet" } else { "Playlist" } }
-priv fn List.edits(l: List, user: peebee.Id) -> bool { !l.set && (l.owner == user.hex() || l.shares.any({ s => s.edit && s.user == user.hex() })) }
+priv fn List.edits(l: List, user: peebee.Id) -> bool {
+    if l.set { return false }
+    let hex = user.hex()
+    l.owner == hex || l.shares.any({ s => s.edit && s.user == hex })
+}
 
 pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer>
     needs { sql.Db, std.sys.Clock, std.sys.Random } fails { peebee.Refuse, sql.Error, std.os.Errno }
@@ -32,21 +36,24 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         "GET playlists/*/items" => return .Some(peebee.browse.window(a, st.inside(l, me), mut st)?)
         "GET playlists/*/users/*" => {
             if a.ids[1] != me && !owner { fail peebee.Refuse { status: 403 } }
-            if a.ids[1].hex() == l.owner { return .Some(share(Share { user: l.owner, edit: true })) }
-            let .Some(n) = l.shares.find_index({ s => s.user == a.ids[1].hex() }) else { fail peebee.Refuse { status: 404 } }
+            let who = a.ids[1].hex()
+            if who == l.owner { return .Some(share(Share { user: l.owner, edit: true })) }
+            let .Some(n) = l.shares.find_index({ s => s.user == who }) else { fail peebee.Refuse { status: 404 } }
             return .Some(share(l.shares[n]))
         }
         "DELETE playlists/*/users/*" => {
             if !owner && a.ids[1] != me { fail peebee.Refuse { status: 403 } }
-            l.shares.retain { s => s.user != a.ids[1].hex() }
+            let who = a.ids[1].hex()
+            l.shares.retain { s => s.user != who }
         }
         "GET playlists/*/users" | "POST playlists/*/users/*" => {
             if !owner { fail peebee.Refuse { status: 403 } }
             if a.route.starts_with("GET") { return .Some(shares(l)) }
             if st.user(a.ids[1]) is .None { fail peebee.Refuse { status: 404 } }
             let v = peebee.body_of(req)?
-            l.shares.retain { s => s.user != a.ids[1].hex() }
-            l.shares.push(Share { user: a.ids[1].hex(), edit: yes(v, "CanEdit") ?? false })
+            let who = a.ids[1].hex()
+            l.shares.retain { s => s.user != who }
+            l.shares.push(Share { user: who, edit: yes(v, "CanEdit") ?? false })
         }
         _ => {
             if !l.edits(me) { fail peebee.Refuse { status: 403 } }
@@ -56,21 +63,24 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
                     let at = a.q_int("position")?
                     let more = films(a.q_all("ids"), me, st, false)?
                     if l.items.len() + more.len() > MOST { fail peebee.Refuse { status: 400 } }
-                    put(mut l, more, if at is .Some(n) { std.num.max(n, 0).to_u64() } else { std.u64.MAX }, me, st)
+                    put(mut l, move more, if at is .Some(n) { std.num.max(n, 0).to_u64() } else { std.u64.MAX }, me, st)
                 }
                 "DELETE playlists/*/items" => {
-                    let out = hexes(a.q_all("entryIds"))
+                    let out = hex_set(a.q_all("entryIds"))
                     l.items.retain { i => !out.contains(i) }
                 }
-                "POST playlists/*/items/*/move/#" => if l.items.find_index({ i => i == a.ids[1].hex() }) is .Some(n) {
-                    let one = l.items[n].clone()
-                    let first = true
-                    l.items.retain { i =>
-                        let stay = i != one || !first
-                        if i == one { first = false }
-                        stay
+                "POST playlists/*/items/*/move/#" => {
+                    let target = a.ids[1].hex()
+                    if l.items.find_index({ i => i == target }) is .Some(n) {
+                        let one = l.items[n].clone()
+                        let first = true
+                        l.items.retain { i =>
+                            let stay = i != one || !first
+                            if i == one { first = false }
+                            stay
+                        }
+                        put(mut l, [one], a.numbers[0], me, st)
                     }
-                    put(mut l, [one], a.numbers[0], me, st)
                 }
                 _ => return .None
             }
@@ -90,12 +100,16 @@ priv fn collection(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer needs {
     } else { l = (st.list(me.id, a.ids[0]) ?? fail peebee.Refuse { status: 400 }).to_owned() }
     if !l.set { fail peebee.Refuse { status: 400 } }
     if a.route.starts_with("DELETE") {
-        let out = hexes(a.q_all("ids"))
+        let out = hex_set(a.q_all("ids"))
         l.items.retain { i => !out.contains(i) }
     } else {
-        for i in hexes(a.q_all("ids")) {
-            let .Some(x) = st.item(peebee.Id.parse(i) ?? me.id) else { fail peebee.Refuse { status: 400 } }
-            if !l.items.contains(x.id.hex()) { l.items.push(x.id.hex()) }
+        let have: Set<str> = Set.new()
+        for existing in l.items { let _ = have.insert(existing.clone()) }
+        for raw in a.q_all("ids") {
+            let .Some(parsed) = peebee.Id.parse(raw) else { continue }
+            let .Some(x) = st.item(parsed) else { fail peebee.Refuse { status: 400 } }
+            let hex = x.id.hex()
+            if have.insert(hex.clone()) { l.items.push(hex) }
         }
     }
     st.save_list(l)?
@@ -142,10 +156,10 @@ priv fn texts(v: std.json.Value) -> Vec<str> fails { peebee.Refuse } {
     for n in 0..v.len() { if v.at_view(n) is .Some(x) { out.push(x.as_str() ?? fail peebee.Refuse { status: 400 }) } }
     out
 }
-/// IDs as we write them. What isn't one is left out.
-priv fn hexes(ids: Vec<str>) -> Vec<str> {
-    let out: Vec<str> = []
-    for i in ids { if peebee.Id.parse(i) is .Some(id) { out.push(id.hex()) } }
+/// IDs as we write them, in a set. What isn't one is left out.
+priv fn hex_set(ids: Vec<str>) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for i in ids { if peebee.Id.parse(i) is .Some(id) { let _ = out.insert(id.hex()) } }
     out
 }
 
@@ -175,21 +189,22 @@ pub fn films(ids: Vec<str>, me: peebee.Id, st: peebee.State, strict: bool) -> Ve
 }
 
 /// Puts `more` before what `me` sees at `at`, or at the end.
-priv fn put(mut l: List, more: Vec<str>, at: u64, me: peebee.Id, st: peebee.State) {
-    let new: Vec<str> = []
+priv fn put(mut l: List, move more: Vec<str>, at: u64, me: peebee.Id, st: peebee.State) {
+    let prev = std.mem.take(mut l.items)
+    let new: Vec<str> = Vec.with_capacity(prev.len() + more.len())
     let seen: u64 = 0
     let done = false
-    for i in l.items {
-        if peebee.Id.parse(i) is .Some(id) && st.item(id) is .Some(_) && st.sees(me, id) {
+    for i in move prev {
+        if !done && peebee.Id.parse(i) is .Some(id) && st.item(id) is .Some(_) && st.sees(me, id) {
             if seen == at {
-                for m in more { new.push(m.clone()) }
+                new.append_move(std.mem.take(mut more))
                 done = true
             }
             seen += 1
         }
-        new.push(i.clone())
+        new.push(i)
     }
-    if !done { for m in more { new.push(m.clone()) } }
+    if !done { new.append_move(std.mem.take(mut more)) }
     l.items = new
 }
 

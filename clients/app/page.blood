@@ -112,9 +112,10 @@ fn episode(a: App, e: Item, whole: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             v.col("words", ui.Box { h: .Fill, justify: .Center, gap: 4.0, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
                 let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
                 let title = if e.number is .Some(n) { "$n. ${e.title}" } else { e.title.clone() }
+                let title_font = lettered(font, title)
                 let lines = wrap(mut v, title, font, std.num.max(room, 60.0), if wide { 1 } else { 2 })
                 for n in 0..lines.len() {
-                    say(mut v, "title-$n", lines[n], ui.Style { color: .Some(t.text), font: lettered(font, title) })
+                    say(mut v, "title-$n", lines[n], ui.Style { color: .Some(t.text), font: title_font })
                     // The button says it already.
                     v.decorative()
                 }

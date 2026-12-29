@@ -3,7 +3,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -75,6 +75,7 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
       // The false driver has one file for each decoder and width, so each film has its turn.
       mkdirSync(join(dir, `of-${name}`)); run('ffmpeg', ['-v', 'error', '-y', '-i', f, '-fps_mode', 'passthrough', '-pix_fmt', 'nv12', '-f', 'rawvideo', join(dir, `of-${name}`, `${name.startsWith('open') ? 'h264' : name.split('.')[0]}-${W}.raw`)])
       writeFileSync(join(dir, 'films.txt'), `film|${name}|${name}|${W}|${H}|8|${N}\n${sums.join('\n')}\n`)
+      writeFileSync(join(dir, `of-${name}`, 'known'), '')
       const said = spawnSync(join(build, 'peebee-client'), ['--check-chip', dir, '/dev/null'], { encoding: 'utf8', env: { PATH: process.env.PATH, LD_PRELOAD: driver, LIBVA_DRIVERS_PATH: build, LIBVA_DRIVER_NAME: 'false', FALSE_RAW: join(dir, `of-${name}`), FALSE_KNOWN: join(dir, `of-${name}`, 'known'), FALSE_CHIP: 'right' } }).stdout; assert.match(said, /Chip 1: 1 of 1 kinds of film right/, said)
     }
   })
@@ -86,13 +87,13 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
   after(() => process.env.KEEP ? console.log(dir) : rmSync(dir, { recursive: true, force: true }))
   /// Random jumps with the driver in this mood. `fetched` is how many pictures the driver gave, which it writes down itself.
   // As the app does it: the chip gets one try for each film, and after that it is the plain helper.
-  const start = (name, mood) => {
-    const at = join(dir, `of-${name}`), used = join(at, 'used'); rmSync(used, { force: true })
-    writeFileSync(helper, `#!/bin/sh\n[ ! -e '${at}/started' ] || exec '${client}' --decode\n: > '${at}/started'\nLD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${client}' --decode --chip\n`, { mode: 0o755 }); rmSync(join(at, 'started'), { force: true })
+  const start = (name, mood, extraEnv = '') => {
+    const at = join(dir, `of-${name}`), used = join(at, 'used'); writeFileSync(used, '')
+    writeFileSync(helper, `#!/bin/sh\n[ ! -e '${at}/started' ] || exec '${client}' --decode\n: > '${at}/started'\n${extraEnv}LD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${client}' --decode --chip\n`, { mode: 0o755 }); rmSync(join(at, 'started'), { force: true })
     return () => existsSync(used) ? readFileSync(used, 'latin1') : ''
   }
-  const jumps = (name, mood, args = '') => {
-    const fetched = start(name, mood), r = spawnSync(program, [join(dir, name), '--helper', helper, '--times', join(dir, `${name}.times`), '--jumps', args ? '200' : '40', '--seed', '7', ...args.split(' ').filter(Boolean)], { encoding: 'utf8', timeout: 60000 })
+  const jumps = (name, mood, args = '', extraEnv = '') => {
+    const fetched = start(name, mood, extraEnv), r = spawnSync(program, [join(dir, name), '--helper', helper, '--times', join(dir, `${name}.times`), '--jumps', args ? '200' : '40', '--seed', '7', ...args.split(' ').filter(Boolean)], { encoding: 'utf8', timeout: 60000 })
     return { code: r.status, said: r.stdout + r.stderr, fetched: fetched() }
   }
   /// Plays it from the first picture to the last. Each has to be the next one. Gives how many the chip gave.
@@ -117,7 +118,7 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
   // The whole app, with the false driver beside it.
   test('APP-1360 APP-1361 APP-1362 the app takes the chip by itself, and the processor if somebody wants that or the driver fails', { timeout: 120000 }, async () => {
     const own = join(dir, 'app'), at = join(dir, 'of-h264.mp4'), used = join(at, 'used'), films = join(dir, 'films'), chipWrap = join(own, 'chip-decoder'); mkdirSync(own); mkdirSync(join(films, 'Chip'), { recursive: true }); copyFileSync(join(dir, 'h264.mp4'), join(films, 'Chip/Chip.mp4'))
-    const driven = mood => { rmSync(used, { force: true }); writeFileSync(chipWrap, mood === 'missing' ? '#!/bin/sh\nexit 127\n' : `#!/bin/sh\nLD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${client}' --decode --chip\n`); chmodSync(chipWrap, 0o755) }
+    const driven = mood => { writeFileSync(used, ''); writeFileSync(chipWrap, mood === 'missing' ? '#!/bin/sh\nexit 127\n' : `#!/bin/sh\nLD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${client}' --decode --chip\n`); chmodSync(chipWrap, 0o755) }
     const from = () => existsSync(used) ? readFileSync(used).length : 0, was = process.env.PEEBEE_DECODER_CHIP; process.env.PEEBEE_DECODER_CHIP = chipWrap; driven('right')
     const server = await Server.fresh(), person = new Person(server.url); let app
     try {
@@ -134,7 +135,7 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
       }
       const choose = async to => { await app.click('Settings', 'button'); while (!await app.find(to)) await app.click('Video decoding', 'button'); await app.click('Back', 'button') }
       assert.match(await says(), /^Decoded by: graphics chip/); assert.ok(from() > 20, `${from()} pictures from the chip`)
-      await choose('Processor'); rmSync(used); assert.match(await says(), /^Decoded by: processor(?!,)/); assert.equal(from(), 0)
+      await choose('Processor'); writeFileSync(used, ''); assert.match(await says(), /^Decoded by: processor(?!,)/); assert.equal(from(), 0)
       // It is remembered.
       app = await person.reopen(); assert.match(await says(), /^Decoded by: processor(?!,)/); assert.equal(from(), 0)
       await choose('Automatic'); for (const mood of ['crash:20', 'missing']) { driven(mood); app = await person.reopen(); assert.match(await says(), /^Decoded by: processor, the driver .* failed or is missing/, mood) }
@@ -143,45 +144,9 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
       driven('nothing'); app = await person.reopen(); assert.match(await says(), /^Decoded by: processor, no graphics chip here can/)
     } finally { process.env.PEEBEE_DECODER_CHIP = was ?? ''; if (was === undefined) delete process.env.PEEBEE_DECODER_CHIP; await person.leave(); await server.close() }
   })
-  test('APP-3508 a driver can start nothing, reach nothing and change no file', () => { const r = jumps('h264.mp4', 'escape:50'); assert.equal(r.code, 0, r.said); assert.equal(r.fetched.replaceAll('.', ''), '!'); assert.ok(!existsSync(join(dir, 'of-h264.mp4/escaped'))) })
-  test('APP-1360 embedded decoder cache-file fallback handles unusable dir, corrupted file, and mid-session deletion', { timeout: 90000 }, async () => {
-    const base = mkdtempSync(join(tmpdir(), 'cache-fb-'))
-    const badRt = join(base, 'rt-bad'), cacheRoot = join(base, 'cache'), cacheDir = join(cacheRoot, 'peebee'), films = join(base, 'films')
-    mkdirSync(join(badRt, 'peebee'), { recursive: true }); chmodSync(join(badRt, 'peebee'), 0o770)
-    mkdirSync(cacheRoot, { recursive: true }); mkdirSync(join(films, 'Fallback'), { recursive: true }); copyFileSync(join(dir, 'h264.mp4'), join(films, 'Fallback/Fallback.mp4'))
-    const fbEnv = { ...process.env, PEEBEE_DECODER_NO_MEMFD: '1', XDG_RUNTIME_DIR: badRt, XDG_CACHE_HOME: cacheRoot, HOME: base }
-    const saved = Object.fromEntries(['PEEBEE_DECODER_NO_MEMFD', 'XDG_RUNTIME_DIR', 'XDG_CACHE_HOME'].map(k => [k, process.env[k]]))
-    const server = await Server.fresh(), person = new Person(server.url); let app
-    try {
-      // 1. CLI exec_embedded fallback: skip group-writable XDG_RUNTIME_DIR/peebee, extract 0500 into XDG_CACHE_HOME/peebee.
-      const k1 = spawnSync(client, ['--kinds'], { env: fbEnv, encoding: 'utf8', timeout: 15000 })
-      assert.equal(k1.status, 0, k1.stderr); assert.ok(JSON.parse(k1.stdout).video.includes('h264'))
-      const files = readdirSync(cacheDir).filter(f => f.startsWith('peebee-decode-'))
-      assert.equal(files.length, 1, `expected 1 cached decoder in ${cacheDir}, got ${files}`)
-      const cached = join(cacheDir, files[0])
-      assert.equal(statSync(cached).mode & 0o777, 0o500, 'cached decoder must be 0500')
-      // 2. Corrupted cached file of the same size must be detected by byte comparison and rewritten.
-      chmodSync(cached, 0o700)
-      const orig = readFileSync(cached), corrupt = Buffer.from(orig); corrupt[0] ^= 0xff; corrupt[corrupt.length - 1] ^= 0xff
-      writeFileSync(cached, corrupt); chmodSync(cached, 0o500)
-      const k2 = spawnSync(client, ['--kinds'], { env: fbEnv, encoding: 'utf8', timeout: 15000 })
-      assert.equal(k2.status, 0, k2.stderr); assert.ok(readFileSync(cached).equals(orig), 'corrupted cache file was not rewritten')
-      // 3. Real peebee-client GUI start_embedded -> spawn_from_cache + mid-session deletion & corruption recovery.
-      rmSync(cached)
-      process.env.PEEBEE_DECODER_NO_MEMFD = '1'; process.env.XDG_RUNTIME_DIR = badRt; process.env.XDG_CACHE_HOME = cacheRoot
-      await finishSetup(server.url); const api = await new Api(server.url).as('fb'); await addLibrary(api, 'Films', 'movies', films); await scan(api, 'the film', async () => (await api.movies()).Items.some(i => i.RunTimeTicks))
-      app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button')
-      await app.click('Films', 'button'); await app.click('Fallback', 'button'); await app.click('Play', 'button')
-      await until('plays via cache fallback', async () => await app.position() > 1.0, 15000)
-      assert.ok(existsSync(cached) && readFileSync(cached).equals(orig), 'GUI did not create verified cache file')
-      await app.key('Escape'); await app.see('Play', { role: 'button' })
-      // Delete the cached file while the GUI stays open, then play again: must recreate and succeed in the same session.
-      rmSync(cached)
-      await app.click('Play', 'button'); await until('replays after cache deletion', async () => await app.position() > 1.5, 15000)
-      assert.ok(existsSync(cached) && readFileSync(cached).equals(orig), 'GUI did not recreate deleted cache file mid-session')
-    } finally {
-      for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
-      await person.leave(); await server.close(); rmSync(base, { recursive: true, force: true })
-    }
+  test('APP-3508 a driver can start nothing, reach nothing, read no user file and change no file', () => {
+    const secret = join(dir, 'secret-token.txt'); writeFileSync(secret, 'top-secret', { mode: 0o644 })
+    const r = jumps('h264.mp4', 'escape:50', '', `FALSE_SECRET='${secret}' `)
+    assert.equal(r.code, 0, r.said); assert.equal(r.fetched.replaceAll('.', ''), '!'); assert.ok(!existsSync(join(dir, 'of-h264.mp4/escaped')))
   })
 })

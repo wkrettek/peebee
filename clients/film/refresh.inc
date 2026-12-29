@@ -29,10 +29,16 @@ static unsigned refresh_send(xcb_connection_t *x, uint8_t opcode, void *req, siz
     return xcb_send_request(x, 0, v + 2, &r);
 }
 
+static void refresh_forget(void) {
+    Refresh *r = &the_refresh;
+    if (r->mail) xcb_unregister_for_special_event(r->x, r->mail);
+    memset(r, 0, sizeof *r);
+}
+
 /// Listens to the server's answers for this window.
 static void refresh_window(void *display, uint32_t window) {
+    refresh_forget();
     Refresh *r = &the_refresh;
-    memset(r, 0, sizeof *r);
     xcb_connection_t *x = display;
     const xcb_query_extension_reply_t *e = xcb_get_extension_data(x, &refresh_present);
     if (!e || !e->present) return;
@@ -42,12 +48,6 @@ static void refresh_window(void *display, uint32_t window) {
     struct { uint8_t major, minor; uint16_t len; uint32_t event, window, mask; } req = { .event = mail, .window = window, .mask = 2u /* complete */ };
     refresh_send(x, 3u /* select input */, &req, sizeof req);
     r->x = x; r->window = window;
-}
-
-static void refresh_forget(void) {
-    Refresh *r = &the_refresh;
-    if (r->mail) xcb_unregister_for_special_event(r->x, r->mail);
-    memset(r, 0, sizeof *r);
 }
 
 static void refresh_heard(Refresh *r, uint64_t ust, uint64_t msc) {
@@ -78,11 +78,18 @@ static bool refresh_grid(uint64_t now, uint64_t to[2]) {
     while ((ev = xcb_poll_for_special_event(r->x, r->mail))) {
         // xcb puts four bytes of its own after the first 32.
         const uint8_t *b = (const uint8_t *)ev;
+        uint32_t extra_words;
         uint16_t kind;
-        uint64_t ust, msc;
-        memcpy(&kind, b + 8, 2); memcpy(&ust, b + 24, 8); memcpy(&msc, b + 36, 8);
+        memcpy(&extra_words, b + 4, 4);
+        memcpy(&kind, b + 8, 2);
         // Only believed if it is the clock that we have, too.
-        if (kind == 1u && ust < now / 1000u + 100000u && ust + 5000000u > now / 1000u) refresh_heard(r, ust, msc);
+        if (kind == 1u && extra_words >= 2u) {
+            uint64_t ust, msc;
+            memcpy(&ust, b + 24, 8);
+            memcpy(&msc, b + 36, 8);
+            uint64_t now_us = now / 1000u;
+            if (ust < now_us + 100000u && (ust > UINT64_MAX - 5000000u || ust + 5000000u > now_us)) refresh_heard(r, ust, msc);
+        }
         free(ev);
     }
     // A second's worth. Until then pictures go when they are due.

@@ -35,6 +35,7 @@ static int announce_song(Film *f) {
 
 static void black(unsigned slot, uint64_t number, uint64_t run, int64_t at, unsigned flags) {
     enum { LIGHT = STILL_WIDTH * STILL_HEIGHT, COLOUR = LIGHT / 4 };
+    if (limits.open.picture_bytes < LIGHT + 2 * COLOUR) stop_film(FILM_UNSUPPORTED);
     uint8_t *to = pixels + (size_t)slot * limits.open.picture_bytes;
     memset(to, 16, LIGHT);
     memset(to + LIGHT, 128, 2 * COLOUR);

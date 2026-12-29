@@ -132,9 +132,10 @@ pub fn Ear.off(e: Ear) -> Option<i64> {
 }
 
 /// The next frames, the first of which is heard at `heard`.
-priv fn Ear.fill(mut e: Ear, mut out: Vec<f32>, heard: i64) {
+priv fn Ear.fill(mut e: Ear, mut out: [f32], heard: i64) {
     let n = out.len().to_i64() / 2
     let speed = e.line.speed
+    if !(speed > 0.0) { return }
     let at: i64 = 0
     let seen = false
     while at < n {
@@ -268,6 +269,9 @@ priv fn listen(h: u64, ear: std.sync.Shared<std.sync.Mutex<Ear>>) -> bool needs 
     // Frame number from which on there is silence, and whether the sound server rests.
     let quiet: i64 = 0
     let held = false
+    let old: Vec<f32> = Vec.filled((FADE * 2).to_u64(), 0.0f32)
+    let out: Vec<f32> = Vec.filled((MOST * 2).to_u64(), 0.0f32)
+    let silence: Vec<f32> = Vec.filled((MOST * 2).to_u64(), 0.0f32)
     loop {
         let (turn, over, speed) = std.sync.Shared.with_mutex(ear) { mut e => (e.turn, e.over, if e.over { 0.0 } else { e.line.speed }) }
         let news = was != .Some((turn, speed))
@@ -283,17 +287,21 @@ priv fn listen(h: u64, ear: std.sync.Shared<std.sync.Mutex<Ear>>) -> bool needs 
         any = true
         // Until it is known when this will be heard, there is silence. Usually that is a twentieth of a second.
         if told[3] == 0 {
-            if told[0] >= LEAST && Pulse.write(h, Vec.filled((std.num.min(told[0], MOST) * 2).to_u64(), 0.0f32).view_of()) < 0 { return any }
+            if told[0] >= LEAST && Pulse.write(h, silence[..(std.num.min(told[0], MOST) * 2).to_u64()]) < 0 { return any }
             continue
         }
-        let old: Vec<f32> = Vec.filled((FADE * 2).to_u64(), 0.0f32)
         let back: i64 = 0
         // If the computer was too busy, the server is ahead of us. Then it begins anew too.
         news = news || told[4] > told[1]
         if news {
             back = Pulse.back(h, mut old.view_of_mut())
             if back < 0 {
-                if Pulse.write(h, Vec.filled((-back * 2).to_u64(), 0.0f32).view_of()) < 0 { return any }
+                let gap = -back
+                while gap > 0 {
+                    let chunk = std.num.min(gap, MOST)
+                    if Pulse.write(h, silence[..(chunk * 2).to_u64()]) < 0 { return any }
+                    gap -= chunk
+                }
                 told[1] -= back
                 back = 0
             }
@@ -308,12 +316,13 @@ priv fn listen(h: u64, ear: std.sync.Shared<std.sync.Mutex<Ear>>) -> bool needs 
         // At a change there may be hardly any room, because most of it is taken already. The server takes more than it asks for.
         let n = std.num.clamp(told[0] + back, if news { LEAST * 2 } else { 0 }, MOST)
         if n < FADE { continue }
-        let out: Vec<f32> = Vec.filled((n * 2).to_u64(), 0.0f32)
+        let samples = (n * 2).to_u64()
+        for i in 0..samples { out[i] = 0.0f32 }
         let heard = told[3] + (told[1] - back - told[2]) * 1000000000 / RATE
         let same = std.sync.Shared.with_mutex(ear) { mut e =>
             if news { e.part() }
             let same = e.turn == turn && !e.over && e.line.speed == speed
-            if same && speed != 0.0 { e.fill(mut out, heard) }
+            if same && speed != 0.0 { e.fill(mut out[..samples], heard) }
             same || over && speed == 0.0
         }
         // Something changed just now. Silence without a fade before it would click.
@@ -323,7 +332,7 @@ priv fn listen(h: u64, ear: std.sync.Shared<std.sync.Mutex<Ear>>) -> bool needs 
             let fade = std.num.clamp(back, 1, FADE)
             for i in 0..(fade * 2).to_u64() { out[i] = safe(out[i] + old[i] * (1.0 - (i / 2).to_f32() / fade.to_f32())) }
         }
-        if Pulse.write(h, out.view_of()) < 0 { return any }
+        if Pulse.write(h, out[..samples]) < 0 { return any }
         was = .Some((turn, speed))
     }
 }

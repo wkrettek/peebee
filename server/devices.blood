@@ -58,10 +58,12 @@ pub fn came(mut st: peebee.State, name: str, device: str, address: str) {
 pub fn place(mut st: peebee.State, token: peebee.Id) -> u64 {
     if st.lives.find_index({ l => l.token == token }) is .Some(n) { return n }
     // Those whose sign-in is over leave room for it.
-    let kept: Vec<peebee.Id> = st.sessions.keys()
-    st.lives.retain { l => kept.contains(l.token) }
-    st.lives.push(Live { token })
-    st.lives.len() - 1
+    let lives = std.mem.take(mut st.lives)
+    lives.retain { l => st.sessions.contains(l.token) }
+    lives.push(Live { token })
+    let at = lives.len() - 1
+    st.lives = move lives
+    at
 }
 
 /// A player has said where it is, or that it has stopped.
@@ -131,7 +133,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         }
         "GET devices/options" => {
             let id = named(a)?
-            let .Some(name) = st.names.get_cloned(id) else { fail peebee.Refuse { status: 404 } }
+            let .Some(name) = st.names.get_view(id) else { fail peebee.Refuse { status: 404 } }
             let j = peebee.J.new()
             j.open("{")
             j.n("Id", 1)
@@ -144,7 +146,8 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             let id = named(a)?
             let name = peebee.field(peebee.body_of(req)?, "CustomName").trim()
             if name.len() > 200 || id.len() > 200 { fail peebee.Refuse { status: 400 } }
-            if !st.sessions.values().any({ s => s.device_id == id }) { fail peebee.Refuse { status: 404 } }
+            let has = for s in st.sessions.values_view() { if s.device_id == id { break true } } else { false }
+            if !has { fail peebee.Refuse { status: 404 } }
             let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES(${"$NAMED$id"}, $name)".exec()?
             st.names.insert(id, name)
             .Some(peebee.status(204))
@@ -153,9 +156,10 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             let _ = a.admin()?
             for (k, id) in a.query {
                 if !k.eq_ignore_ascii_case("id") { continue }
-                let gone = st.sessions.values().filter({ s => s.device_id == id })
+                let gone: Vec<peebee.Id> = []
+                for s in st.sessions.values_view() { if s.device_id == id { gone.push(s.token) } }
                 if gone.is_empty() { fail peebee.Refuse { status: 400 } }
-                for s in gone { st.sign_out(s.token)? }
+                for token in gone { st.sign_out(token)? }
             }
             .Some(peebee.status(204))
         }
@@ -209,7 +213,9 @@ priv fn device(mut j: peebee.J, s: peebee.Session, st: peebee.State) {
     j.close("}")
 }
 priv fn can(mut j: peebee.J, s: peebee.Session, st: peebee.State) {
-    let l = if st.lives.find_index({ l => l.token == s.token }) is .Some(n) { st.lives[n].clone() } else { Live { token: s.token } }
+    if st.lives.find_index({ l => l.token == s.token }) is .Some(n) { can_of(mut j, st.lives[n]) } else { can_of(mut j, Live { token: s.token }) }
+}
+priv fn can_of(mut j: peebee.J, l: Live) {
     j.key("Capabilities")
     j.open("{")
     j.raw("PlayableMediaTypes", std.json.encode<Vec<str>>(l.media))
@@ -283,7 +289,7 @@ pub fn write(mut j: peebee.J, u: peebee.User, s: peebee.Session, l: Live, item: 
     j.s("LastActivityDate", date(std.num.max(l.at, s.seen)))
     j.s("LastPlaybackCheckIn", if p is .Some(x) { date(x.at) } else { NEVER })
     j.b("IsActive", true)
-    j.all(["SupportsMediaControl", "SupportsRemoteControl"], can_hear(s, st))
+    j.all(["SupportsMediaControl", "SupportsRemoteControl"], l.steered && st.ears.contains(s.token))
     j.key("PlayState")
     j.open("{")
     if p is .Some(x) { j.n("PositionTicks", x.reached(if st.item(x.item) is .Some(i) { i.media.ticks } else { 0 })) }
@@ -304,7 +310,7 @@ pub fn write(mut j: peebee.J, u: peebee.User, s: peebee.Session, l: Live, item: 
         if x.paused is .Some(since) { j.s("LastPausedDate", date(since)) }
         if !item.is_empty() { j.raw("NowPlayingItem", item) }
     }
-    can(mut j, s, st)
+    can_of(mut j, l)
     j.raw("PlayableMediaTypes", std.json.encode<Vec<str>>(l.media))
     j.raw("SupportedCommands", std.json.encode<Vec<str>>(l.commands))
     j.lists(["AdditionalUsers", "NowPlayingQueue"])

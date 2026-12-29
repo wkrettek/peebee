@@ -21,7 +21,7 @@ test "trouble" {
 test "first" {
     let c = at_rest()
     c.jump(0, .Exact)
-    let .Shot { picture } = shot(2, 1, 0, 21_000, true) else { return }
+    let .Shot { picture } = shot(2, 1, 0, 21_000, true) else { assert false; return }
     assert c.hear(.Shot { picture: Picture { nearest: true, ..picture } }) is .Some(_)
     // Without that word it is wrong.
     c.jump(0, .Exact)

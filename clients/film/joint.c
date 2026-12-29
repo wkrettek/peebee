@@ -7,6 +7,7 @@
 // byte-verified content-addressed cache-file fallback if vm.memfd_noexec=2 or a confined LSM blocks memfd execution.
 #define _GNU_SOURCE
 #include "film.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -206,6 +207,18 @@ static int prepare_in_dir(const char *dir, const unsigned char *data, size_t len
     (void)unlink(tmp);
     return -1;
   }
+  /* Best-effort prune of stale peebee-decode-* versions from earlier upgrades.
+   * Safe while older instances run because Linux keeps unlinked inodes alive. */
+  char keep[64];
+  snprintf(keep, sizeof keep, "peebee-decode-%s", tag);
+  DIR *d = opendir(dir);
+  if (d) {
+    for (struct dirent *e; (e = readdir(d)); ) {
+      if (strncmp(e->d_name, "peebee-decode-", 14) != 0 || strcmp(e->d_name, keep) == 0) continue;
+      (void)unlinkat(dirfd(d), e->d_name, 0);
+    }
+    closedir(d);
+  }
   memcpy(out, dest, sizeof dest);
   return 0;
 }
@@ -242,7 +255,8 @@ static int make(Memory *m, const char *name, size_t size, int mine) {
   if (fd < 0) return -1;
   // Darwin has no seals. Give the helper only a read descriptor for the film.
   int child = mine ? shm_open(key, O_RDONLY, 0) : fd;
-  if (shm_unlink(key) || child < 0 || ftruncate(fd, (off_t)size)) {
+  if (shm_unlink(key) || child < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
+      (mine && fcntl(child, F_SETFD, FD_CLOEXEC) < 0) || ftruncate(fd, (off_t)size)) {
     if (mine && child >= 0) close(child);
     close(fd);
     return -1;
@@ -349,7 +363,9 @@ static int spawn_memfd_execveat(Joint *j, int exec_fd, char *const args[], int b
   int child_exec = -1, child_err = -1;
   const int from[4] = {both1, j->film.fd, j->pictures.fd, j->sound.fd};
   struct rlimit rl;
-  long max_fd = getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur > 0 && rl.rlim_cur < 65536 ? (long)rl.rlim_cur : 4096;
+  long max_fd = 4096;
+  if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur > 0)
+    max_fd = rl.rlim_cur < 1048576 ? (long)rl.rlim_cur : 1048576;
   if (pipe2(errpipe, O_CLOEXEC) < 0) return -1;
   for (int i = 0; i < 4; i++) {
     give[i] = fcntl(from[i], F_DUPFD_CLOEXEC, 16);
@@ -651,23 +667,23 @@ int64_t peebee_joint_receive(uint64_t h, uint8_t *into, size_t n) {
 int64_t peebee_joint_put(uint64_t h, uint64_t slot, uint64_t at, const uint8_t *what, size_t n) {
   pthread_mutex_lock(&J->writes);
   const int fits = slot < J->film.size / FILM_BLOCK_BYTES && at <= FILM_BLOCK_BYTES && n <= FILM_BLOCK_BYTES - at;
-  if (fits) memcpy(J->film.at + slot * FILM_BLOCK_BYTES + at, what, n);
+  if (fits && n) memcpy(J->film.at + slot * FILM_BLOCK_BYTES + at, what, n);
   pthread_mutex_unlock(&J->writes);
   return fits ? 0 : -1;
 }
 // Copies sound out of the ring, which goes round. 0, or -1 if it is more than there is.
 int64_t peebee_joint_sound(uint64_t h, uint64_t place, float *into, size_t n) {
   const size_t all = J->sound.size / 8;
-  if (!J->sound.at || n / 2 > all) return -1;
-  const size_t at = place % all, first = n / 2 < all - at ? n / 2 : all - at;
-  memcpy(into, J->sound.at + at * 8, first * 8);
-  memcpy(into + first * 2, J->sound.at, (n / 2 - first) * 8);
+  if (!J->sound.at || !all || n / 2 > all) return -1;
+  const size_t at = place % all, frames = n / 2, first = frames < all - at ? frames : all - at;
+  if (first) memcpy(into, J->sound.at + at * 8, first * 8);
+  if (frames > first) memcpy(into + first * 2, J->sound.at, (frames - first) * 8);
   return 0;
 }
 uint64_t peebee_joint_pictures(uint64_t h) { return (uint64_t)(uintptr_t)J->pictures.at; }
 // Copies out of the pictures. 0, or -1 if that isn't inside.
 int64_t peebee_joint_look(uint64_t h, uint64_t at, uint8_t *into, size_t n) {
   if (!J->pictures.at || at > J->pictures.size || n > J->pictures.size - at) return -1;
-  memcpy(into, J->pictures.at + at, n);
+  if (n) memcpy(into, J->pictures.at + at, n);
   return 0;
 }

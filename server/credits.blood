@@ -114,12 +114,14 @@ priv fn people_on(mut ids: Set<peebee.Id>, i: peebee.Item, parent: Option<peebee
 
 /// The genres of what `user` sees in `parent`, by name. `want` are the kinds of items that count, or empty for all.
 pub fn genres(parent: Option<peebee.Id>, want: Vec<str>, user: peebee.Id, st: peebee.State) -> Vec<(str, peebee.Id)> {
-    let found: Vec<(str, peebee.Id)> = []
+    let keyed: Vec<(str, str, peebee.Id)> = []
     for id in st.made.credits.entries.keys_view() {
         let e = st.made.credits.entries.get_view(id) ?? continue
-        if e.kind is .Genre && e.places.any({ n => here(st.items[n], parent, want, [], user, st) }) { found.push((e.name.clone(), id)) }
+        if e.kind is .Genre && e.places.any({ n => here(st.items[n], parent, want, [], user, st) }) { keyed.push((peebee.names.sort_name(e.name), e.name.clone(), id)) }
     }
-    found.sort_by { x, y => peebee.names.sort_name(x.0).cmp(peebee.names.sort_name(y.0)).then_with({ => x.1.hex().cmp(y.1.hex()) }) }
+    keyed.sort_by { x, y => x.0.cmp(y.0).then_with({ => x.2.hex().cmp(y.2.hex()) }) }
+    let found: Vec<(str, peebee.Id)> = Vec.with_capacity(keyed.len())
+    for (_, name, id) in move keyed { found.push((name, id)) }
     found
 }
 
@@ -152,7 +154,7 @@ priv fn listed(a: peebee.Ask, kind: Kind, st: peebee.State) -> peebee.Answer fai
     let ids = if filtered { people.items_view() } else { st.made.credits.entries.keys_view() }
     for id in ids {
         let e = st.made.credits.entries.get_view(id) ?? continue
-        if e.kind != kind || !peebee.names.fold(e.name).contains(search) { continue }
+        if e.kind != kind || (!search.is_empty() && !peebee.names.fold(e.name).contains(search)) { continue }
         if filtered || e.places.any({ n => here(st.items[n], parent, want, skip, user, st) }) { found.push((peebee.names.sort_name(e.name), id)) }
     }
     found.sort_by { x, y => x.0.cmp(y.0).then_with({ => x.1.hex().cmp(y.1.hex()) }) }
