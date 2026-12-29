@@ -178,11 +178,12 @@ final class PeebeeTests: XCTestCase {
         see("Leave full screen")
         waitForLandscape(true)
         picture("5 landscape")
-        for edge in [CGVector(dx: 0.5, dy: 0.978), CGVector(dx: 0.02, dy: 0.5)] {
+        // In landscape the camera cutout can cover the middle of either side.
+        for edge in [CGVector(dx: 0.5, dy: 0.978), CGVector(dx: 0.02, dy: 0.25), CGVector(dx: 0.98, dy: 0.25)] {
             tap("Speed")
             see("1× Normal")
             app.coordinate(withNormalizedOffset: edge).tap()
-            XCTAssertTrue(thing("1× Normal").waitForNonExistence(timeout: 3))
+            XCTAssertTrue(thing("1× Normal").waitForNonExistence(timeout: 3), "Menu stayed open after tapping \(edge)")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
         see("Play")
