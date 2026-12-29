@@ -1,8 +1,8 @@
 import AVKit
 import UIKit
 
-func subtitleFrame(safe: CGRect, video: CGRect, size: CGSize, controls: Bool) -> CGRect {
-    let bottom = safe.maxY - (controls ? 96 : 16)
+func subtitleFrame(safe: CGRect, video: CGRect, size: CGSize) -> CGRect {
+    let bottom = safe.maxY - 96
     var y = bottom - size.height
     if safe.height > safe.width && !video.isEmpty {
         y = min(y, video.maxY + 8)
@@ -169,7 +169,6 @@ final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
         if shown, let rate = player?.player?.rate, rate != 0, !UIAccessibility.isVoiceOverRunning {
             perform(#selector(hideControls), with: nil, afterDelay: 2.5)
         }
-        setNeedsLayout()
     }
 
     override func layoutSubviews() {
@@ -179,7 +178,7 @@ final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
         button.frame = CGRect(x: safe.minX + 21, y: safe.minY + 64, width: 44, height: 44)
         let room = CGSize(width: max(0, safe.width - 32), height: safe.height)
         let size = label.sizeThatFits(room)
-        let frame = subtitleFrame(safe: safe, video: player.videoBounds, size: size, controls: controls)
+        let frame = subtitleFrame(safe: safe, video: player.videoBounds, size: size)
         label.frame = convert(frame, from: player.view)
     }
 }

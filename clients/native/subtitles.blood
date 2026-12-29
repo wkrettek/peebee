@@ -58,7 +58,7 @@ fn Subtitles.update(mut s: Subtitles, mut a: peebee.app.App, film: Own, w: f32, 
     let fh = std.num.max(1.0, a.player.film_h)
     let by = std.num.min(w / fw, h / fh)
     let dots = std.num.min(scale, 2560.0 / std.num.max(1.0, by * std.num.max(fw, fh)))
-    let lift = if a.controls_shown() { std.num.max(0.0, a.controls_height(w) - (h - fh * by) / 2.0) } else { 0.0 }
+    let lift = std.num.max(0.0, a.controls_height(w) - (h - fh * by) / 2.0)
     let canvas = Canvas { w: std.num.max(1.0, fw * by * dots).to_u64(), h: std.num.max(1.0, fh * by * dots).to_u64(), size: a.player.caption_size.to_u64(), lift: std.num.min(50.0, 100.0 * lift / std.num.max(1.0, fh * by)).to_u64() }
     if !loading && !drawn && canvas == s.canvas { return }
     s.canvas = canvas
