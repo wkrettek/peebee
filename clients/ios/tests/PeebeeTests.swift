@@ -214,7 +214,8 @@ final class PeebeeTests: XCTestCase {
         waitForLandscape(true)
         picture("5 landscape")
         // In landscape the camera cutout can cover the middle of either side.
-        for edge in [CGVector(dx: 0.5, dy: 0.978), CGVector(dx: 0.02, dy: 0.25), CGVector(dx: 0.98, dy: 0.25)] {
+        let edges = [CGVector(dx: 0.5, dy: 0.978), CGVector(dx: 0.02, dy: 0.25), CGVector(dx: 0.98, dy: 0.25)]
+        for (edge, wake) in zip(edges, [thing("Position"), thing("iOS player"), app]) {
             tap("Speed")
             see("1× Normal")
             app.coordinate(withNormalizedOffset: edge).tap()
@@ -222,7 +223,10 @@ final class PeebeeTests: XCTestCase {
             // Long Drift is solid navy. VoiceOver can still find Play after its icon disappears.
             let gray = try brightness(XCTUnwrap(thing("Play").screenshot().image.cgImage))
             XCTAssertLessThanOrEqual(try XCTUnwrap(gray.max()) - XCTUnwrap(gray.min()), 1, "Play is still visible")
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let position = try XCTUnwrap(thing("Position").value as? String)
+            wake.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertFalse(system.exists)
+            XCTAssertEqual(thing("Position").value as? String, position)
         }
         see("Play")
         tap("Leave full screen")
