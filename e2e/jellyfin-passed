@@ -102,6 +102,7 @@ d9857e07f5fd96a6 PLAY-2 byte ranges are exact
 24204babd68086aa PLAY-7 clients can check whether the file changed
 3c0632c750842bd4 PLAY-6 many viewers read one file at once
 ec145905e3bc82ce DIFF-1 films and subtitles without a token
+8747e2dd86277f7e APP-4730 preparing a playlist defers conversion until the first segment
 bc109b8a4b101b18 PICK-1 a playable file is played directly
 65904fc489eed9c8 PICK-2 an unplayable file gets HLS
 36318c43fe891258 PICK-3 too high a bitrate is transcoded
