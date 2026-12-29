@@ -122,6 +122,7 @@ pub enum Event {
     /// End of the continuous range loaded at the playhead, in seconds.
     Buffered { end: f64 }
     Staged { ok: bool }
+    StageTimedOut
     /// What decodes the film that plays, whenever that is new. Only from hosts with `chips`.
     Decoded { by: Decoder }
     /// The start of the film that [[Do.Ready]] named is on the disk now, or never will be.
@@ -136,6 +137,7 @@ pub enum Event {
     Moved
     /// A finger came down in the player. Send it before what the finger does.
     Touched
+    SafeArea { side: f32, top: f32, bottom: f32 }
     /// The window fills the screen now, or no longer does, whoever did that.
     FullScreen { on: bool }
     /// The window is closing. Do what [[App.take]] then gives before it does.
@@ -270,7 +272,7 @@ enum Want {
     /// Whether the file of an item that can't be played is there.
     There { item: str }
     /// The same, for the item whose page is open.
-    Readied { id: str }
+    Readied { id: str, quality: i64 }
     /// What a film is that is taken along, how it plays here, whether it is still theirs, and the server knowing its place.
     Packs { id: str, serial: str }, PacksHow { id: str }, PacksSmaller { id: str }, PacksAfter { id: str }, PacksOn, Serial { id: str }, Settled { id: str }, PlaceTold { id: str, date: str }, PacksWords { id: str, index: i64 }
     /// Which previews there are of the film that is playing.
@@ -432,6 +434,7 @@ pub enum Msg {
 
 pub struct App {
     pub host: Host
+    safe: ui.Insets = ui.Insets.zero()
     music: bool = false
     /// The screens behind the current one, which is last.
     pub screens: Vec<Screen> = []
@@ -635,6 +638,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
         .Staged { ok } => a.staged(ok)
+        .StageTimedOut => a.staged(false, "timed out")
         .Buffered { end } => if a.player.started { a.player.buffered = end }
         .Decoded { by } => a.player.by = by
         .Laid => a.laid_one()
@@ -649,6 +653,7 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.player.awake = a.player.at + STAY
             a.lay_following()
         }
+        .SafeArea { side, top, bottom } => a.safe = ui.Insets { left: side, right: side, top, bottom }
         .Touched => {
             a.player.touch = true
             a.player.waking = !a.controls_shown()
@@ -792,6 +797,7 @@ fn App.renewed(mut a: App, move w: Waiting) -> Waiting {
 }
 
 fn App.go_home(mut a: App) {
+    a.password = PasswordForm {}
     a.preference = .None
     a.confirming_out = false
     a.screens = [.Home]
@@ -807,15 +813,22 @@ fn App.go_on(mut a: App) {
     if whose.is_empty() || whose == a.me.user { a.follow_trail(trail) }
 }
 
+fn App.form_list(a: App) -> ui.Id {
+    if a.password.open { return screen_key("password-page").child("password-form") }
+    if a.screen() is .SignIn && !a.servers.open { return a.sign_in_list() }
+    if a.screen() is .Welcome { return screen_key("welcome") }
+    ui.Id.none()
+}
+
 /// The first box on this screen that has nothing in it, if it asks who you are.
 fn App.empty_box(a: App) -> Option<ui.Id> {
     let boxes: Vec<(str, bool)> = match a.screen() {
+        _ if a.password.open => [("current", a.password.other.is_empty() && a.password.current.value.is_empty()), ("new", a.password.next.value.is_empty()), ("again", a.password.again.value.is_empty())]
         .SignIn => [("server", a.asks_server() && a.server.value.is_empty()), ("name", a.name.value.is_empty()), ("password", a.pass.value.is_empty())]
         .Welcome => [("name", a.name.value.is_empty()), ("password", a.pass.value.is_empty()), ("again", a.again.value.is_empty())]
         _ => []
     }
-    let page = if a.screen() is .Welcome { screen_key("welcome") } else { a.sign_in_list() }
-    let form = page.child("in").child("form")
+    let form = a.form_list().child("in").child("form")
     for (key, empty) in boxes { if empty { return .Some(form.child(key)) } }
     .None
 }
@@ -833,6 +846,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.how = []
     a.laid.clear()
     a.laying = ""
+    a.usual = Usual {}
     if a.player.open { a.todo.push(.Stop) }
     a.fill_screen(false)
     a.player = Player {}
@@ -998,7 +1012,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     } }
     let fine = status >= 200 && status <= 299
     if w.want is .Stream && a.player.change.is_some() && status != 401 && status != 0 {
-        return if fine { a.stage(body) } else { a.staged(false) }
+        return if fine { a.stage(body) } else { a.staged(false, "server returned HTTP $status") }
     }
     if fine && w.want is .Stopped { a.place_heard(w.body) }
     if w.want is .PacksWords { id: item, index } && status != 401 { return a.got_words(item, index, status, body) }
@@ -1103,7 +1117,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             // The password box keeps what was typed, because it may well be right.
             a.note = "Too many tries. Wait a little, then try again."
         } else if w.want is .Stream {
-            a.cannot_play()
+            if status == 400 || status == 403 { a.no_stream() } else { a.cannot_play() }
         } else if w.want is .Folder { .. } && status == 404 {
             a.note = "Check the server’s access to this folder"
             if w.want is .Folder { path } { a.adding.closed = home_in(path) }
@@ -1208,7 +1222,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 a.player.next = item
                 a.player.auto = v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay")
             }
-            .Readied { id: item } => a.got_ready(item, v)
+            .Readied { id: item, quality } => if quality == a.likes.quality { a.got_ready(item, v) }
             .Packs { id: item, serial } => a.got_packs(item, v, serial)
             .PacksSmaller { id: item } => a.got_smaller(item, v)
             .PacksAfter { id: item } => if a.packed(item) is .Some(n) && v.get_view("Items") is .Some(all) && all.at_view(1) is .Some(x) {
@@ -1315,6 +1329,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SignIn => if a.screen() is .SignIn { a.sign_in() }
         // On to what is still empty. Enter in an empty box itself has the app say what is missing.
         .Enter => if a.empty_box() is .Some(next) && next != a.here { a.aim = next }
+            else if a.password.open { a.save_password() }
             else if a.screen() is .SignIn { a.sign_in() } else if a.screen() is .Welcome { a.create_account() }
         .Again(c) => { let _ = a.again.apply_change(unmask(a.again.value, c)) }
         .FromJellyfin => if a.screen() is .Welcome { a.go(.Moving) }
@@ -1386,7 +1401,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back if a.password.open => a.password = PasswordForm {}
         .EditPreference(p) => {
             a.preference = .Some(move p)
-            a.refocus = a.list().child("in").child("option-0").child("open")
+            if !a.focus.is_none() { a.refocus = a.list().child("in").child("option-0").child("open") }
         }
         .Prefer(p) => a.prefer(move p)
         .Autoplay => {
@@ -1397,7 +1412,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back if a.confirming_out => a.confirming_out = false
         .SignOut if a.has_downloads() => {
             a.confirming_out = true
-            a.refocus = a.list().child("in").child("confirm-out").child("actions").child("cancel").child("open")
+            if !a.focus.is_none() { a.refocus = a.list().child("in").child("confirm-out").child("actions").child("cancel").child("open") }
         }
         .ConfirmSignOut if !a.confirming_out => {}
         .SignOut | .ConfirmSignOut => {
@@ -1527,7 +1542,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.player.drag = .None
             if a.host.peeks { a.todo.push(.Unpeek) }
         }
-        .Subtitles => if !a.player.tracks.is_empty() { a.player.choose(.Subtitles) }
+        .Subtitles => if !a.player.tracks.is_empty() { a.player.choose(.Subtitles, touch) }
         .CaptionSize(size) => {
             a.player.caption_size = size
             if a.likes.caption_size != size { a.prefer(.CaptionSize(size)) }
@@ -1535,7 +1550,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if size == SIZES[SIZES.len() - 1] && a.focus == size_key("more") { a.aim = size_key("less") }
         }
         .Subtitle(which) => a.subtitle(which)
-        .Speeds => a.player.choose(.Speed)
+        .Speeds => a.player.choose(.Speed, touch)
         .Speed(rate) => { a.player.choosing = .Nothing; a.set_speed(rate) }
         .Shortcuts => a.player.choose(.Shortcuts)
         .WriteReport => a.open_report()
@@ -1553,7 +1568,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SetUpReports => a.set_up_reports()
         .ReportToken(c) => { let _ = a.report.token.apply_change(unmask(a.report.token.value, c)) }
         .KeepToken { gone } => a.keep_token(gone)
-        .Sounds => a.player.choose(.Sound)
+        .Sounds => a.player.choose(.Sound, touch)
         .Qualities => a.player.choose(.Quality)
         .Quality(rate) => a.choose_quality(rate)
         .Sound(n) => a.choose_sound(n)

@@ -90,14 +90,15 @@ fn App.prefer(mut a: App, move p: Preference) {
 }
 
 fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    let title = if a.preference is .Some(p) { p.title() } else if a.confirming_out { "Sign out?" } else { "Settings" }
     v.col("settings", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
-        top(a, "Settings", mut v)
+        top(a, title, mut v)
         note(a, t, mut v)
-        v.scroll(a.settings_list(), ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: if v.height() < 640.0 { 4.0 } else { 8.0 }, align: .Center }) { mut v =>
+        let inset = if a.preference.is_some() { ui.Insets.all(4.0) } else { ui.Insets.zero() }
+        v.scroll(a.settings_list(), ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: if v.height() < 640.0 { 4.0 } else { 8.0 }, align: .Center, pad: inset }) { mut v =>
             if a.confirming_out {
                 let room = sheet_room(mut v)
                 v.col("confirm-out", ui.Box { max_w: SHEET, gap: 12.0 }) { mut v =>
-                    heading(mut v, "title", "Sign out?")
                     lines(mut v, "effect", "Signing out removes your downloads from this device.", ui.Font.sized(15.0, ui.FACE_REGULAR), room)
                     v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
                         button(mut v, "cancel", "Cancel", .Back)
@@ -107,12 +108,13 @@ fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 return
             }
             if a.preference is .Some(p) {
-                settings_heading(mut v, "choose", p.title(), "", t)
                 let options = p.options()
+                let row_w = std.num.max(sheet_room(mut v) - 8.0, 120.0)
+                let row_h = if low(mut v) { TALL } else { HIT }
                 for i in 0..options.len() {
                     let selected = options[i] == p
                     let name = options[i].label()
-                    action_face(mut v, "option-$i", name, name, if selected { "Selected" } else { "" }, .Fixed(sheet_room(mut v)), TALL, if selected { .Chosen } else { .Quiet }, .Prefer(options[i].clone()))
+                    action_face(mut v, "option-$i", name, name, if selected { "Selected" } else { "" }, .Fixed(row_w), row_h, if selected { .Chosen } else { .Quiet }, .Prefer(options[i].clone()))
                 }
                 return
             }

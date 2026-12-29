@@ -342,7 +342,7 @@ fn word_for(m: peebee.app.Msg) -> str {
     }
 }
 
-fn show_now(p: peebee.app.Playback) -> str { match p { .Playing => "playing", .Paused => "paused", .Waiting => "waiting", .Ended => "ended", .Failed => "failed" } }
+fn show_now(p: peebee.app.Playback) -> str { match p { .Playing => "playing", .NoPicture => "no picture", .Paused => "paused", .Waiting => "waiting", .Ended => "ended", .Failed => "failed" } }
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {

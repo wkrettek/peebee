@@ -49,11 +49,13 @@ fn App.start_alone(mut a: App) {
 
 /// The next film on Home whose start isn't kept yet. One after the other, and only while nothing else goes on.
 fn App.lay_next(mut a: App) {
-    if !a.host.readies || !(a.screen() is .Home) || a.player.open || a.is_old("resume") || a.is_old("next") || !a.ready.is_empty() || a.waiting.any({ w => w.want is .Readied { .. } }) { return }
+    if !a.host.readies || !(a.screen() is .Home) || a.player.open || a.is_old("resume") || a.is_old("next") { return }
+    if a.host.overlays { return a.lay_first() }
+    if !a.ready.is_empty() || a.waiting.any({ w => w.want is .Readied { .. } }) { return }
     let all = a.going_on()
     for n in 0..std.num.min(all.len(), LAID) {
         let i = all[n]
-        if i.ticks == 0 || a.laid.contains(place_of(i)) { continue }
+        if i.ticks == 0 || a.laid.contains(a.place_of(i)) { continue }
         a.laying = i.id.clone()
         a.laying_at = i.position
         a.usual = Usual {}
@@ -66,6 +68,28 @@ fn App.lay_next(mut a: App) {
         for k in a.how { if all.any({ i => i.id == k.item }) { urls.push(k.url.clone()) } }
         a.todo.push(.Only { urls })
     }
+}
+
+/// On a phone only the first Continue Watching title gets a playlist.
+fn App.lay_first(mut a: App) {
+    if a.expects(.Shelf { key: "resume" }) && a.shelf("resume") is .None { return }
+    let all = a.going_on()
+    if !all.is_empty() && a.laying == all[0].id && a.laying_at == all[0].position {
+        if a.prepared is .Some(p) && p.item == a.laying && p.quality == a.likes.quality { return }
+        if a.expects(.Readied { id: a.laying.clone(), quality: a.likes.quality }) { return }
+    }
+    if !a.ready.is_empty() {
+        a.ready = ""
+        a.prepared = .None
+        a.todo.push(.Unready)
+    }
+    a.waiting.retain { w => !(w.want is .Readied { .. }) }
+    a.laying = ""
+    if all.is_empty() || all[0].ticks == 0 || a.laid.contains(a.place_of(all[0])) { return }
+    a.laying = all[0].id.clone()
+    a.laying_at = all[0].position
+    a.usual = Usual {}
+    a.ask_how(a.laying.clone())
 }
 /// So long before the end of an episode the next one is got ready, in seconds.
 const COMING: f64 = 180.0
@@ -117,12 +141,12 @@ fn App.unhover(mut a: App) {
     if a.screen() is .Page { id } && a.ready != id { a.ask_ready() }
     a.lay_next()
 }
-fn place_of(i: Item) -> str { "${i.id} ${i.position}" }
+fn App.place_of(a: App, i: Item) -> str { "${i.id} ${i.position} ${a.likes.quality}" }
 /// The host is done with the film that it was getting ready, or there is nothing to keep of it. One that is left before
 /// that has its turn again.
 fn App.laid_one(mut a: App) {
     if a.laying.is_empty() { return }
-    let _ = a.laid.insert("${a.laying} ${a.laying_at}")
+    let _ = a.laid.insert("${a.laying} ${a.laying_at} ${a.likes.quality}")
     if a.ready == a.laying {
         a.ready = ""
         a.todo.push(.Unready)

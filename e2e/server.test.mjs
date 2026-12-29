@@ -789,6 +789,15 @@ const measure = (name, buf) => { const f = join(tmp, name); writeFileSync(f, buf
 
 describe('choosing how to play', 60000, ({ test, before }) => {
   before(filled)
+  test('APP-4730 preparing a playlist defers conversion until the first segment', async () => {
+    const before = new Set(server.segmentFiles())
+    const film = await api.movie('Long Drift')
+    const source = await pick(api, film.Id, BROWSER, { IsPlayback: false, EnableDirectPlay: false, AllowVideoStreamCopy: false })
+    const { segments } = await open(api, source.TranscodingUrl)
+    await sleep(1000) // sleep: a premature conversion would have produced a segment
+    assert.deepEqual(server.segmentFiles().filter(file => !before.has(file)), [])
+    await segment(api, segments[segments.length >> 1])
+  })
   test('PICK-1 a playable file is played directly', async () => {
     const s = await pick(api, (await api.movie('Red Tide')).Id)
     assert.deepEqual([s.SupportsDirectPlay, s.TranscodingUrl], [true, undefined]); assert.ok(s.session)

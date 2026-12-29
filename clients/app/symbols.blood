@@ -121,6 +121,8 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
     let white = paint(0xffffff).with_alpha(if sign.disabled { 0.45 } else { 1.0 })
     let open = match a.player.choosing { .Sound => TRACKS, .Subtitles => CAPTIONS, .Speed => RATE, .Quality => QUALITY, _ => 0u32 }
     let fill = if primary { white } else if icon == open { paint(0x423420).with_alpha(0.9) } else { ui.Color.clear() }
+    let pending = a.host.overlays && a.player.change is .Some(c) &&
+        (icon == TRACKS && c.audio >= 0 || icon == CAPTIONS && c.which != a.player.track || icon == QUALITY && c.quality >= 0)
     let focus = v.scope_id().child(key).child("open")
     let hot = v.is_hovered(focus)
     let style = v.style(ui.Style {
@@ -131,7 +133,7 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
     })
     v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(side) }) { mut v =>
         v.button_box("open", sign.name, .Fill, .Fill, style, move msg)
-        v.describe(if sign.disabled { ui.DISABLED } else { 0 }, sign.value)
+        v.describe(if sign.disabled { ui.DISABLED } else { 0 }, if pending { "Switching" } else { sign.value })
         if a.host.overlays && !a.host.under && !a.controls_shown() { return }
         v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             if icon == RATE {
@@ -150,7 +152,11 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
                 }
             }
         }
-        if sign.on || icon == open {
+        if pending {
+            v.col("pending", ui.Box { h: .Fill, align: .End }) { mut v =>
+                ui.kit.spinner(mut v, "switching", 11.0, paint(PEANUT))
+            }
+        } else if sign.on || icon == open {
             v.col("on", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
                 v.rect("light", ui.Box { w: .Fixed(15.0), h: .Fixed(3.0), style: v.style(ui.Style { bg: .Some(paint(PEANUT)), radius: 1.5 }) })
             }
@@ -171,7 +177,7 @@ fn player_hint(a: App, sign: Sign, mut v: ui.View<Msg>) {
     let align: ui.Align = if left { .Start } else if right { .End } else { .Center }
     let font = ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
     let hint = if sign.disabled { "No subtitles" } else if icon == CAPTIONS && !sign.value.is_empty() { "Subtitles · ${sign.value}" } else { sign.name.clone() }
-    let wide = std.num.min(width(mut v, hint, font).ceil() + 22.0, player_room(v.width()) - HIT - CONTROL_GAP)
+    let wide = std.num.min(width(mut v, hint, font).ceil() + 22.0, a.player_room(v.width()) - HIT - CONTROL_GAP)
     let style = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(paint(0x05090b).with_alpha(0.94)), radius: 7.0, pad: ui.Insets.xy(8.0, 5.0) })
     v.col("hint", ui.Box { align, h: .Fixed(0.0), justify: if top { .Start } else { .End } }) { mut v =>
         if top { v.spacer("above", .Fill, .Fixed(HIT + 6.0)) }
@@ -190,7 +196,7 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
     let gap: f32 = 6.0
     let next = !p.song && !p.next.is_empty() && !p.failed
     let used = HIT + gap + (if tells { HIT + gap } else { 0.0 }) + (if next { HIT + gap } else { 0.0 })
-    let room = std.num.max(player_room(v.width()) - used, 60.0)
+    let room = std.num.max(a.player_room(v.width()) - used, 60.0)
     let font = ui.Font.sized(if v.width() < NARROW { 16.0 } else { 20.0 }, ui.FACE_SEMIBOLD)
     let offer = p.offering() && offer_in_bar(v.width(), v.height())
     let captions = a.captions_in_bar(v.width(), v.height())

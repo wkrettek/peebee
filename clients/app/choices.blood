@@ -74,6 +74,7 @@ fn App.open_choices(mut a: App, which: Choices) {
 }
 
 fn App.got_genres(mut a: App, library: str, v: std.json.Value) {
+    if !(a.sorted() is .Some(id) && id == library) { return }
     let names: Vec<str> = []
     if v.get_view("Genres") is .Some(all) { for n in 0..all.len() { if all.at_view(n) is .Some(g) && g.as_str() is .Some(name) { names.push(name.clone()) } } }
     a.genres_of = library.clone()
