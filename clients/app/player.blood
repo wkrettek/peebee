@@ -183,9 +183,12 @@ pub struct Player {
     pub choosing: Choosing = .Nothing
     focus_choice: bool = false
     menu_view: ui.Rect = ui.Rect.zero()
+    quality_rows: Vec<Vec<ui.Id>> = []
     /// How many bits a second the film's file takes.
     bitrate: i64 = 0
     cues: Vec<Cue> = []
+    pub script: Option<str> = .None
+    pub overlay: SubtitleImage = SubtitleImage {}
     /// The subtitle on screen now.
     pub line: str = ""
     pub upper: u64 = 0
@@ -193,7 +196,7 @@ pub struct Player {
     /// Where the line next changes, as the host was asked to report.
     alert: f64 = -1.0
     /// The host's picture of the film, and its size, if it draws one.
-    film: u32 = 0, film_w: f32 = 0.0, film_h: f32 = 0.0
+    film: u32 = 0, pub film_w: f32 = 0.0, pub film_h: f32 = 0.0
     /// The controls are shown until the film gets here.
     awake: f64 = 0.0
     /// Whether a finger came down while they were hidden, so that it only brings them back.
@@ -337,6 +340,7 @@ fn unsure_of_sound(source: view std.json.Value) -> bool {
 
 /// Notes which film's page is open. Whether it is another one than before.
 fn App.turned_page(mut a: App) -> bool {
+    if a.hover is .Some(h) && h.on != a.screen() { a.hover = .None }
     a.tidy_ready()
     let now = if a.screen() is .Page { id } { id } else { "" }
     if !a.host.readies || now == a.page { return false }
@@ -348,7 +352,7 @@ fn App.turned_page(mut a: App) -> bool {
 /// The film that the host gets ready isn't wanted once its page is left, except for the film itself.
 fn App.tidy_ready(mut a: App) {
     if a.ready.is_empty() { return }
-    let stays = match a.screen() { .Page { id } => id == a.ready, .Player => a.player.item == a.ready || a.player.next == a.ready, .Home => a.laying == a.ready, _ => false }
+    let stays = a.is_hovered(a.ready) || match a.screen() { .Page { id } => id == a.ready, .Player => a.player.item == a.ready || a.player.next == a.ready, .Home => a.laying == a.ready, _ => false }
     if stays { return }
     a.ready = ""
     a.prepared = .None
@@ -373,8 +377,9 @@ fn App.ask_how(mut a: App, id: str) {
 fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     // On its page, on Home when it is this one's turn, or behind the episode before it.
     let lays = a.screen() is .Home && a.laying == item
-    let follows = a.screen() is .Player && a.player.next == item
-    if !lays && !follows && !(a.screen() is .Page { id } && id == item) { return }
+    let follows = a.screen() is .Player && a.player.next == item && a.player.laid
+    let hovered = !a.player.open && a.is_hovered(item)
+    if !lays && !follows && !hovered && !(a.screen() is .Page { id } && id == item) { return }
     let .Some(all) = v.get_view("MediaSources") else { return }
     let .Some(s) = all.at_view(0) else { return }
     let direct = truth(s, "SupportsDirectPlay")
@@ -389,7 +394,7 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     // Home on a phone learns how to play a direct file without downloading video.
     if lays && a.host.overlays { return a.laid_one() }
     // The first button goes on from there, if there is such a place.
-    let from = if follows { 0.0 } else if lays { a.laying_at.to_f64() / 10000000.0 } else if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
+    let from = if follows { 0.0 } else if lays { a.laying_at.to_f64() / 10000000.0 } else if hovered && a.hover is .Some(h) { h.from.to_f64() / 10000000.0 } else if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
     let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), number(s, "DefaultAudioStreamIndex")) } else { -1 }
     a.ready = item.clone()
     a.todo.push(.Ready { url: a.file_of(item, text(s, "Id")), at: from, sound, keep: lays || from > 0.0 })
@@ -679,7 +684,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
             // Not before, so that nothing slows down the start.
             a.ask_previews()
             a.ask_next()
-            if a.player.length > 0.0 && at >= a.player.length - COMING { a.lay_following() }
+            if a.player.length > 0.0 && at >= a.player.length - COMING { a.lay_following() } else if a.player.laid && at >= a.player.awake + LINGER { a.drop_following() }
         }
         .Paused => { a.player.stalls = Stalls {}; a.player.going = false }
         .Waiting => a.stalled()
@@ -827,7 +832,7 @@ fn App.fill_screen(mut a: App, on: bool) {
     a.todo.push(.FullScreen { on })
 }
 
-fn App.controls_shown(a: App) -> bool {
+pub fn App.controls_shown(a: App) -> bool {
     let p = a.player
     p.song || p.failed || p.countdown > 0 || !p.going && p.awake >= 0.0 || p.choosing != .Nothing || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
 }
@@ -1231,6 +1236,8 @@ fn App.subtitle(mut a: App, which: Option<u64>) {
 fn App.apply_subtitle(mut a: App, which: Option<u64>) {
     a.player.track = which
     a.player.cues = []
+    a.player.script = .None
+    a.player.overlay = SubtitleImage {}
     a.player.line = ""
     a.player.alert = -1.0
     a.player.awake = a.player.at + STAY
@@ -1262,7 +1269,9 @@ fn App.fetch_cues(mut a: App) {
 
 fn App.got_cues(mut a: App, body: str) {
     if !a.player.open { return }
-    a.player.cues = if body.contains("[Events]") && body.contains("Dialogue:") { read_ass(body) } else { read_vtt(body) }
+    let styled = body.contains("[Events]") && body.contains("Dialogue:")
+    a.player.script = if styled && a.host.typesets && body.len() <= 16 * 1024 * 1024 { .Some(body.clone()) } else { .None }
+    a.player.cues = if styled { read_ass(body) } else { read_vtt(body) }
     a.show_line()
 }
 
@@ -1393,8 +1402,10 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let opacity = v.spring("controls", if shown { 1.0 } else { 0.001 }, ui.motion.SWIFT)
     let skip = a.likes.skip.to_f64()
     v.key(.Space, ui.Mods {}, .Toggle)
-    v.key(.Left, ui.Mods {}, .Skip(-skip))
-    v.key(.Right, ui.Mods {}, .Skip(skip))
+    if p.choosing != .Quality {
+        v.key(.Left, ui.Mods {}, .Skip(-skip))
+        v.key(.Right, ui.Mods {}, .Skip(skip))
+    }
     for shift in [false, true] { v.key(.Char { ch: '?' }, ui.Mods { shift }, .Shortcuts) }
     if p.length > 0.0 { for n in 0..10 {
         v.key(.Char { ch: '0' + n.to_u32() }, ui.Mods {}, .Jump(p.length * n.to_f64() / 10.0))
@@ -1403,7 +1414,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.key(.Char { ch: ',' }, ui.Mods {}, .Jump(p.at - 1.0 / p.fps))
         v.key(.Char { ch: '.' }, ui.Mods {}, .Jump(p.at + 1.0 / p.fps))
     }
-    if a.host.loud && !(p.choosing is .Subtitles | .Speed | .Sound) {
+    if a.host.loud && !(p.choosing is .Subtitles | .Speed | .Sound | .Quality) {
         v.key(.Up, ui.Mods {}, .Louder(LOUDER))
         v.key(.Down, ui.Mods {}, .Louder(-LOUDER))
     }
@@ -1422,6 +1433,15 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     }
     v.stack("player", ui.Box.fill()) { mut v =>
         if a.host.overlays { v.surface("picture", FILM, .Fill, .Fill) } else if !a.host.under || p.film == 0 { screen(p, mut v) }
+        if p.overlay.id != 0 && p.film_w > 0.0 && p.film_h > 0.0 {
+            let by = std.num.min(v.width() / p.film_w, v.height() / p.film_h)
+            let (w, h) = (p.film_w * by, p.film_h * by)
+            let r = p.overlay.rect
+            v.col("typeset", ui.Box { h: .Fill, pad: ui.Insets { left: (v.width() - w) / 2.0 + r.x * w, top: (v.height() - h) / 2.0 + r.y * h, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+                v.image("signs", ui.Size { w: r.w * w, h: r.h * h }, ui.ImageId { raw: p.overlay.id })
+                v.decorative()
+            }
+        }
         // Keep the picture before Back in focus order. A disabled button mustn't pass a tap to it.
         v.col("touch", ui.Box { h: .Fill }) { mut v =>
             v.rect("film", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
@@ -1450,7 +1470,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 if p.offering() && !offer_in_bar(v.width(), v.height()) {
                     // Leave room for two lines even between cues. A subtitle ending mustn't move the button.
                     let small = v.height() < SHORT_PLAYER
-                    let line = p.caption_height(small)
+                    let line = p.caption_height(v.width(), v.height(), small)
                     let below = (if small { 12.0 } else { SIDE + 12.0 }) + (if p.track.is_some() { 2.0 * line } else { 0.0 })
                     v.col("offer", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
                         offer_quality(p, mut v)
@@ -1464,12 +1484,12 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             // Move with the bars as they fade. Keep a five percent margin at rest.
             let edge = std.num.max(12.0, v.height() * 0.05)
             let side = a.player_inset(v.width())
-            let top = a.safe.top + edge + (HIT + 2.0 * BAR_PAD + SIDE - edge) * opacity
-            let bottom = std.num.max(a.safe.bottom, edge + (a.controls_height(v.width()) + SIDE - edge) * opacity)
+            let gap = if v.height() < SHORT_PLAYER { 4.0 } else { SIDE }
+            let top = a.safe.top + edge + (HIT + 2.0 * BAR_PAD + gap - edge) * opacity
+            let bottom = std.num.max(a.safe.bottom, edge + (a.controls_height(v.width()) + gap - edge) * opacity)
+            let space = v.height() - top - bottom
             v.col("captions", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side, top, bottom } }) { mut v =>
-                let _ = caption_group(a, true, false, mut v)
-                v.space()
-                let _ = caption_group(a, false, false, mut v)
+                floating_captions(a, space, mut v)
             }
         }
     }
@@ -1537,6 +1557,37 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
     }
 }
 
+pub struct SubtitleImage { pub ready: bool = false, pub id: u32 = 0, pub rect: ui.Rect = ui.Rect.zero() }
+
+/// Keep the transcript accessible while the host draws the original track.
+fn Player.caption_opacity(p: Player) -> f32 { if p.overlay.ready { 0.001 } else { 1.0 } }
+
+/// Wrap enlarged text first. Leave the controls clear when the screen is short.
+fn floating_captions(a: App, space: f32, mut v: ui.View<Msg>) {
+    let p = a.player
+    let room = a.player_room(v.width()) - 20.0
+    let lines = p.line.split("\n")
+    let size = p.caption_points(v.width(), v.height(), if a.host.overlays && a.host.under { 20.0 } else { 24.0 })
+    let rows: Vec<str> = []
+    let upper = 0u64
+    if !p.overlay.ready {
+        let font = ui.Font.sized(size, ui.FACE_MEDIUM)
+        for i in 0..lines.len() {
+            for part in wrap(mut v, lines[i], font, room - 6.0, std.u64.MAX) { rows.push(part.clone()) }
+            if i < p.upper { upper = rows.len() }
+        }
+    }
+    if rows.is_empty() || !(a.host.overlays && a.host.under) && rows.len().to_f32() * ((size * 1.25).ceil() + 8.0) > space {
+        rows = move lines
+        upper = p.upper
+        size = caption_size(mut v, rows, room, size)
+    }
+    size = std.num.min(size, std.num.max(1.0, (space / rows.len().to_f32() - 8.0).floor() / 1.25))
+    caption_rows(a, mut v, rows, 0, upper, true, size)
+    v.space()
+    caption_rows(a, mut v, rows, upper, rows.len(), false, size)
+}
+
 /// Returns the height of the rows actually drawn, including the gaps between them.
 fn caption_group(a: App, top: bool, compact: bool, mut v: ui.View<Msg>) -> f32 {
     let p = a.player
@@ -1546,10 +1597,10 @@ fn caption_group(a: App, top: bool, compact: bool, mut v: ui.View<Msg>) -> f32 {
     if first >= last { return 0.0 }
     let ios = a.host.overlays && a.host.under
     let room = a.player_room(v.width()) - 20.0
-    let preferred = p.caption_points(if compact { 18.0 } else { 24.0 })
+    let preferred = p.caption_points(v.width(), v.height(), if compact { 18.0 } else { 24.0 })
     let size = caption_size(mut v, lines, room, preferred)
-    if ios { size = std.num.max(size, std.num.min(preferred, p.caption_points(20.0))) }
-    let group = v.open_col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0 })
+    if ios { size = std.num.max(size, std.num.min(preferred, p.caption_points(v.width(), v.height(), 20.0))) }
+    let group = v.open_col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0, style: v.style(ui.Style { opacity: p.caption_opacity() }) })
     let count = 0u64
     for i in first..last {
         if !ios { on_black(a, mut v, "line$i", lines[i], size); count += 1; continue }
@@ -1561,12 +1612,23 @@ fn caption_group(a: App, top: bool, compact: bool, mut v: ui.View<Msg>) -> f32 {
     std.num.max(0.0, count.to_f32() * ((size * 1.25).ceil() + 8.0) - 2.0)
 }
 
-fn Player.caption_points(p: Player, base: f32) -> f32 {
-    base * p.caption_size.to_f32() / 100.0
+fn caption_rows(a: App, mut v: ui.View<Msg>, lines: Vec<str>, first: u64, last: u64, top: bool, size: f32) {
+    if first >= last { return }
+    let alpha = if a.host.overlays && a.host.under { 0.8f32 } else { 0.9 }
+    v.col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0, style: v.style(ui.Style { opacity: a.player.caption_opacity() }) }) { mut v =>
+        for i in first..last { on_black(a, mut v, "line$i", lines[i], size, alpha) }
+    }
 }
 
-fn Player.caption_height(p: Player, compact: bool) -> f32 {
-    (p.caption_points(if compact { 18.0 } else { 24.0 }) * 1.25).ceil() + (if compact { 10.0 } else { 18.0 })
+/// Use logical points. Keep small windows readable and grow with the picture on large screens.
+fn Player.caption_points(p: Player, w: f32, h: f32, base: f32 = 24.0) -> f32 {
+    let height = std.num.min(h, w * 9.0 / 16.0)
+    let scale = std.num.max(std.num.clamp(height / 720.0, 2.0 / 3.0, 1.0), height / 864.0)
+    base * 1.25 * scale * p.caption_size.to_f32() / 100.0
+}
+
+fn Player.caption_height(p: Player, w: f32, h: f32, compact: bool) -> f32 {
+    (p.caption_points(w, h, if compact { 18.0 } else { 24.0 }) * 1.25).ceil() + (if compact { 10.0 } else { 18.0 })
 }
 
 const SHORT_PLAYER: f32 = 500.0
@@ -1576,7 +1638,7 @@ fn caption_size(mut v: ui.View<Msg>, lines: Vec<str>, room: f32, size: f32) -> f
     let wide = 0.0f32
     for line in lines { wide = std.num.max(wide, width(mut v, line, ui.Font.sized(size, ui.FACE_MEDIUM))) }
     if wide < room || wide == 0.0 { return size }
-    std.num.max(13.0, (size * (room - 1.0) / wide).floor())
+    std.num.min(size, std.num.max(13.0, (size * (room - 1.0) / wide).floor()))
 }
 
 fn caption_words(mut v: ui.View<Msg>, key: str, words: str, room: f32, size: f32) {
@@ -1598,7 +1660,7 @@ fn App.compact_menu(a: App, w: f32, h: f32) -> bool {
     if h < SHORT_PLAYER { return true }
     if p.line.is_empty() { return false }
     let lines = p.line.split("\n").len().to_f32()
-    h < a.safe.top + a.controls_height(w) + 302.0 + lines * p.caption_height(false)
+    h < a.safe.top + a.controls_height(w) + 302.0 + lines * p.caption_height(w, h, false)
 }
 
 fn App.captions_in_bar(a: App, w: f32, h: f32) -> bool {
@@ -1746,7 +1808,7 @@ const BAR_PAD: f32 = 12.0
 const ROW_GAP: f32 = 2.0
 
 /// Time line, transport and, when needed, a separate row of sound controls.
-fn App.controls_height(a: App, wide: f32) -> f32 {
+pub fn App.controls_height(a: App, wide: f32) -> f32 {
     let split = a.split_controls(wide, a.player.tongues.len() > 1, a.rates().len() > 1)
     a.safe.bottom + 2.0 * BAR_PAD + HIT + ROW_GAP + TRANSPORT + (if split { ROW_GAP + HIT } else { 0.0 })
 }
@@ -1852,7 +1914,7 @@ fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let each = p.across * p.down
     let picture = if p.count > 0 { p.picture(n / each) } else { Option<u32>.None }
     // On a short phone reserve room for the title, controls, time stamp and any captions.
-    let captions = if a.player.line.is_empty() { 0.0 } else { a.player.caption_height(v.height() < SHORT_PLAYER) * a.player.line.split("\n").len().to_f32() }
+    let captions = if a.player.line.is_empty() { 0.0 } else { a.player.caption_height(v.width(), v.height(), v.height() < SHORT_PLAYER) * a.player.line.split("\n").len().to_f32() }
     let high = std.num.max(44.0, v.height() - 128.0 - captions - a.controls_height(v.width()))
     let w = if picture is .Some(_) {
         let fit = high * p.w.to_f32() / std.num.max(p.h.to_f32(), 1.0)

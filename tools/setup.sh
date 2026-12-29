@@ -25,17 +25,66 @@ fetch() { # URL SHA256 FILE: downloads once, and refuses anything but the pinned
     mv "$tools/dl/$3.part" "$tools/dl/$3"
   fi
 }
-packages() {
-  missing=''
-  for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
-  [ -z "$missing" ] && return
-  echo "installing$missing"
+install_packages() {
+  if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ -n "${PEEBEE_CI:-}" ]; then
+    # These VMs are discarded after one job. Skip per-file syncs and the service restart scan.
+    $sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -q \
+      -o Dpkg::Options::=--force-unsafe-io "$@"
+  else
+    $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null
+  fi
+}
+update_packages() {
+  echo "updating package lists"
   # A package server that takes the connection and says nothing would hold it up for half an hour.
   quick='-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=4'
+  if [ -n "${PEEBEE_CI:-}" ]; then
+    quick="--no-install-recommends -o Acquire::http::Timeout=8 -o Acquire::https::Timeout=8 -o Acquire::Retries=2"
+    # All CI packages come from Ubuntu. Skip the runner's third-party repositories.
+    if [ -s /etc/apt/sources.list.d/ubuntu.sources ]; then
+      quick="$quick -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-"
+    fi
+  fi
   # shellcheck disable=SC2086
   $sudo apt-get update -qq $quick
+}
+packages() {
+  missing='' repair=''
+  for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
+  [ -z "$missing" ] && return
+  if [ "${PEEBEE_CI:-}" = packages ] || [ "${PEEBEE_CI:-}:${FETCH_BUILD_DEBS:-}" = build:true ]; then
+    : "${RUNNER_TEMP:?}"
+    update_packages
+    # A failed cache restore may leave a partial archive.
+    rm -f "$RUNNER_TEMP"/packages/*.deb "$RUNNER_TEMP"/packages/partial/*
+    mkdir -p "$RUNNER_TEMP/packages/partial"
+    # shellcheck disable=SC2086
+    $sudo apt-get install -y -qq $quick --download-only -o "Dir::Cache::archives=$RUNNER_TEMP/packages" $missing
+    [ "$PEEBEE_CI" = packages ] && return
+  fi
+  if [ -n "${PEEBEE_CI:-}" ] && [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP/packages" ]; then
+    # APT already resolved dependencies. Keep it as a fallback for different runner images.
+    if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+      # shellcheck disable=SC2086
+      if $sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-unsafe-io -G --install \
+        "$RUNNER_TEMP"/packages/*.deb && dpkg -s $missing >/dev/null; then
+        if [ "${FETCH_BUILD_DEBS:-}" = true ]; then echo 'cache_debs=true' >> "$GITHUB_OUTPUT"; fi
+        return
+      fi
+      # dpkg may have unpacked packages before a dependency failed.
+      repair="--fix-broken --no-remove"
+    fi
+    # APT otherwise prefers the runner's mirrors even for the same version of a local package.
+    : > "$RUNNER_TEMP/packages.list"
+    # shellcheck disable=SC2086
+    install_packages $repair --no-install-recommends -o "Dir::Etc::sourcelist=$RUNNER_TEMP/packages.list" \
+      -o Dir::Etc::sourceparts=- "$RUNNER_TEMP"/packages/*.deb $missing && return
+    echo "runner packages differ, fetching from Ubuntu"
+  fi
+  update_packages
+  echo "installing$missing"
   # shellcheck disable=SC2086
-  $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $quick $missing >/dev/null
+  install_packages $repair $quick $missing
 }
 blood() {
   v=0.0.22 dir="$HOME/.blood/toolchains/v0.0.22"
@@ -72,6 +121,19 @@ ui_library() {
 }
 # One update and one install, also when setting up both the server and the clients.
 linux_packages() {
+  case "${PEEBEE_CI:-}" in
+    build) packages curl unzip xz-utils clang-19 lld-19 gcc nasm meson ninja-build pkg-config esbuild \
+      libvulkan-dev libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
+      libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev \
+      libxcb-render-util0-dev libxcb-sync-dev libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xkb-dev \
+      libx11-xcb-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libva-dev libdrm-dev; return ;;
+    packages|clients|player|sound|film|source)
+      packages ffmpeg pulseaudio pulseaudio-utils libasound2-plugins xvfb xdotool openbox dbus playerctl \
+      libvulkan1 libwayland-client0 mesa-vulkan-drivers libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1-dev \
+      libxcb-randr0 libxcb-render-util0 libxcb-xkb1 libxcb-damage0-dev libxcb-shm0-dev libxcb-xtest0-dev \
+      libx11-dev fonts-dejavu-core; return ;;
+    peebee) packages ffmpeg; return ;;
+  esac
   case " $* " in
     " blood ") command -v clang >/dev/null || packages curl clang gcc; return ;;
     *" clients "*)
@@ -88,6 +150,15 @@ linux_packages() {
 }
 clients() {
   fetch https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4 wgpu-29.zip
+  case "${PEEBEE_CI:-}" in clients|player|sound|film|source) ;; *) ui_library ;; esac
+  if [ "${PEEBEE_CI:-clients}" = clients ]; then
+    command -v google-chrome >/dev/null || [ -d "$tools/node/node_modules/playwright" ] || echo "note: Chrome is missing. If the client tests can't start a browser, run: cd $tools/node && npx playwright install chrome"
+    node -e "require('playwright')" 2>/dev/null || [ -d "$(npm root -g)/playwright" ] || [ -d "$tools/node/node_modules/playwright" ] || npm install --silent --prefix "$tools/node" playwright
+  fi
+  if [ -n "$packages_pid" ]; then
+    trap - EXIT
+    wait "$packages_pid"
+  fi
   # In /usr/local, because Blood lets a downloaded package use only its own headers and the system's.
   if ! cmp -s "$tools/wgpu/lib/libwgpu_native.so" /usr/local/lib/libwgpu_native.so 2>/dev/null; then
     unzip -qo "$tools/dl/wgpu-29.zip" -d "$tools/wgpu"
@@ -96,9 +167,6 @@ clients() {
     $sudo cp "$tools/wgpu/lib/libwgpu_native.so" /usr/local/lib/
     $sudo ldconfig
   fi
-  ui_library
-  command -v google-chrome >/dev/null || [ -d "$tools/node/node_modules/playwright" ] || echo "note: Chrome is missing. If the client tests can't start a browser, run: cd $tools/node && npx playwright install chrome"
-  node -e "require('playwright')" 2>/dev/null || [ -d "$(npm root -g)/playwright" ] || [ -d "$tools/node/node_modules/playwright" ] || npm install --silent --prefix "$tools/node" playwright
 }
 
 firefox() {
@@ -126,9 +194,18 @@ if [ "$(uname)" = Darwin ]; then
   echo "ready. Now run:  . $tools/env && clients/build.sh $target"
   exit 0
 fi
-linux_packages "$@"
+if [ "${PEEBEE_CI:-}" = packages ]; then linux_packages "$@"; exit 0; fi
+packages_pid=''
+# Hosted runners can fetch the tools during apt. Wait for apt before installing wgpu and running ldconfig.
+if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ -n "${PEEBEE_CI:-}" ] && [ "$#" = 1 ] && [ "$1" = clients ]; then
+  linux_packages "$@" &
+  packages_pid=$!
+  trap 'wait "$packages_pid" || :' EXIT
+else
+  linux_packages "$@"
+fi
 command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
-blood
+case "${PEEBEE_CI:-}" in peebee|clients|player|sound|film|source) ;; *) blood; "$HOME/.blood/bin/blood" --version ;; esac
 for what in "$@"; do
   case "$what" in blood) ;; reference) reference ;; clients) clients ;; firefox) firefox ;; *) echo "setup: unknown part $what" >&2; exit 2 ;; esac
 done
@@ -140,7 +217,9 @@ pw=''; for d in "$tools/node/node_modules/playwright" "$(npm root -g 2>/dev/null
   echo "export JELLYFIN=\"$tools/jellyfin/jellyfin/jellyfin\" JELLYFIN_FFMPEG=\"$tools/ff/ffmpeg\""
   echo "export MEDIA=\"$tools/media\""
   if [ -n "$pw" ]; then echo "export PLAYWRIGHT=\"$pw\""; fi
-  if command -v clang-19 >/dev/null && [ -f /usr/local/lib/libwgpu_native.so ]; then echo "export BLOOD_CC=clang-19 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json"; fi
+  if [ -f /usr/local/lib/libwgpu_native.so ]; then
+    if command -v clang-19 >/dev/null; then echo "export BLOOD_CC=clang-19"; fi
+    echo "export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json"
+  fi
 } > "$tools/env"
-"$HOME/.blood/bin/blood" --version
 echo "ready. Now run:  . $tools/env"

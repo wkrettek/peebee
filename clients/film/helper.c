@@ -26,7 +26,7 @@
 int peebee_check_chip(int argc, char **argv);
 #endif
 
-enum { MAX_SLOTS = 64, MAX_BLOCKS = 2048, RETURN_LIMIT = 2 * MAX_BLOCKS };
+enum { MAX_SLOTS = 64, MAX_BLOCKS = 4096, RETURN_LIMIT = 2 * MAX_BLOCKS };
 static FilmMessage limits;
 static uint8_t *blocks, *pixels;
 

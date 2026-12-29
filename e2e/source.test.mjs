@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { openDoor, trouble } from './door.mjs'
 import { sleep, until } from './lib.mjs'
 
-const root = fileURLToPath(new URL('..', import.meta.url)), program = join(root, 'build/peebee-try'), helper = process.env.PEEBEE_DECODER ?? process.env.PEEBEE_FILM ?? join(root, 'build/peebee-client'); let dir, mp4, mkv, other, front
+const root = fileURLToPath(new URL('..', import.meta.url)), program = process.env.PEEBEE_TRY ?? join(root, 'build/peebee-try'), helper = process.env.PEEBEE_DECODER ?? process.env.PEEBEE_FILM ?? join(root, 'build/peebee-client'); let dir, mp4, mkv, other, front
 /// Writes down when each picture of `f` is due.
 const timed = f => {
   const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 })); writeFileSync(`${f}.times`, [format.start_time, ...frames.map(x => x.best_effort_timestamp_time)].map(t => Math.round(t * 1e6)).join('\n'))
@@ -25,7 +25,7 @@ const film = (name, rate, more = ['-x264-params', 'nal-hrd=cbr']) => {
   timed(f); return f
 }
 /// Random jumps with the film from this address, and as much memory as in the window. With --blocks 48 it has to ask more often. Ends when all of them are right, or at the first that isn't.
-const jumps = (f, url, args) => { let said = ''; const p = spawn(program, [f, '--helper', helper, '--times', `${f}.times`, '--url', url, '--blocks', '2048', ...args.split(' ')], { stdio: ['ignore', 'ignore', 'pipe'] }), begun = performance.now(); p.stderr.on('data', d => { said += d }); return new Promise(ok => p.on('close', code => ok({ code, said: said.trim(), took: performance.now() - begun }))) }
+const jumps = (f, url, args) => { let said = ''; const p = spawn(program, [f, '--helper', helper, '--times', `${f}.times`, '--url', url, '--blocks', '3584', ...args.split(' ')], { stdio: ['ignore', 'ignore', 'pipe'] }), begun = performance.now(); p.stderr.on('data', d => { said += d }); return new Promise(ok => p.on('close', code => ok({ code, said: said.trim(), took: performance.now() - begun }))) }
 const right = r => assert.equal(r.code, 0, r.said)
 const through = async (target, f) => { const door = await openDoor(target); try { await f(door) } finally { await door.close() } }
 
@@ -33,7 +33,7 @@ describe('the film\'s bytes', { concurrency: false }, () => {
   before(() => {
     dir = mkdtempSync(join(tmpdir(), 'source-')); mp4 = film('a.mp4', '3M'); mkv = film('a.mkv', '3M'); other = film('b.mp4', '4M')
     front = join(dir, 'front.mp4'); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', mp4, '-c', 'copy', '-movflags', '+faststart', front]); copyFileSync(`${mp4}.times`, `${front}.times`)
-    execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] })
+    if (!process.env.PEEBEE_TRY) execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] })
   })
   after(() => rmSync(dir, { recursive: true, force: true }))
   test('APP-3509 each kind of trouble by itself, and all of them at random', async () => {
@@ -104,7 +104,7 @@ describe('the film\'s bytes', { concurrency: false }, () => {
     const all = readFileSync(film('all.ts', '3M')), at = join(dir, 'grows.ts'), piece = 188 * 200; let n = Math.floor(all.length / 376) * 188; writeFileSync(at, all.subarray(0, n)); timed(at)
     // It gets another date with each piece, from the moment when the player knows how long it is.
     let more; const grow = () => { appendFileSync(at, all.subarray(n, n + piece)); n += piece; const t = Date.now() / 1000 + n / 1e5; utimesSync(at, t, t) }
-    try { await through(at, async door => { door.always(() => { if (more) return { late: 60 }; more = setTimeout(() => { more = setInterval(grow, 50) }, 30); return {} }); const r = await jumps(at, `${door.url}/film`, '--jumps 30 --seed 4'); right(r); assert.doesNotMatch(r.said, /Another film/); assert.ok(n > all.length / 2 + 20 * piece && n < all.length, `it grew all the time: ${n} of ${all.length}`); assert.ok(door.log.length < 150, `${door.log.length} requests`) }) } finally { clearInterval(more) }
+    try { await through(at, async door => { door.always(() => { if (more) return { late: 60 }; more = setTimeout(() => { more = setInterval(grow, 50) }, 30); return {} }); const r = await jumps(at, `${door.url}/film`, '--jumps 60 --seed 4'); right(r); assert.doesNotMatch(r.said, /Another film/); assert.ok(n > all.length / 2 + 20 * piece && n < all.length, `it grew all the time: ${n} of ${all.length}`); assert.ok(door.log.length < 150, `${door.log.length} requests`) }) } finally { clearInterval(more) }
   })
   test('APP-3280 a film to take along is whole, whatever happens on the way', async () => {
     const at = join(dir, 'home.mp4'), to = join(dir, 'along/film'), all = readFileSync(mp4), half = Math.floor(all.length / 2), left = () => readdirSync(join(dir, 'along')).sort(); copyFileSync(mp4, at); utimesSync(at, 1e9, 1e9)

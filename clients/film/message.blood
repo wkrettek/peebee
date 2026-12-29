@@ -23,6 +23,13 @@ pub struct Goal { run: u64, voice: u64, at_us: i64, mode: Mode = .Exact, byte: O
 /// How memory for pictures is set aside. It costs nothing until it is written.
 pub const ROOM: u64 = 536870912
 
+/// How much of the film is fetched ahead of a reader: so many seconds, but at most so many blocks.
+@derive(Copy, Eq, Show)
+pub struct Reach { seconds: u64, most: u64 }
+/// While it plays, and for the start of a film that is kept on the disk.
+pub const FAR: Reach = Reach { seconds: 60, most: 1792 }
+pub const NEAR: Reach = Reach { seconds: 10, most: 640 }
+
 /// How the memory is cut, and what is known of the film. The pictures' part comes with the first `Kind`.
 @derive(Copy, Eq, Show)
 pub struct Shape { size: u64, blocks: u64, pictures: u64 = 0, picture_bytes: u64 = 0, sound_frames: u64 = 96000, most_w: u64 = 8192, most_h: u64 = 4320
@@ -30,6 +37,7 @@ pub struct Shape { size: u64, blocks: u64, pictures: u64 = 0, picture_bytes: u64
     pub starts_us: Option<i64> = .None
     /// How many blocks are fetched ahead of a reader, if the film's size doesn't say it.
     pub ahead: Option<u64> = .None
+    pub reach: Reach = FAR
 }
 
 @derive(Copy, Eq, Show)

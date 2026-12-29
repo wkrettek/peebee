@@ -13,7 +13,7 @@ pub enum Do {
     /// the same server, so the connection should stay open for it.
     Fetch { id: u64, method: str, url: str, auth: str, body: str, within: u64 = 0, keep: bool = false }
     /// Answer with [[Event.Awake]] and the same `id` in `after` milliseconds, but not while nobody can see the app: then when
-    /// they can again. It replaces an earlier one with that `id`, which is below 4.
+    /// they can again. It replaces an earlier one with that `id`, which is below 5.
     Wake { id: u64, after: u64 }
     /// Open the socket at `url`, and answer each message with [[Event.Told]] and its end with [[Event.Deaf]]. Say something at least
     /// every half a minute, as Jellyfin wants it. It replaces the one before, of which nothing more may be told. An empty
@@ -209,6 +209,8 @@ pub struct Host {
     pub overlays: bool = false
     /// Whether the host draws the film itself, under the page. Then the page leaves its place empty.
     pub under: bool = false
+    /// The desktop can render a styled track over the original video.
+    pub typesets: bool = false
     /// Whether it can fill the screen and doesn't always.
     pub windowed: bool = false
     /// Whether it can ask the network for servers.
@@ -352,6 +354,8 @@ pub enum Msg {
     Arrive { trip: u64, tries: u64 }
     /// Opens the page of an item.
     Show(str)
+    Card { id: str, grid: ui.Id, index: u64 }
+    MoreDetails, Reveal(u64), Season { first: u64, start: u64, last: u64 }
     /// Takes a film along, tries again, or removes it from this device.
     TakeAlong(str), CarryOn(str), LeaveBehind(str)
     /// How many bits a second films may take from now on that are taken along, or 0 for the files as they are.
@@ -378,7 +382,7 @@ pub enum Msg {
     /// Shows the genres from this line on.
     MoreGenres(u64)
     /// First title in Continue watching.
-    ResumePage(u64)
+    ResumePage(u64), SlideRow { row: Carousel, dx: f32, at: u64 }
     /// Turns a flag of an item over.
     Flip { id: str, what: Flag }
     /// Brings back the place in a film that the last press lost.
@@ -423,6 +427,8 @@ pub enum Msg {
     Settle { nth: u64 }
     /// A film's page has been open for a moment.
     Stayed { nth: u64 }
+    /// The pointer came to something that plays this from there, or has left it.
+    Hover { id: str, from: i64 }, Unhover
     FullScreen
 }
 
@@ -432,6 +438,8 @@ pub struct App {
     music: bool = false
     /// The screens behind the current one, which is last.
     pub screens: Vec<Screen> = []
+    panel: Panel = Panel {}, compact_page: bool = false
+    reveal: u64 = 0, scrolling: bool = false
     password: PasswordForm = PasswordForm {}
     servers: ServerMenu = ServerMenu {}
     pub server: ui.TextField = ui.TextField {}
@@ -493,6 +501,8 @@ pub struct App {
     copied_cmd: Option<(str, bool)> = .None
     /// What the results on the shelf `found` are for.
     pub found_for: str = ""
+    /// Titles have arrived for this query, but its episodes have not.
+    episodes_for: str = ""
     pub shelves: Vec<Shelf> = []
     /// What is open above a library, what each shows, and the genres of the one that was asked about last.
     pub choices: Choices = .Closed, pub parts: Vec<Part> = [], pub genres_of: str = "", pub genres: Vec<str> = [], more_genres: u64 = 0
@@ -505,6 +515,7 @@ pub struct App {
     across: u64 = 1, card_w: f32 = CARD_W
     /// The same for the wide pictures on home, and the first one shown.
     wide: u64 = 1, resume_from: u64 = 0
+    swipe_row: Carousel = .Continue, swipe_dx: f32 = 0.0, swipe_at: u64 = 0
     /// Set while the list has to go to its end once all films are in.
     to_end: bool = false
     pub player: Player = Player {}
@@ -565,6 +576,8 @@ pub struct App {
     kept_sums: Map<str, [u8; 32]> = Map.new()
     /// Where that one goes on. Other lists may still know an older place.
     laying_at: i64 = 0
+    /// What the pointer is on.
+    hover: Option<Hover> = .None
 }
 
 pub fn App.start(move host: Host) -> App {
@@ -615,7 +628,7 @@ pub fn App.hear(mut a: App, move e: Event) {
     a.moved = true
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
-        .Awake { id } => if id == WAKE_START { a.restoring = false } else if id == WAKE_NEXT { a.count_down() } else if id == WAKE_NEWS { a.rested() } else { a.awake() }
+        .Awake { id } => if id == WAKE_START { a.restoring = false } else if id == WAKE_NEXT { a.count_down() } else if id == WAKE_NEWS { a.rested() } else if id == WAKE_HOVER { a.ready_hovered() } else { a.awake() }
         .Told { text } => a.told(text)
         .Deaf => a.deaf()
         .Recalled { folder, key, path, text: kept } => a.recalled(folder, key, path, kept)
@@ -869,6 +882,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.more_latest = false
     a.copied_cmd = .None
     a.found_for = ""
+    a.episodes_for = ""
     // An independent logout must finish even if another saved server is chosen right away.
     // Only the first Add server form shares the chooser's public requests for nearby names.
     a.waiting.retain { w => w.want is .CheckLogout { .. } || keep_near && w.want is .Probe { round: 0, .. } }
@@ -883,6 +897,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.invite = Invite {}
     a.report = Complaint {}
     a.ours = false
+    a.panel = Panel {}
     a.resume_from = 0
     a.to_end = false
     a.first = false
@@ -955,6 +970,9 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .CheckLogout { profile } { return a.end_session(profile, status, body) }
     // Whoever answers next at this address may be another.
     if status == 0 && !a.me.token.is_empty() { a.known = false }
+    if status != 401 && w.want is .Found { term, episodes } {
+        if term != a.search.value.trim() || episodes && term != a.episodes_for { return a.look() }
+    }
     if w.want is .Ignored | .Playing | .Jumped {
         // The server is there again, and can say what comes after this.
         if status >= 200 && status <= 299 && std.mem.replace(mut a.player.unsaid, false) { a.player.sought = false }
@@ -1007,6 +1025,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if status != 401 { a.give_back() }
     if w.want is .ChangedPassword && status != 401 { return a.changed_password(status) }
     if w.want is .Stopped {
+        if a.panel.depth > 0 { a.panel.stale = true }
         // What was watched may have changed what belongs on this screen. With a place on its way back, that
         // comes first.
         if !a.expects(.Returned) { a.enter() }
@@ -1231,7 +1250,7 @@ fn App.come_back(mut a: App) {
 }
 
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    a.moved = true
+    if !(msg is .Reveal(_)) { a.moved = true }
     a.refocus = ui.Id.none()
     // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
     let touch = if msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Qualities | .Quality(_) | .Mute | .Volume { .. } | .Faster(_) | .Speeds | .FullScreen | .NextEpisode | .Back {
@@ -1241,6 +1260,12 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         a.player.waking = msg is .Drag { .. } || msg is .Volume { done: false, .. }
         return move cmds
     }
+    if a.inline_open() && msg is .Open(_) | .OpenSettings | .MoreLatest | .Search(_) | .StopSearching | .Choices(_) | .Card { .. } {
+        let close = msg is .Card { id, grid, .. } && grid == a.panel.grid && a.screen() is .Page { id: current } && id == current
+        a.fold_panel()
+        if close { return move cmds }
+    }
+    let opening = msg is .Card { .. } | .Show(_) | .MoreDetails
     match move msg {
         .SwitchServer => if a.asks_server() { a.open_servers() }
         .Back if a.report.open => a.close_report()
@@ -1284,7 +1309,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .CreateAccount => if a.screen() is .Welcome { a.create_account() }
         .NewLibrary => if a.me.admin && !(a.screen() is .AddLibrary) { a.new_library() }
-        .OpenSettings => if a.screen() is .Home { a.go(.Settings) }
+        .OpenSettings => if a.screen() is .Home | .Library { .. } { a.go(.Settings) }
         .OpenPeople => if a.me.admin && !(a.screen() is .People) { a.go(.People) }
         .OpenPlugins => if a.me.admin && !(a.screen() is .Plugins) { a.go(.Plugins) }
         .ChangePlugin { id, enable } => a.change_plugin(id, enable)
@@ -1371,7 +1396,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Open(i) => {
             if a.views.get_cloned(i) is .Some(v) {
-                a.search.set("")
+                a.clear_search()
                 if a.screen() is .Library { id, .. } {
                     let clear = id == v.id
                     let _ = try a.screens.pop()
@@ -1424,7 +1449,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.choices = .Closed
             if a.screen() is .Library { .. } { a.home_shortcut(true) } else { a.look() }
         }
-        .StopSearching => a.search.set("")
+        .StopSearching => a.clear_search()
         .ScrollTo(part) => a.scroll_to = .Some(part)
         .Step(way) => if a.step(way) {
             a.trip += 1
@@ -1438,6 +1463,16 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 cmds.after(std.time.millis(16), .Arrive { trip, tries: tries - 1 })
             }
         }
+        .Card { id, grid, index } => {
+            let depth = a.screens.len()
+            a.open_item(id)
+            if a.screen() is .Page { .. } {
+                a.panel = Panel { grid, index, depth }
+            }
+        }
+        .MoreDetails => a.panel.more = !a.panel.more
+        .Season { first, start, last } => a.season_page(first, start, last)
+        .Reveal(n) => if n == a.reveal { a.scrolling = true }
         .Show(id) => a.open_item(id)
         .PlayAll(id) => a.play_all(id)
         .Lists(id) => a.open_lists(id)
@@ -1451,11 +1486,8 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SortBy { by, down } => a.sort_by(by, down)
         .Only(what) => a.show_part(what)
         .MoreGenres(line) => a.more_genres = line
-        .ResumePage(from) => {
-            a.resume_from = from
-            if from == 0 && a.focus == carousel_arrow("prev") { a.refocus = carousel_arrow("next") }
-            if a.focus == carousel_arrow("next") && from + a.wide >= a.going_on().len() { a.refocus = carousel_arrow("prev") }
-        }
+        .ResumePage(from) => a.resume_page(from)
+        .SlideRow { row, dx, at } => a.slide_row(row, dx, at)
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
@@ -1481,6 +1513,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Subtitles => if !a.player.tracks.is_empty() { a.player.choose(.Subtitles, touch) }
         .CaptionSize(size) => {
             a.player.caption_size = size
+            if a.likes.caption_size != size { a.prefer(.CaptionSize(size)) }
             if size == SIZES[0] && a.focus == size_key("less") { a.aim = size_key("more") }
             if size == SIZES[SIZES.len() - 1] && a.focus == size_key("more") { a.aim = size_key("less") }
         }
@@ -1528,9 +1561,20 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Settle { nth } => if nth == a.player.taps { a.player.tapped = false }
         .Stayed { nth } => if nth == a.pages { a.ask_ready() }
+        .Hover { id, from } => {
+            a.hover = .Some(Hover { item: id, from, on: a.screen() })
+            a.todo.push(.Wake { id: WAKE_HOVER, after: HOVERS_MS })
+        }
+        .Unhover => a.unhover()
         .FullScreen => a.fill_screen(!a.full)
     }
     if !a.refocus.is_none() { cmds.focus(a.refocus) }
+    if a.inline_open() && opening {
+        a.reveal += 1
+        a.scrolling = true
+        a.panel.last = .None
+        a.panel.steps = REVEAL_STEPS
+    }
     if a.turned_page() { cmds.after(std.time.millis(STAYS_MS), .Stayed { nth: a.pages }) }
     move cmds
 }

@@ -23,7 +23,7 @@ priv const CAPS: image.Caps = image.Caps { max_pixels: 40_000_000 }
 /// Fetches a picture. Posters need no sign-in, and a sheet has it in its address. A sheet stays `whole`.
 /// A poster is kept in `folder`: its address has a tag that changes when the picture does.
 fn picture(url: str, whole: bool, folder: str) -> Poster needs { http.Client, std.sys.Fs } fails { http.ClientError, image.Error } {
-    let shape = if url.contains("/UserImage?") { (1u64, 1u64) } else if url.contains("&wide") || url.contains("/Images/Backdrop/") { WIDE } else { POSTER }
+    let shape = if url.contains("/UserImage?") || url.contains("&cast&") { (1u64, 1u64) } else if url.contains("&wide") || url.contains("/Images/Backdrop/") { WIDE } else { POSTER }
     let at = if !whole && url.contains("tag=") { "$folder/${std.enc.hex_str(std.crypto.sha256(url))}" } else { "" }
     if !at.is_empty() && (try std.sys.Fs.read(at)) is .Ok(old) && (try image.decode(old, CAPS)) is .Ok(p) {
         let (pixels, w, h) = fit(p.pixels, p.w.to_u64(), p.h.to_u64(), shape)
@@ -96,8 +96,7 @@ fn fit(rgba: [u8], w: u64, h: u64, shape: (u64, u64)) -> (Vec<u8>, u64, u64) {
     let ch = if wide { h } else { std.num.max(w * down / across, 1) }
     let left = (w - cw) / 2
     let top = (h - ch) / 2
-    // A full backdrop is 1280 by 720. The cap for a poster would shrink it to 1200.
-    let most = if across > down { 720u64 } else { WIDEST * 3 / 2 }
+    let most = if across > down { 1080u64 } else { WIDEST * 3 / 2 }
     let to_h = std.num.min(ch, most)
     let to_w = std.num.min(cw, most * across / down)
     let out: Vec<u8> = Vec.with_capacity(to_w * to_h * 4)

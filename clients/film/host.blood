@@ -9,6 +9,8 @@ pub extern service JointHost {
     fn exec_embedded(mode: i64, arg1: [u8], arg2: [u8]) -> i64 = "peebee_joint_exec_embedded"
     fn is_decoder_fds() -> i64 = "peebee_joint_is_decoder_fds"
     fn stop(joint: u64) = "peebee_joint_stop"
+    /// Gives the film's blocks back to the system. What still comes for them does no harm.
+    fn clear(joint: u64) = "peebee_joint_clear"
     fn socket(joint: u64) -> i64 = "peebee_joint_socket"
     fn pid(joint: u64) -> i64 = "peebee_joint_pid"
     fn send(joint: u64, what: [u8]) -> i64 = "peebee_joint_send"

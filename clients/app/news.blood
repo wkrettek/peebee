@@ -9,6 +9,7 @@ const WAKE_BACK: u64 = 0
 const WAKE_NEWS: u64 = 1
 const WAKE_NEXT: u64 = 2
 const WAKE_START: u64 = 3
+const WAKE_HOVER: u64 = 4
 
 /// How long the first news waits for more of it, and how long the page is left alone after it was looked at anew: a scan has
 /// news all the time, and a large library's list is large. In ms.
@@ -74,6 +75,7 @@ fn App.rested(mut a: App) {
     }
     let stale = std.mem.replace(mut a.tuned.stale, false)
     a.tuned.onward = false
+    if a.panel.depth > 0 { a.panel.stale = true }
     if !stale {
         if a.screen() is .Home {
             a.tuned.resting = true
@@ -124,7 +126,7 @@ priv fn App.watched_elsewhere(mut a: App, u: std.json.Value) {
         other = other || i.position > 0 != begun || i.played != played
         i.watch(u)
     } } }
-    if a.screen() is .Home && (other || !seen && (begun || played)) { a.tuned.onward = true }
+    if a.browsing() is .Home && (other || !seen && (begun || played)) { a.tuned.onward = true }
 }
 
 /// The socket ended, or couldn't be opened.

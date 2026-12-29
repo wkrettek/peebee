@@ -175,7 +175,7 @@ fn episode_caption(i: Item, season: i64, episode: i64) -> str {
 
 /// The same backdrop at two sizes. Only the larger one goes behind the page.
 fn Item.background(i: Item) -> str {
-    if i.wide.is_empty() { "" } else { "${i.wide}&fillWidth=1280&fillHeight=720&quality=80" }
+    if i.wide.is_empty() { "" } else { "${i.wide}&fillWidth=1920&fillHeight=1080&quality=92" }
 }
 
 /// Crop the still or the poster to the same wide shape when a backdrop is missing.
@@ -231,6 +231,11 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
     // The server calls them all like the film.
     if key.starts_with("parts/") { for n in 0..items.len() { items[n].title = "${items[n].title}, part ${n + 2}" } }
     number_copies(mut items)
+    if a.inline_open() && a.screen() is .Page { id } && (key == "page/$id" || key == "show/$id") && a.panel.steps == 0 && a.shelf(key) is .None {
+        a.reveal += 1
+        a.panel.steps = REVEAL_STEPS
+        a.scrolling = true
+    }
     a.shelves.retain { s => s.key != key }
     a.shelves.push(Shelf { key: key.clone(), partial: total > items.len().to_i64(), items })
     // An item opened by its address is only now known to be a show or album.
@@ -246,7 +251,11 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
     if !a.whole.is_empty() { a.start_whole() }
     if again { a.enter() }
     if key == "resume" { a.put_place_right() }
-    if key == "next" || key == "resume" { a.lay_next() }
+    if key == "next" || key == "resume" {
+        // Its card may be gone from under the pointer, and nothing says so.
+        if a.hover is .Some(h) && h.on is .Home && !a.going_on().any({ i => i.id == h.item }) { a.unhover() }
+        a.lay_next()
+    }
 }
 
 /// What is known about an item: its own page's answer if that is in, or else any list it is in.
@@ -298,6 +307,7 @@ fn plays_songs(profile: str) -> bool {
 
 /// Asks for what the current screen shows. What is known already stays up until the answer is in.
 fn App.enter(mut a: App) {
+    if a.screens.len() <= a.panel.depth { a.panel = Panel {} }
     let user = "userId=${a.me.user}"
     // A poster that couldn't be had gets another chance.
     a.pictures.retain { _, p => !(p is .Failed) }
@@ -326,10 +336,7 @@ fn App.enter(mut a: App) {
             // Jellyfin counts episodes here before it puts them together into shows, so one new season would fill 24.
             a.ask_for("latest", "/Items/Latest?$user&limit=100")
             a.ask_grid(EVERYTHING, false)
-            if !a.search.value.trim().is_empty() {
-                a.found_for = ""
-                a.look()
-            }
+            if !a.search.value.trim().is_empty() { a.look(true) }
         }
         .Library { id, name: _ } => if a.lists.get_cloned(id) is .Some(kind) { a.ask_list(id, kind) } else { a.ask_grid(id, false) }
         .Page { id } => {
@@ -346,13 +353,27 @@ fn App.ask_onward(mut a: App) {
     a.ask_for("next", "/Shows/NextUp?userId=${a.me.user}&limit=12&enableResumable=false")
 }
 
+fn App.clear_search(mut a: App) {
+    a.search.set("")
+    a.look()
+}
+
 /// Searches for what is in the box. Only one search is on its way at a time, so typing quickly
 /// doesn't send one for every letter, and an old answer never replaces a newer one.
-fn App.look(mut a: App) {
+fn App.look(mut a: App, refresh: bool = false) {
     let term = a.search.value.trim().clone()
-    if term.is_empty() || term == a.found_for { return }
+    let failed = a.failed.len()
+    a.failed.retain { w => !(w.want is .Found { .. }) }
+    if a.failed.len() < failed && a.failed.is_empty() { a.note = "" }
+    if term.is_empty() {
+        a.found_for = ""
+        a.episodes_for = ""
+        a.shelves.retain { s => s.key != "found" }
+        return
+    }
+    if !refresh && term == a.found_for && a.episodes_for.is_empty() { return }
     if a.waiting.any({ w => w.want is .Found { .. } }) || a.held.any({ w => w.want is .Found { .. } }) { return }
-    a.look_for(term, false)
+    a.look_for(term, term == a.episodes_for)
 }
 fn App.look_for(mut a: App, term: str, episodes: bool) {
     let types = if episodes { "Episode" } else if a.music { "Movie,Series,MusicAlbum,Audio" } else { "Movie,Series" }
@@ -364,18 +385,18 @@ fn App.look_for(mut a: App, term: str, episodes: bool) {
 /// Show titles as soon as they arrive. A matching series already contains its episodes.
 fn App.found(mut a: App, term: str, episodes: bool, move items: Vec<Item>, asked: u64) {
     if !episodes {
-        if a.search.value.trim() != term { return a.look() }
+        a.episodes_for = term.clone()
         a.found_for = if items.is_empty() { "" } else { term.clone() }
-        a.stock("found", move items, asked)
+        if !items.is_empty() { a.stock("found", move items, asked) }
         return a.look_for(term, true)
     }
-    let all: Vec<Item> = if a.shelf("found") is .Some(s) { s.items.clone() } else { [] }
+    a.episodes_for = ""
+    let all: Vec<Item> = if a.found_for == term && a.shelf("found") is .Some(s) { s.items.clone() } else { [] }
     for i in items {
         if !all.any({ parent => parent.kind == "Series" && parent.id == i.show }) { all.push(i.clone()) }
     }
     a.stock("found", move all, asked)
     a.found_for = term.clone()
-    a.look()
 }
 
 fn App.set_flag(mut a: App, id: str, what: Flag, to: bool) {

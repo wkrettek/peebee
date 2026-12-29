@@ -1,0 +1,32 @@
+// Keep server groups together. Client and player tests can each run alone.
+import { test as runTest, describe as runSuite } from 'node:test'
+
+const [part, count] = (process.env.E2E_SHARD ?? '1/1').split('/').map(Number)
+if (!Number.isInteger(part) || !Number.isInteger(count) || part < 1 || part > count) throw Error('expected E2E_SHARD=i/n')
+
+// Reserve room for long cases near the end without changing test order.
+function share(register, usual, seconds, late = {}) {
+  const load = Array(count).fill(0)
+  function assign(time) {
+    const i = load.indexOf(Math.min(...load))
+    load[i] += time
+    return i
+  }
+  const reserved = new Map(Object.entries(late).map(([id, time]) => [id, assign(time)]))
+  return (name, options, fn) => {
+    const id = name.match(/^APP-(\d+)/)?.[1] ?? name
+    const i = reserved.get(id) ?? assign(seconds[id] ?? usual)
+    reserved.delete(id)
+    if (i + 1 === part) return register(name, options, fn)
+  }
+}
+export const suite = share(runSuite, 2, {
+  'noticing changes': 33, transcoding: 14, 'changing the files': 18, updating: 11
+})
+export const player = share(runTest, 6, {
+  5870: 29, 5871: 23, 3497: 18, 5875: 17, 4730: 15, 34950: 12, 34956: 11, 34957: 11
+}, { 3230: 39, 3518: 28 })
+const common = { 2861: 47, 5160: 45, 1110: 43, 1112: 32, 790: 24, 1116: 20, 1229: 17, 2020: 16, 1224: 14 }
+export const test = process.env.CLIENT === 'web'
+  ? share(runTest, 4, { ...common, 3230: 23, 32: 16, 1222: 13, 2860: 13, 12212: 10, 12213: 10 })
+  : share(runTest, 5, { ...common, 12212: 26, 12213: 16, 1190: 12, 12211: 11, 28: 11, 42: 11, 1540: 11, 22: 10, 32: 10, 29: 10, 2860: 10, 2863: 10 })

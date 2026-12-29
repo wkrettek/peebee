@@ -78,7 +78,7 @@ fn next(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
         let e = s.items[n]
         let label = if e.position > 0 { "Resume from ${clock(e.position)}" } else { "Play" }
         let wide = std.num.max(width(mut v, label, WATCH_FONT).ceil() + AROUND, 120.0)
-        action_button(mut v, "play", label, .Fixed(wide), FIELD_H, if e.position > 0 { .Resume } else { .Play }, .Play { id: e.id.clone(), from: e.position })
+        action_face(mut v, "play", label, label, "", .Fixed(wide), FIELD_H, if e.position > 0 { .Resume } else { .Play }, .Play { id: e.id.clone(), from: e.position }, 0, false, .Some(a.plays(e)))
         quiet(mut v, "which", wrap(mut v, e.title, ui.Font.sized(13.0, ui.FACE_REGULAR), room - wide - 12.0, 1)[0], t)
     }
 }
@@ -108,7 +108,7 @@ fn episode(a: App, e: Item, whole: f32, t: ui.Theme, mut v: ui.View<Msg>) {
         still(a, e, across, t, mut v)
         v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.button_box("open", e.title, .Fill, .Fill, face, .Show(e.id.clone()))
-            enter_opens(a, v.scope_id().child("open"), e.id, mut v)
+            enter_opens(a, v.scope_id().child("open"), .Show(e.id.clone()), mut v)
             v.col("words", ui.Box { h: .Fill, justify: .Center, gap: 4.0, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
                 let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
                 let title = if e.number is .Some(n) { "$n. ${e.title}" } else { e.title.clone() }
@@ -130,15 +130,16 @@ fn episode(a: App, e: Item, whole: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>, row: Option<Carousel> = .None) {
     let h = w * 9.0 / 16.0
-    let box = v.style(ui.Style { bg: .Some(t.surface), radius: 6.0 })
+    let box = v.style(ui.Style { bg: .Some(if a.inline_open() { t.bg } else { t.surface }), radius: 6.0 })
     v.col("still", ui.Box { w: .Fixed(w), gap: 0.0 }) { mut v =>
         v.stack("picture", ui.Box { w: .Fixed(w), h: .Fixed(h), style: box }) { mut v =>
             let play = v.scope_id().child("play")
             let label = if e.position > 0 { "Resume" } else { "Play" }
             let face = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: 6.0 })
             v.button_box("play", "$label ${e.title}", .Fill, .Fill, face, .Play { id: e.id.clone(), from: e.position })
+            hears(a.plays(e), mut v, row)
             if a.adrift && a.focus == play { v.key(.Enter, ui.Mods {}, .Play { id: e.id.clone(), from: e.position }) }
             let hot = v.is_hovered(play) || a.focus == play
             let center = ui.Box { h: .Fill, align: .Center, justify: .Center }
