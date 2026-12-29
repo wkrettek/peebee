@@ -11,15 +11,20 @@ pub struct Known { pub seen: Map<str, i64> }
 /// `extra` and `metadata` are what the folders of those names in it hold, if there are any.
 pub fn folder(dir: str, files: Vec<std.sys.DirEntry>, extra: Vec<std.sys.DirEntry>, metadata: Vec<std.sys.DirEntry>) -> Folder {
     let out = Folder { dir: dir.clone() }
-    for n in 0..files.len() + metadata.len() {
-        let own = n < files.len()
-        let f = if own { files[n].clone() } else { metadata[n - files.len()].clone() }
+    for f in files {
         if !(f.kind is .File) { continue }
         let (base, ext) = peebee.names.split_ext(f.name)
-        if own && ext == "nfo" { out.notes.insert(std.text.ascii_lower_str(base), f.name.clone()) }
+        if ext == "nfo" { out.notes.insert(std.text.ascii_lower_str(base), f.name.clone()) }
         if !peebee.names.is_picture(ext) { continue }
         let stem = std.text.ascii_lower_str(base)
-        if !out.files.contains(stem) { out.files.insert(stem, if own { f.name.clone() } else { "metadata/${f.name}" }) }
+        if !out.files.contains(stem) { out.files.insert(stem, f.name.clone()) }
+    }
+    for f in metadata {
+        if !(f.kind is .File) { continue }
+        let (base, ext) = peebee.names.split_ext(f.name)
+        if !peebee.names.is_picture(ext) { continue }
+        let stem = std.text.ascii_lower_str(base)
+        if !out.files.contains(stem) { out.files.insert(stem, "metadata/${f.name}") }
     }
     for f in extra { if stem_of(f) is .Some(_) { out.apart.push("extrafanart/${f.name}") } }
     out.apart.sort_by_key({ n => std.text.ascii_lower_str(n) })
@@ -54,7 +59,7 @@ pub fn others(f: Folder, names: Vec<str>, own: bool, known: Known) -> Vec<peebee
     if f.files.is_empty() && f.apart.is_empty() { return out }
     for base in ["fanart", "background", "art", "", "backdrop"] {
         if base.is_empty() {
-            if own { for n in f.apart { add(mut out, .Backdrop, look(f, n, known)) } }
+            if own { for n in f.apart { add(mut out, .Backdrop, look(std.path.join(f.dir, n), known)) } }
             continue
         }
         for n in names { backdrops(f, "$n-$base", own, known, mut out) }
@@ -72,19 +77,19 @@ pub fn others(f: Folder, names: Vec<str>, own: bool, known: Known) -> Vec<peebee
 /// The one called `base`, and the numbered ones after it: `fanart1` or `fanart-1`. Only a film's own folder is
 /// gone through for those, because one with thousands of films in it would take long.
 priv fn backdrops(f: Folder, base: str, own: bool, known: Known, mut out: Vec<peebee.Image>) needs { std.sys.Fs } {
-    if f.files.get_cloned(base) is .Some(name) { add(mut out, .Backdrop, look(f, name, known)) }
+    if f.files.get_view(base) is .Some(name) { add(mut out, .Backdrop, look(std.path.join(f.dir, name.to_owned()), known)) }
     if !own { return }
     let more: Vec<(u64, str)> = []
-    for (stem, name) in f.files.entries() {
+    for stem in f.files.keys_view() {
         if stem.len() <= base.len() || !stem.starts_with(base) { continue }
         let rest = stem[base.len()..]
         if rest.starts_with("-") { rest = rest[1..] }
         if rest.is_empty() || !std.text.is_ascii_digit(rest.byte(0)) { continue }
         let n = std.num.parse_u64(rest) ?? continue
-        more.push((n, name.clone()))
+        if f.files.get_view(stem) is .Some(name) { more.push((n, name.to_owned())) }
     }
     more.sort_by { a, b => a.0.cmp(b.0).then_with({ => a.1.cmp(b.1) }) }
-    for (_, name) in more { add(mut out, .Backdrop, look(f, name, known)) }
+    for (_, name) in more { add(mut out, .Backdrop, look(std.path.join(f.dir, name), known)) }
 }
 
 priv fn add(mut out: Vec<peebee.Image>, kind: peebee.Shows, p: Option<(str, i64)>) {
@@ -92,17 +97,16 @@ priv fn add(mut out: Vec<peebee.Image>, kind: peebee.Shows, p: Option<(str, i64)
 }
 priv fn first(f: Folder, stems: Vec<str>, known: Known) -> Option<(str, i64)> needs { std.sys.Fs } {
     for s in stems {
-        let .Some(name) = f.files.get_cloned(s) else { continue }
-        let p = look(f, name, known)
+        let .Some(name) = f.files.get_view(s) else { continue }
+        let p = look(std.path.join(f.dir, name.to_owned()), known)
         if p is .Some(_) { return p }
     }
     .None
 }
 /// Where the file is and when it was changed, if it is a picture. An earlier scan may have looked already.
-priv fn look(f: Folder, name: str, known: Known) -> Option<(str, i64)> needs { std.sys.Fs } {
-    let path = std.path.join(f.dir, name)
+priv fn look(path: str, known: Known) -> Option<(str, i64)> needs { std.sys.Fs } {
     let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => return .None }
-    if known.seen.get_cloned(path) == .Some(st.modified.ns) || is_picture(path) { .Some((path, st.modified.ns)) } else { .None }
+    if known.seen.get_cloned(path) == .Some(st.modified.ns) || is_picture(path) { .Some((path.clone(), st.modified.ns)) } else { .None }
 }
 
 /// Whether a file is what its name says, by its first bytes. Pictures need no sign-in, so a link to

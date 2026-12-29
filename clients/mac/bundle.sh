@@ -4,6 +4,7 @@ set -eu
 out=$1
 work=$(mktemp -d "$out/mac.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
 app="$work/Peebee.app"
 bin="$app/Contents/MacOS"
 res="$app/Contents/Resources"

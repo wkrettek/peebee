@@ -107,7 +107,9 @@ fn Server.answer(mut s: Server, method: str, url: str, body: str) -> str {
 fn Server.serve(mut s: Server, mut r: Round, mut a: peebee.app.App, lossy: bool) needs { std.sys.Stdio } {
     for d in a.take() {
         if d is .Fetch { id, method, url, body, .. } {
-            let word = "$method ${url[8..std.num.min(url.len(), 60)]}"
+            let from = std.num.min(8, url.len())
+            let to = url.floor_char_boundary(std.num.min(url.len(), 60))
+            let word = "$method ${if from <= to { url[from..to] } else { "" }}"
             if lossy && r.one_in(6) {
                 r.tell("lost: $word")
                 s.coming.push(Coming { id, status: 0, body: "", word })

@@ -68,13 +68,13 @@ priv fn entry(mut j: peebee.J, name: str, path: str, folder: bool) {
 /// How full the drives are that hold what is the server's own, and each library. The dashboard shows it.
 pub fn storage(data: str, web: str, libraries: Vec<peebee.Library>) -> peebee.Answer needs { peebee.notice.Kernel, std.sys.Fs } {
     let mounts = std.sys.Fs.read_text("/proc/self/mounts") ?? ""
+    let data_j = peebee.J.new()
+    folder(mut data_j, data, mounts)
+    let data_json = data_j.text_of()
     let j = peebee.J.new()
     j.open("{")
     // All that the server makes is in one folder. The log goes to whoever started it.
-    for name in ["ProgramDataFolder", "ImageCacheFolder", "CacheFolder", "LogFolder", "InternalMetadataFolder", "TranscodingTempFolder"] {
-        j.key(name)
-        folder(mut j, data, mounts)
-    }
+    for name in ["ProgramDataFolder", "ImageCacheFolder", "CacheFolder", "LogFolder", "InternalMetadataFolder", "TranscodingTempFolder"] { j.raw(name, data_json) }
     j.key("WebFolder")
     folder(mut j, web, mounts)
     j.key("Libraries")
@@ -133,8 +133,7 @@ priv fn inside(dir: str, folders: bool, files: bool) -> peebee.Answer needs { st
     let all = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => fail peebee.Refuse { status: 404 } }
     let named: Vec<(str, str, bool)> = []
     for e in all {
-        let path = std.path.join(dir, e.name)
-        let folder = if e.kind is .Symlink { kind_of(path) is .Dir } else { e.kind is .Dir }
+        let folder = if e.kind is .Symlink { kind_of(std.path.join(dir, e.name)) is .Dir } else { e.kind is .Dir }
         if if folder { folders } else { files } { named.push((std.text.lower(e.name), e.name.clone(), folder)) }
     }
     named.sort_by { a, b => a.0.cmp(b.0).then_with({ => a.1.cmp(b.1) }) }

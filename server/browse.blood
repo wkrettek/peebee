@@ -26,12 +26,13 @@ pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs
         "GET items/*/collections" => {
             let user = a.user()?.id
             if st.item(a.ids[0]) is .None && st.list(user, a.ids[0]) is .None { fail peebee.Refuse { status: 404 } }
-            .Some(page_of_lists(a, st.lists_of(user, true).filter({ l => l.items.contains(a.ids[0].hex()) }), user, st)?)
+            let hex = a.ids[0].hex()
+            .Some(page_of_lists(a, st.lists_of(user, true).filter({ l => l.items.contains(hex) }), user, st)?)
         }
         "GET videos/*/additionalparts" => {
             let i = st.item(a.ids[0]) ?? fail peebee.Refuse { status: 404 }
             let all: Vec<u64> = []
-            for n in 0..st.items.len() { if st.items[n].kind is .Video && st.items[n].parent == i.id { all.push(n) } }
+            for n in st.made.find([.Video], "") { if st.items[n].parent == i.id { all.push(n) } }
             .Some(parts(all, a.user()?.id, mut st))
         }
         "GET items/*/ancestors" => .Some(ancestors(a, mut st)?)
@@ -276,12 +277,18 @@ priv fn Narrow.of(a: peebee.Ask, secret: peebee.Secret) -> Narrow fails { peebee
             "person" => w.person = v.clone()
             "genres" => for name in v.split("|") { w.genres.push(peebee.credits.Kind.Genre.id(name.trim(), secret)) }
             "studios" => for name in v.split("|") { w.studios.push(peebee.credits.Kind.Studio.id(name.trim(), secret)) }
-            "personids" => w.people.append_copy(ids_for(a, k)?)
-            "genreids" => w.genres.append_copy(ids_for(a, k)?)
-            "studioids" => w.studios.append_copy(ids_for(a, k)?)
-            "years" => for y in a.q_all(k) { w.years.push(std.num.parse_i64(y) catch { _ => fail peebee.Refuse { status: 400 } }) }
+            "personids" => w.people.append_copy(ids_in(v)?)
+            "genreids" => w.genres.append_copy(ids_in(v)?)
+            "studioids" => w.studios.append_copy(ids_in(v)?)
+            "years" => for part in v.split(",") {
+                let y = part.trim_view()
+                if !y.is_empty() { w.years.push(std.num.parse_i64(y) catch { _ => fail peebee.Refuse { status: 400 } }) }
+            }
             // One that isn't an ID is nothing to leave out.
-            "excludeitemids" => for i in a.q_all(k) { if peebee.Id.parse(i) is .Some(id) { w.but.push(id) } }
+            "excludeitemids" => for part in v.split(",") {
+                let text = part.trim_view()
+                if !text.is_empty() && peebee.Id.parse(text) is .Some(id) { w.but.push(id) }
+            }
             "namestartswith" => w.starts = peebee.names.sort_name(v)
             "namestartswithorgreater" => w.from = peebee.names.sort_name(v)
             "namelessthan" => w.below = peebee.names.sort_name(v)
@@ -328,8 +335,10 @@ priv fn Narrow.of(a: peebee.Ask, secret: peebee.Secret) -> Narrow fails { peebee
             "subtitlelanguages" => w.tongues = tongues(a.q_all(k))
             // Any of them will do.
             "imagetypes" => {
-                w.poster = a.q_all(k).any({ x => x.eq_ignore_ascii_case("Primary") })
-                for s in KINDS { if a.q_all(k).any({ x => x.eq_ignore_ascii_case(s.name()) }) { w.shows.push(s) } }
+                let asked = a.q_all(k)
+                w.poster = asked.any({ x => x.eq_ignore_ascii_case("Primary") })
+                w.shows.clear()
+                for s in KINDS { if asked.any({ x => x.eq_ignore_ascii_case(s.name()) }) { w.shows.push(s) } }
                 if !w.poster && w.shows.is_empty() { w.none = true }
             }
             "locationtypes" => if !a.q_all(k).any({ x => x.eq_ignore_ascii_case("FileSystem") }) { w.none = true }
@@ -346,10 +355,10 @@ priv fn Narrow.credits(w: Narrow) -> bool {
     !w.person.is_empty() || !w.people.is_empty() || !w.genres.is_empty() || !w.studios.is_empty()
 }
 
-priv fn ids_for(a: peebee.Ask, key: str) -> Vec<peebee.Id> fails { peebee.Refuse } {
+priv fn ids_in(value: str) -> Vec<peebee.Id> fails { peebee.Refuse } {
     let out: Vec<peebee.Id> = []
-    for value in a.q_all(key) {
-        for part in value.split("|") {
+    for comma in value.split(",") {
+        for part in comma.split("|") {
             let text = part.trim_view()
             if !text.is_empty() { out.push(peebee.Id.parse(text) ?? fail peebee.Refuse { status: 400 }) }
         }
@@ -400,8 +409,11 @@ priv fn Narrow.has(w: Narrow, n: u64, st: peebee.State) -> bool {
         let r = peebee.dto.rating(i, st)
         if !w.rated.is_empty() && !w.rated.contains(r) || w.rating == .Some(r.is_empty()) { return false }
     }
-    if !w.states.is_empty() && !w.states.any({ x => x.eq_ignore_ascii_case(i.word("Status")) }) { return false }
-    if w.liked is .Some(least) && !(i.said("CommunityRating") is .Some(n) && (std.num.parse_f64(n) ?? -1.0) >= least) { return false }
+    if !w.states.is_empty() {
+        let status = i.word("Status")
+        if !w.states.any({ x => x.eq_ignore_ascii_case(status) }) { return false }
+    }
+    if w.liked is .Some(least) && !(i.said("CommunityRating") is .Some(score) && (std.num.parse_f64(score) ?? -1.0) >= least) { return false }
     if w.out_from is .Some(_) || w.out_to is .Some(_) {
         let day = peebee.moment(i.word("PremiereDate")) ?? return false
         if day < (w.out_from ?? day) || day > (w.out_to ?? day) { return false }

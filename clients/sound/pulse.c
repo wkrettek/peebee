@@ -6,6 +6,7 @@
 // stayed the same since 2007.
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -80,7 +81,11 @@ static int listen_too(struct pollfd *f, unsigned long n, int ms, void *us) {
     for (unsigned long i = 0; i < n; i++) f[i].revents = all[i].revents;
     if (!all[n].revents) return r;
     char rung[64];
-    while (read(e->bell, rung, sizeof rung) == sizeof rung) {}
+    for (;;) {
+        ssize_t got = read(e->bell, rung, sizeof rung);
+        if (got < 0 && errno == EINTR) continue;
+        if (got < (ssize_t)sizeof rung) break;
+    }
     return r - 1;
 }
 
@@ -132,6 +137,7 @@ static void timed(void *stream, int ok, void *us) {
 }
 
 static const Way PULSE;
+static void end(void *ear);
 
 void *peebee_ear_open(int32_t bell) {
     Ear *e = calloc(1, sizeof *e);
@@ -147,11 +153,11 @@ void *peebee_ear_open(int32_t bell) {
     CALLS(X)
 #undef X
     e->since = now();
-    if ((e->loop = e->mainloop_new())) {
-        e->mainloop_set_poll_func(e->loop, listen_too, e);
-        e->context = e->context_new(e->mainloop_get_api(e->loop), "Peebee");
-        if (e->context) e->context_connect(e->context, 0, 0, 0);
-    }
+    e->loop = e->mainloop_new();
+    if (!e->loop) { end(e); return 0; }
+    e->mainloop_set_poll_func(e->loop, listen_too, e);
+    e->context = e->context_new(e->mainloop_get_api(e->loop), "Peebee");
+    if (!e->context || e->context_connect(e->context, 0, 0, 0) < 0) { end(e); return 0; }
     return e;
 }
 
@@ -208,9 +214,18 @@ static int32_t step(void *ear, int64_t wait_us, int64_t least, int64_t *out, siz
 
 static int32_t give(void *ear, const float *sound, size_t n) {
     Ear *e = ear;
-    if (e->stream_write(e->stream, sound, n * sizeof *sound, 0, -e->back * FRAME, 0) < 0) return -1;
+    size_t frames = n / 2;
+    if (e->stream_write(e->stream, sound, frames * FRAME, 0, -e->back * FRAME, 0) < 0) return -1;
     e->back = 0;
-    for (size_t i = 0; i + 1 < n; i += 2, e->written++) memcpy(&e->past[e->written % PAST * 2], &sound[i], FRAME);
+    if (frames > 0) {
+        size_t keep = frames > PAST ? PAST : frames;
+        const float *src = sound + (frames - keep) * 2;
+        size_t at = (size_t)((e->written + (int64_t)(frames - keep)) % PAST);
+        size_t first = keep < (size_t)PAST - at ? keep : (size_t)PAST - at;
+        memcpy(&e->past[at * 2], src, first * FRAME);
+        if (keep > first) memcpy(e->past, src + first * 2, (keep - first) * FRAME);
+        e->written += (int64_t)frames;
+    }
     return 0;
 }
 
@@ -219,8 +234,10 @@ static int32_t give(void *ear, const float *sound, size_t n) {
 // frames are missing up to there.
 static int64_t back(void *ear, float *old, size_t n) {
     Ear *e = ear;
+    if (!e->heard_at) { memset(old, 0, n * sizeof *old); return 0; }
     int64_t back = e->written - still_ours(e);
     if (back < 0) return back;
+    if (back > e->written) back = e->written;
     if (back > PAST) back = PAST;
     for (size_t i = 0; i + 1 < n; i += 2) {
         int64_t f = e->written - back + (int64_t)(i / 2);

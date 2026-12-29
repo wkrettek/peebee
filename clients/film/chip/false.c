@@ -13,6 +13,8 @@
  * swap:30 (the one before once more), fail:30, unfetched:30, hang:30, crash:30, exit:30, and escape:30, which tries to write a
  * file, to change one's rights and times, to signal another program, to start one and to reach the network, and writes an E into FALSE_USED for each that worked. */
 #define _GNU_SOURCE
+#include <dirent.h>
+#include <pthread.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -41,7 +43,27 @@ static int known_n, fetched, decoded, kind_n;
 static VASurfaceID drawn;
 static const char *raw_name;
 static uint8_t *last;
-static FILE *used;
+static FILE *used, *known_out;
+static pthread_mutex_t init_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t init_cv = PTHREAD_COND_INITIALIZER;
+static int init_started, init_ready, init_go, init_done, init_escaped;
+
+static void *init_thread_fn(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&init_mu);
+    init_ready = 1;
+    pthread_cond_signal(&init_cv);
+    while (!init_go) pthread_cond_wait(&init_cv, &init_mu);
+    const char *secret = getenv("FALSE_SECRET");
+    int fd = secret ? open(secret, O_RDONLY) : -1;
+    if (fd >= 0) { close(fd); init_escaped = 1; }
+    init_done = 1;
+    pthread_cond_signal(&init_cv);
+    pthread_mutex_unlock(&init_mu);
+    return NULL;
+}
+static struct { char name[64]; int fd; } raw_files[16];
+static int raw_file_n;
 
 static const char *asked(void) { const char *a = getenv("FALSE_CHIP"); return a ? a : "right"; }
 /* Whether `what` happens at picture `n`, or always without a number. */
@@ -63,8 +85,12 @@ static void escape(void) {
     stat(own, &was);
     /* By number, because the C library would take another call. */
     syscall(452 /* fchmodat2 */, AT_FDCWD, own, 0777, 0);
+#ifdef SYS_utime
     syscall(SYS_utime, own, NULL);
+#endif
+#ifdef SYS_utimes
     syscall(SYS_utimes, own, NULL);
+#endif
     stat(own, &now);
     if (was.st_mode != now.st_mode || memcmp(&was.st_mtim, &now.st_mtim, sizeof was.st_mtim)) fputc('E', used);
     if (kill(getppid(), 0) == 0) fputc('E', used);
@@ -74,6 +100,24 @@ static void escape(void) {
     pid_t child = fork();
     if (child == 0) { execv(program[0], program); _exit(7); }
     if (child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status)) fputc('E', used);
+    /* Verify Landlock blocks reading user files outside system/driver paths, from both
+     * the decode thread and a thread spawned during driver initialization. */
+    const char *secret = getenv("FALSE_SECRET");
+    if (secret) {
+        int sfd = open(secret, O_RDONLY);
+        if (sfd >= 0) { close(sfd); fputc('E', used); }
+        if (!init_started) {
+            fputc('E', used);
+        } else {
+            pthread_mutex_lock(&init_mu);
+            init_go = 1;
+            pthread_cond_signal(&init_cv);
+            while (!init_done) pthread_cond_wait(&init_cv, &init_mu);
+            int escaped = init_escaped;
+            pthread_mutex_unlock(&init_mu);
+            if (escaped) fputc('E', used);
+        }
+    }
     /* It got here, and wasn't just killed at the first try. */
     fputc('!', used);
     fflush(used);
@@ -157,8 +201,9 @@ static VAStatus create_buffer(CTX, VAContextID ctx, VABufferType type, unsigned 
     int i = 1;
     while (i < MOST && buffers[i].used) ++i;
     if (i == MOST) return VA_STATUS_ERROR_ALLOCATION_FAILED;
-    buffers[i] = (Buffer){ 1, type, size, n, calloc(n ? n : 1, size) };
-    if (!buffers[i].data) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    void *mem = calloc(n ? n : 1, size);
+    if (!mem) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    buffers[i] = (Buffer){ 1, type, size, n, mem };
     if (data) memcpy(buffers[i].data, data, (size_t)size * n);
     *out = i;
     return OK;
@@ -212,26 +257,41 @@ static VAStatus palette(CTX, VAImageID id, unsigned char *p) { (void)c; (void)id
 
 static VAStatus get_image(CTX, VASurfaceID s, int x, int y, unsigned w, unsigned h, VAImageID id) {
     (void)c; (void)x; (void)y;
+    if (s >= MOST || !surfaces[s].used || !id || id > 64 || !images[id - 1].image_id) return VA_STATUS_ERROR_INVALID_PARAMETER;
     if (is("unfetched", fetched)) return VA_STATUS_ERROR_OPERATION_FAILED;
     int n = -1;
     for (int i = 0; i < known_n; ++i) if (known[i].seen == surfaces[s].seen) n = known[i].is;
     if (n < 0 && known_n < MOST) {
         n = fetched; known[known_n].seen = surfaces[s].seen; known[known_n].is = n;
-        FILE *k = getenv("FALSE_KNOWN") ? fopen(getenv("FALSE_KNOWN"), "ae") : NULL;
-        if (k) { fwrite(&known[known_n], sizeof *known, 1, k); fclose(k); }
+        if (known_out) { fwrite(&known[known_n], sizeof *known, 1, known_out); fflush(known_out); }
         ++known_n;
     }
+    if (n < 0) return VA_STATUS_ERROR_OPERATION_FAILED;
     VAImage *m = &images[id - 1];
     uint8_t *to = buffers[m->buf].data;
     int wide = m->format.fourcc == VA_FOURCC_P010;
-    char path[4096];
-    snprintf(path, sizeof path, "%s/%s-%d.raw", getenv("FALSE_RAW"), raw_name, surfaces[s].w);
-    static FILE *f;
-    if (!f) f = fopen(path, "re");
+    char want[64];
+    snprintf(want, sizeof want, "%s-%d.raw", raw_name, surfaces[s].w);
+    int rfd = -1;
+    for (int i = 0; i < raw_file_n; ++i) if (!strcmp(raw_files[i].name, want)) { rfd = raw_files[i].fd; break; }
     size_t line = (size_t)w << wide, high = (h + 15) & ~15u, size = line * high * 3 / 2;
-    if (!last) last = calloc(1, size);
+    static size_t last_cap;
+    if (size > last_cap) {
+        uint8_t *grown = calloc(1, size);
+        if (!grown) return VA_STATUS_ERROR_OPERATION_FAILED;
+        free(last);
+        last = grown;
+        last_cap = size;
+    }
     if (is("swap", n) && n) --n;
-    if (!f || !last || fseeko(f, (off_t)size * n, SEEK_SET) || fread(last, 1, size, f) != size) return VA_STATUS_ERROR_OPERATION_FAILED;
+    if (rfd < 0 || !last) return VA_STATUS_ERROR_OPERATION_FAILED;
+    size_t got = 0;
+    while (got < size) {
+        ssize_t r = pread(rfd, last + got, size - got, (off_t)(size * (size_t)n + got));
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) return VA_STATUS_ERROR_OPERATION_FAILED;
+        got += (size_t)r;
+    }
     if (is("lie", n)) last[size / 3] ^= wide ? 64 : 1;
     for (unsigned r = 0; r < h; ++r) memcpy(to + r * m->pitches[0], last + r * line, line);
     for (unsigned r = 0; r < h / 2; ++r) memcpy(to + m->offsets[1] + r * m->pitches[1], last + (high + r) * line, line);
@@ -249,10 +309,37 @@ VAStatus __vaDriverInit_1_0(CTX) {
     if (is("crashstart", -1)) abort();
     if (is("hangstart", -1)) for (;;) pause();
     if (is("nostart", -1)) return VA_STATUS_ERROR_HW_BUSY;
-    FILE *k = getenv("FALSE_KNOWN") ? fopen(getenv("FALSE_KNOWN"), "re") : NULL;
+    const char *known_path = getenv("FALSE_KNOWN");
+    FILE *k = known_path ? fopen(known_path, "re") : NULL;
     if (k) { known_n = fread(known, sizeof *known, MOST, k); fclose(k); }
-    /* Now, because the helper's sandbox lets nobody write later. */
+    /* Now, because seccomp blocks write opens after driver initialization. */
+    if (known_path) known_out = fopen(known_path, "ae");
     if (getenv("FALSE_USED")) used = fopen(getenv("FALSE_USED"), "ae");
+    /* Mirror real drivers (e.g. Mesa's cs_queue) that spawn a thread during vaInitialize. */
+    if (getenv("FALSE_SECRET")) {
+        pthread_t tid;
+        if (pthread_create(&tid, NULL, init_thread_fn, NULL) == 0) {
+            pthread_detach(tid);
+            pthread_mutex_lock(&init_mu);
+            while (!init_ready) pthread_cond_wait(&init_cv, &init_mu);
+            pthread_mutex_unlock(&init_mu);
+            init_started = 1;
+        }
+    }
+    const char *raw_dir_path = getenv("FALSE_RAW");
+    if (raw_dir_path) {
+        DIR *d = opendir(raw_dir_path);
+        for (struct dirent *e; d && raw_file_n < 16 && (e = readdir(d)); ) {
+            size_t len = strlen(e->d_name);
+            if (len < 5 || len >= sizeof raw_files[0].name || strcmp(e->d_name + len - 4, ".raw")) continue;
+            int fd = openat(dirfd(d), e->d_name, O_RDONLY | O_CLOEXEC);
+            if (fd < 0) continue;
+            memcpy(raw_files[raw_file_n].name, e->d_name, len + 1);
+            raw_files[raw_file_n].fd = fd;
+            ++raw_file_n;
+        }
+        if (d) closedir(d);
+    }
     c->version_major = 1; c->version_minor = 0;
     c->max_profiles = KINDS; c->max_entrypoints = 1; c->max_attributes = 8; c->max_image_formats = 2; c->max_subpic_formats = 1; c->max_display_attributes = 1;
     c->str_vendor = "Peebee's false driver, no chip";

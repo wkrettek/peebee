@@ -119,6 +119,7 @@ priv fn App.watched_elsewhere(mut a: App, u: std.json.Value) {
     let id = text(u, "ItemId").replace("-", "")
     // The film that is on, and what the server hasn't answered yet, are known better here.
     if id.is_empty() || a.player.open && a.player.item == id || a.changes.any({ c => c.id == id && c.upto == std.u64.MAX }) || a.unsaid() { return }
+    a.changes.retain { c => c.id != id }
     let (begun, played) = (number(u, "PlaybackPositionTicks") > 0, truth(u, "Played"))
     let (seen, other) = (false, false)
     for s in mut a.shelves { for i in mut s.items { if i.id == id {

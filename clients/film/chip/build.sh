@@ -4,5 +4,5 @@
 set -eu
 cd "$(dirname "$0")/../../.."
 mkdir -p build
-[ "${1:-}" != --false ] || cc -std=gnu11 -Wall -Wextra -Wno-parentheses -Wno-cast-function-type -O2 -fPIC -shared clients/film/chip/false.c -o build/false_drv_video.so
+[ "${1:-}" != --false ] || cc -std=gnu11 -Wall -Wextra -Wno-parentheses -Wno-cast-function-type -O2 -pthread -fPIC -shared clients/film/chip/false.c -o build/false_drv_video.so
 [ -f build/chip/films.txt ] || node clients/film/chip/films.mjs build/chip

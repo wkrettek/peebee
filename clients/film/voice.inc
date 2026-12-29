@@ -74,10 +74,12 @@ static int send_part(Voice *v) {
 /* n frames that belong at at. What lies before the beginning is left out. */
 static int give(Voice *v, const float *sound, int n, int64_t at) {
     if (at < v->from) {
-        int64_t skip = av_rescale_rnd(v->from - at, SOUND_RATE, 1000000, AV_ROUND_UP);
-        if (skip >= n) return 1;
+        int64_t delta;
+        if (__builtin_sub_overflow(v->from, at, &delta)) return 1;
+        int64_t skip = av_rescale_rnd(delta, SOUND_RATE, 1000000, AV_ROUND_UP);
+        if (skip < 0 || skip >= n) return 1;
         sound += 2 * skip;
-        n -= skip;
+        n -= (int)skip;
         at += av_rescale(skip, 1000000, SOUND_RATE);
     }
     while (n > 0) {
@@ -240,7 +242,7 @@ static int play_voice(Voice *v, int64_t late) {
         if (pts != AV_NOPTS_VALUE &&
             __builtin_sub_overflow(av_rescale_q(pts, v->stream->time_base, AV_TIME_BASE_Q), origin, &at))
             at = AV_NOPTS_VALUE;
-        if (next == AV_NOPTS_VALUE && at != AV_NOPTS_VALUE && at - v->from > late) {
+        if (next == AV_NOPTS_VALUE && at != AV_NOPTS_VALUE && late >= 0 && at > v->from && (uint64_t)at - (uint64_t)v->from > (uint64_t)late) {
             av_frame_unref(v->frame);
             return -1;
         }

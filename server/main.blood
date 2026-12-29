@@ -175,7 +175,7 @@ priv fn run(o: Options) -> Option<backup.End> needs { std.sys.Env, serve.Kernel,
     // Another port no longer keeps a second server away from the same data. The lock ends with the process,
     // however that ends. Some drives have no locks, and those do without.
     let lock: Option<std.os.Fd> = try { .Some(std.os.lock_file("${o.data}/lock")?) } catch { std.os.Errno { code } => {
-        if code == 11 { fail port.Taken { why: "a Peebee is running already with the data in ${o.data}. Stop that one, or give this one another folder with --data" } }
+        if code == std.os.EAGAIN { fail port.Taken { why: "a Peebee is running already with the data in ${o.data}. Stop that one, or give this one another folder with --data" } }
         .None
     } }
     defer if move lock is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
@@ -277,7 +277,7 @@ priv fn begin(o: Options) -> (State, Option<u16>) needs { sql.Db, std.os.Libc, s
 
 /// Serves with what was loaded until the process is asked to stop.
 priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: std.sys.SignalWatcher) -> Option<backup.End> needs { std.sys.Env, sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
-    fails { std.sys.IoError, sql.Error, std.os.Errno, port.Taken }
+    fails { std.sys.IoError, sql.Error, port.Taken }
 {
     loaded.web = o.web.clone()
     loaded.tries = tell.Tries.begin()
@@ -285,6 +285,8 @@ priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: s
     loaded.task.recall(o.data)
     let program = if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("/proc/self/exe"))) is .Ok(me) { "${me.len} ${me.modified.ns}" } else { "" }
     loaded.stumble = stumble.begin(o.data, program)
+    let stumble_fd = loaded.stumble.fd
+    errdefer if stumble_fd >= 0 { std.sys.Fs.close_quiet(std.os.from_raw(stumble_fd)) }
     let (listener, at) = port.open(o.port, own, o.public)?
     defer std.sys.Net.close_quiet(move listener)
     if o.port is .None && own is .None && !loaded.is_broken() { loaded.keep_port(at)? }
@@ -293,8 +295,14 @@ priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: s
     loaded.notice = notice.start()
     let changes = loaded.notice.fd
     let sign: Option<found.Sign> = if o.public { .Some(found.Sign.new(at, loaded.server, loaded.settings.name)) } else { .None }
+    stumble_fd = -1
     let state = std.sync.Shared.new_mutex(move loaded)
-    defer std.sync.Shared.release_mutex(move state)
+    defer {
+        let (nfd, sfd) = std.sync.Shared.with_mutex(state, { mut st => (std.mem.replace(mut st.notice.fd, -1), std.mem.replace(mut st.stumble.fd, -1)) })
+        if nfd >= 0 { std.sys.Fs.close_quiet(std.os.from_raw(nfd)) }
+        if sfd >= 0 { std.sys.Fs.close_quiet(std.os.from_raw(sfd)) }
+        std.sync.Shared.release_mutex(move state)
+    }
     let desk = std.sync.Shared.new_mutex(serve.Desk { done: [] })
     defer std.sync.Shared.release_mutex(move desk)
     let guard = std.sync.Shared.new_mutex(guard.Guard.new(o.proxies))
@@ -302,16 +310,16 @@ priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: s
     let errands = std.sync.Shared.new_atomic<u64>(0)
     defer std.sync.Shared.release_atomic(move errands)
     let poll = std.sys.Poll.open()?
-    let waker = poll.waker(std.sys.Token { raw: serve.WAKE })?
+    let waker = poll.waker(std.sys.Token { raw: serve.WAKE }) catch { e => {
+        std.sys.Poll.close(mut poll) ?? ()
+        fail e
+    } }
     defer waker.release()
     media.tidy_up(o.data)
     let lines = serve.Loop.open(listener, move poll, signals, changes, sign)?
     std.sys.Stdio.eprintln("peebee: http://localhost:$at")
     let served = try { serve_all(mut lines, signals, o.data, state, guard, desk, errands, waker)? }
     lines.end()
-    // It may begin anew in this process, and must not leave anything open each time.
-    let kept = std.sync.Shared.with_mutex(state, { mut st => [std.mem.replace(mut st.notice.fd, -1), std.mem.replace(mut st.stumble.fd, -1)] })
-    for fd in kept { if fd >= 0 { std.sys.Fs.close_quiet(std.os.from_raw(fd)) } }
     // Something may have finished after the last request.
     save_all(state)
     reopen("${o.data}/peebee.db", state) catch { e => std.sys.Stdio.eprintln("peebee: could not save what happened last: $e") }

@@ -58,8 +58,9 @@ This is new, and **nobody has tried it on a real chip yet**. Peebee lets the gra
 AMD and Intel), and the processor does the rest. You needn't set anything. The player's quality menu says which of the two it is. If the chip's driver fails, the film goes on with the processor.
 
 **If a picture looks wrong, choose Settings → Video decoding → Processor.** It counts from the next film on. Choose it too if you
-want the strictest sandbox: with the chip, the part of the app that reads films may read your files, because graphics drivers do.
-It still can't write, start programs or reach the network. With the processor it can't do any of that.
+want the strictest sandbox: with the chip, Landlock restricts reads to system and graphics-driver paths (blocking your home folder on
+Linux kernels with Landlock) and seccomp blocks writes, starting programs, and the network. With the processor, seccomp blocks all
+filesystem and driver access.
 
 Most desktops have what it needs. If not: on Debian and Ubuntu `sudo apt install libva2 libva-drm2 va-driver-all`.
 

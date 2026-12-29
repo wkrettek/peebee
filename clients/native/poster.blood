@@ -99,6 +99,9 @@ fn fit(rgba: [u8], w: u64, h: u64, shape: (u64, u64)) -> (Vec<u8>, u64, u64) {
     let most = if across > down { 1080u64 } else { WIDEST * 3 / 2 }
     let to_h = std.num.min(ch, most)
     let to_w = std.num.min(cw, most * across / down)
+    if left == 0 && top == 0 && to_w == w && to_h == h {
+        return (rgba[..w * h * 4].to_vec(), w, h)
+    }
     let out: Vec<u8> = Vec.with_capacity(to_w * to_h * 4)
     for y in 0..to_h {
         let y0 = top + y * ch / to_h
