@@ -265,6 +265,18 @@ test "saved servers appear before discovery and exclude their nearby addresses" 
     assert b.other_servers().len() == 2
 }
 
+test "Home loads when the saved server misses the first identity check" {
+    let a = lone(SAVED)
+    answer(mut a, [])
+    let other = a.clone()
+    answer(mut other, [("http://nas:8096", "bb", "other")])
+    assert other.note == "Server identity changed" && sent_by(mut other).is_empty()
+    answer(mut a, [("http://nas:8096", "aa", "den")])
+    a.hear(.Awake { id: WAKE_START })
+    assert !screen_of(a).contains("button Try again")
+    assert sent_by(mut a).any({ q => q.1.starts_with("http://nas:8096/UserViews?") && q.2.contains("tok") })
+}
+
 test "when restoring, connection failures get a grace period" {
     let a = lone(SAVED)
     answer(mut a, [])
@@ -274,7 +286,8 @@ test "when restoring, connection failures get a grace period" {
     assert before.contains("status Connecting…") && !before.contains("button Try again")
     let early = a.clone()
     early.hear(.Awake { id: WAKE_BACK })
-    for _ in 0..2 { answer(mut early, [("http://nas:8096", "aa", "den")]) }
+    answer(mut early, [("http://nas:8096", "aa", "den")])
+    assert sent_by(mut early).any({ q => q.1.starts_with("http://nas:8096/UserViews?") && q.2.contains("tok") })
     early.hear(.Awake { id: WAKE_START })
     assert early.note.is_empty() && early.signed_in() && early.trusts()
     a.hear(.Awake { id: WAKE_START })

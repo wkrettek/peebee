@@ -191,6 +191,14 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
         return
     }
     if round != a.round || !a.hunting { return }
+    if a.hunt is .Moved && address == a.me.server && got is .Some(f) {
+        if a.servers.matches(a.me, f) {
+            a.stop_hunting()
+            a.inspected(address, status, body)
+            return a.trust()
+        }
+        a.stranger = true
+    }
     if got is .Some(f) { note_down(mut a.found, f) }
     if a.waiting.any({ w => w.want is .Probe { round: r, .. } && r == round }) { return }
     a.hunting = false
@@ -277,7 +285,8 @@ fn App.checked(mut a: App, status: u64, body: str) {
         }
         a.stranger = true
     }
-    a.hunt_for(.Moved, a.me.server, a.me.server)
+    // A lost connection says nothing about whether the server moved.
+    a.hunt_for(.Moved, a.me.server, if status == 0 { "" } else { a.me.server })
 }
 
 fn App.trust(mut a: App) {
@@ -317,17 +326,18 @@ fn App.came_back(mut a: App, status: u64, body: str) {
     let got = server_in(a.me.server, status, body)
     if !a.misses() || !(got is .Some(f) && (!a.asks_server() || a.me.id.is_empty() || a.servers.matches(a.me, f))) { return }
     a.away = false
+    if !a.trusts() {
+        a.inspected(a.me.server.clone(), status, body)
+        a.trust()
+    }
     let missing = std.mem.take(mut a.failed)
     a.note = ""
     for w in missing {
-        // These go out by themselves.
-        if a.held.any({ h => h.id == w.id }) { continue }
         if w.method == "GET" { a.send(a.renewed(Waiting { again: false, ..w.clone() })) } else {
             a.failed.push(w.clone())
             a.note = "Can't reach the server"
         }
     }
-    if !a.held.is_empty() { a.check() }
 }
 
 test "what people type" {
