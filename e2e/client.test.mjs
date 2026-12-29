@@ -1298,6 +1298,8 @@ scenario('APP-1110 the next episode starts by itself', async () => {
   // The last one of a season, and then the last one of all.
   await app.click('Full screen', 'button'); await until('a full screen', () => app.full(), 5000)
   await app.see('Play now', { role: 'button', ms: 25000 }); await app.see('Pause', { role: 'button' })
+  await app.key('tab')
+  await until('Tab goes straight from full screen to Play now', async () => (await focused())?.name === 'Play now', 3000)
   await app.click('Play now', 'button')
   await until('the next one', () => playing(three), 25000); assert.equal(await seen(two), true); assert.equal(await app.full(), true); await moves()
   await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(one.Name, { role: 'heading' }); await until('the server to know', () => seen(three), 5000); assert.equal(await app.full(), false)
@@ -2267,7 +2269,12 @@ scenario('APP-1229 faster and slower', async () => {
     await sleep(3000)
     return (await app.position() - from) / ((performance.now() - t) / 1000)
   }
-  await home(); await play('Long Drift'); await moves(); await is('1×'); await app.click('Speed', 'button'); await app.click('1.25×', 'button'); await is('1.25×'); for (const k of [']', '>', ']']) await app.key(k)
+  await home(); await play('Long Drift'); await moves(); await is('1×'); await app.click('Speed', 'button')
+  await until('focus on the current speed', async () => (await focused())?.name === '1× Normal', 3000)
+  for (let i = 0; i < 4; i++) await app.key('down')
+  await until('focus on the last speed', async () => (await focused())?.name === '2×', 3000)
+  await app.resize(480, 500); await app.key('enter'); await is('2×')
+  await app.resize(1280, 720); await app.click('Speed', 'button'); await app.click('1.25×', 'button'); await is('1.25×'); for (const k of [']', '>', ']']) await app.key(k)
   await is('2×'); await app.key(']'); await is('2×'); near(await pace(), 2, 0.4, 'twice as fast is')
   await app.key('right'); await moves(); await is('2×')
   if (CLIENT === 'web') assert.deepEqual(await app.page.evaluate(() => { const v = document.querySelector('video'); return [v.playbackRate, v.preservesPitch] }), [2, true])
@@ -2297,8 +2304,8 @@ scenario('APP-12202 a window like any other', async () => {
   const size = async () => { const { width, height } = await app.size(); return `${width}x${height}` }, gone = () => until('the window to close', async () => app.proc.exitCode === 0, 5000)
   await home(); await app.resize(1000, 640); app = await person.reopen(true); await app.see('Movies', { role: 'button' }); assert.equal(await size(), '1000x640')
   // A film that filled the screen doesn't make it larger.
-  await app.manage(); await play('Long Drift'); await app.key('f'); await until('a full screen', () => app.full()); await app.key('ctrl+w'); await gone()
-  app = await person.reopen(true); await app.see('Movies', { role: 'button' }); assert.equal(await size(), '1000x640')
+  await app.resize(1100, 680); await app.manage(); await play('Long Drift'); await app.key('f'); await until('a full screen', () => app.full()); await app.key('ctrl+w'); await gone()
+  app = await person.reopen(true); await app.see('Movies', { role: 'button' }); assert.equal(await size(), '1100x680')
   await film('Long Drift'); await app.key('alt+Left'); await app.gone('Mark watched'); await app.see('Long Drift', { role: 'button' }); await app.key('ctrl+q'); await gone(); app = await person.reopen()
 })
 scenario('APP-12203 a very large library', async () => {
@@ -2346,6 +2353,12 @@ scenario('APP-1221 filling the screen', async () => {
   }, 5000)
   await app.click('Full screen', 'button'); await goes(true, 'the button'); await app.click('Leave full screen', 'button'); await goes(false, 'the button')
   await app.key('f'); await goes(true, 'F'); await app.key('f'); await goes(false, 'F')
+  if (CLIENT === 'native') {
+    await app.key('F11'); await goes(true, 'F11')
+    app.x11('keydown', 'Escape')
+    try { await goes(false, 'Escape'); await sleep(1200) } finally { app.x11('keyup', 'Escape') } // sleep: hold Escape beyond the keyboard repeat delay
+    await app.see('Pause', { role: 'button' })
+  }
   await twice(); await goes(true, 'a double click'); await app.see('Pause', { role: 'button' }); await moves()
   await app.key('escape'); await goes(false, 'Escape'); await app.see('Pause', { role: 'button' })
   await app.key('f'); await goes(true, 'F'); await app.click('Back', 'button'); await app.see('Mark watched', { role: 'button' }); await until('a window again', async () => !(await app.full()), 5000)

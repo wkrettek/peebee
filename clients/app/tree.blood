@@ -67,6 +67,17 @@ pub fn App.cursor(a: App, scene: ui.Scene<Msg>) -> u32 {
     0
 }
 
+/// Hold arrows to seek or adjust volume. A held toggle acts just once.
+pub fn App.repeated_toggle(a: App, e: ui.engine.HostEvent) -> bool {
+    if e.mods & ui.engine.MOD_REPEAT == 0 { return false }
+    if e.kind == ui.engine.EV_KEY && e.a == ui.engine.HOST_KEY_ESCAPE { return true }
+    if a.report.open || !(a.screen() is .Player) { return false }
+    if e.kind == ui.engine.EV_KEY { return e.a == ui.engine.HOST_KEY_SPACE || e.a == ui.engine.HOST_KEY_ENTER }
+    if e.kind != ui.engine.EV_TEXT { return false }
+    let ch = e.b | 32
+    ch == 'f' || ch == 'k' || ch == 'm' || ch == 'c'
+}
+
 pub fn App.wheel_volume(a: App) -> bool { !a.report.open && a.screen() is .Player && a.player.choosing == .Nothing && a.host.loud }
 
 /// What a piece of text is, from what the drawing code said about it.
