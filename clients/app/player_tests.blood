@@ -1320,3 +1320,25 @@ test "APP-27 a native caption choice keeps the saved language and waits for pict
     a.hear(.SelectSubtitle { index: -1 })
     assert a.likes.subtitles == "off"
 }
+
+test "APP-27 native captions leave progress neutral until an explicit Off cancels a switch" {
+    let a = watching(48.0, FILE)
+    a.host.stages = true
+    a.host.overlays = true
+    a.host.under = true
+    a.likes.subtitles = "eng"
+    a.hear(.Media { now: .Playing, at: 48.0 })
+    heard(mut a)
+    a.hear(.NativeSubtitle)
+    a.hear(.Media { now: .Playing, at: 58.0 })
+    assert a.take().any({ d => d is .Fetch { url, body, .. } && url.ends_with("/Progress") && (!body.contains("\"SubtitleStreamIndex\"") || body.contains("\"SubtitleStreamIndex\":null")) })
+    heard(mut a)
+    a.player.tracks.push(Track { index: 4, name: "Disc", url: "", language: "eng" })
+    a.hear(.SelectSubtitle { index: 2 })
+    let _ = a.take()
+    a.hear(.SelectSubtitle { index: -1 })
+    assert a.player.change.is_none() && a.likes.subtitles == "off"
+    assert a.take().any({ d => d is .Fetch { url, body, .. } && url.ends_with("/Progress") && body.contains("\"SubtitleStreamIndex\":-1") })
+    a.hear(.Staged { ok: true })
+    assert a.player.track.is_none()
+}

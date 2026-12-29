@@ -688,8 +688,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Remote { press } => a.remote(press)
         .NativeSubtitle => if a.system_player() && a.player.system_controls { a.subtitle(.None, true) }
         .SelectSubtitle { index } => if a.system_player() && a.player.system_controls && index >= -1 {
-            if index == -1 && a.player.track.is_none() && a.player.change.is_none() { a.apply_subtitle(.None) }
-            else { a.subtitle(if index == -1 { .None } else { .Some(index.to_u64()) }) }
+            a.subtitle(if index == -1 { .None } else { .Some(index.to_u64()) })
         }
         .Follow { trail } => a.follow_trail(trail)
     }

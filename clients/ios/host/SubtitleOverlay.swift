@@ -133,7 +133,7 @@ final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
             let index = offset - 1
             return UIAction(title: name, state: native == nil && index == selected ? .on : .off) { [weak self, weak player] _ in
                 guard let self, let player, player === self.player else { return }
-                if selected == index { clearNative(); updateMenu() }
+                if index < 0 || selected == index { clearNative(); updateMenu() }
                 select?(index)
             }
         }
@@ -221,7 +221,7 @@ extension SubtitleOverlay: AVPlayerItemLegibleOutputPushDelegate {
         guard option != native else { return }
         native = option
         display("")
-        if native != nil && selected >= 0 { select?(nil) }
+        if native != nil { select?(nil) }
         updateMenu()
     }
 

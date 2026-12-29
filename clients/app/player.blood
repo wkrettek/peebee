@@ -179,6 +179,7 @@ pub struct Player {
     tracks: Vec<Track> = []
     /// Which of `tracks` is on.
     track: Option<u64> = .None
+    native_subtitle: bool = false
     /// The film's sounds, and the index of the one that is on, or -1. `wish` is one that the person picked.
     tongues: Vec<Tongue> = [], tongue: i64 = -1, wish: i64 = -1
     /// The picture subtitle that the server was asked to draw, -1 for none, or nothing if it chooses.
@@ -793,11 +794,11 @@ struct Report {
     @std.Json(rename: "CanSeek") seek: bool
     @std.Json(rename: "PlayMethod") how: str
     @std.Json(rename: "AudioStreamIndex") sound: Option<i64>
-    @std.Json(rename: "SubtitleStreamIndex") subtitle: i64
+    @std.Json(rename: "SubtitleStreamIndex") subtitle: Option<i64>
 }
 
 fn Player.report(p: Player) -> str {
-    let subtitle = if p.track is .Some(i) && i < p.tracks.len() { p.tracks[i].index } else { -1 }
+    let subtitle: Option<i64> = if p.native_subtitle { .None } else if p.track is .Some(i) && i < p.tracks.len() { .Some(p.tracks[i].index) } else { .Some(-1) }
     std.json.encode<Report>(Report {
         item: p.item.clone(), source: p.source.clone(), session: p.session.clone(), at: ticks(p.at)
         paused: !p.going, seek: true, how: if p.direct { "DirectPlay" } else { "Transcode" }, sound: if p.tongue >= 0 { .Some(p.tongue) } else { .None }, subtitle
@@ -1273,7 +1274,7 @@ fn App.subtitle(mut a: App, which: Option<u64>, native: bool = false) {
         a.switch_to(move c)
         if picture != was { return }
     }
-    if which == a.player.track { return }
+    if which == a.player.track && native == a.player.native_subtitle { return }
     a.apply_subtitle(which, native)
     if picture == was || a.player.failed { return }
     a.player.drawn = .Some(picture)
@@ -1285,6 +1286,7 @@ fn App.subtitle(mut a: App, which: Option<u64>, native: bool = false) {
 }
 
 fn App.apply_subtitle(mut a: App, which: Option<u64>, native: bool = false) {
+    a.player.native_subtitle = native
     a.player.track = which
     a.player.cues = []
     a.player.script = .None
