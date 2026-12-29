@@ -889,7 +889,7 @@ the name a screen reader gives, and the tests find controls by them.
 
 | ID | Behaviour |
 |---|---|
-| APP-1 | The sign-in form centers "Name", "Password" and "Sign in". The native client also has "Server" when adding one. On iOS it uses the URL keyboard. In short landscape views Back sits beside the centered form. Return reveals the next empty field above the keyboard. The web client uses the server it came from. |
+| APP-1 | The sign-in form centers "Name", "Password" and "Sign in". The native client also has "Server" when adding one. On iOS it uses the URL keyboard. When the keyboard closes, the form returns to full height without stretching the logo, text or buttons. Taps land where the controls are drawn. In short landscape views Back sits beside the centered form. Return reveals the next empty field above the keyboard. The web client uses the server it came from. |
 | APP-2 | The password is never shown, on screen or to a screen reader. |
 | APP-3 | A wrong name or password shows "Wrong name or password" and keeps the name. Editing either field clears that answer. While waiting for the new answer it says "Signing in". The fields and button stay in place. Editing the server address clears the previous server’s error and retry button. |
 | APP-4 | If the server can't be reached, "Can't reach the server" appears with "Try again". The client doesn't freeze or close. |

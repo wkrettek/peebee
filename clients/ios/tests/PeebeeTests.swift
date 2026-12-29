@@ -92,6 +92,26 @@ final class PeebeeTests: XCTestCase {
         XCTAssertEqual(heading(), stopped, accuracy: 2)
     }
 
+    // The last keyboard-sized frame can stretch even while UIKit reports normal hit targets.
+    private func checkSignInSize() throws {
+        let frame = thing("Sign in").frame
+        let shot = XCUIScreen.main.screenshot()
+        picture("1 closed", shot)
+        let image = try XCTUnwrap(shot.image.cgImage)
+        let scale = CGFloat(image.width) / app.frame.width
+        let x = (frame.minX + frame.width / 4) * scale
+        let strip = try XCTUnwrap(image.cropping(to: CGRect(x: x.rounded(), y: 0, width: 1, height: CGFloat(image.height))))
+        var pixels = [UInt8](repeating: 0, count: image.height * 4)
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(strip, in: CGRect(x: 0, y: 0, width: 1, height: image.height))
+        }
+        let button = (0..<image.height).filter { pixels[4 * $0] > 200 && pixels[4 * $0 + 2] < 140 }
+        XCTAssertEqual(CGFloat(button.count) / scale, frame.height, accuracy: 2)
+        XCTAssertEqual(CGFloat(try XCTUnwrap(button.first)) / scale, frame.minY, accuracy: 2)
+    }
+
     func testSignInBrowseAndPlay() throws {
         continueAfterFailure = false
         let env = ProcessInfo.processInfo.environment
@@ -103,6 +123,11 @@ final class PeebeeTests: XCTestCase {
         fill("Name", try XCTUnwrap(env["PEEBEE_USER"]))
         fill("Password", try XCTUnwrap(env["PEEBEE_PASS"]))
         picture("1 typed")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.11)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        try checkSignInSize()
+        tap("Password")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         app.typeText("\n")
         see("Movies", 20)
         sleep(2)
