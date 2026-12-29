@@ -27,7 +27,7 @@ fn all_of_it() -> ui.Id { in_rows().child("all").child("films") }
 fn App.home_shortcut(mut a: App, search: bool) {
     if a.me.token.is_empty() || a.screen() is .Player { return }
     a.choices = .Closed
-    if !search { a.search.set("") }
+    if !search { a.clear_search() }
     if !(a.screen() is .Home) {
         a.invite = Invite {}
         a.removing = ""
@@ -103,27 +103,37 @@ fn App.resume_page(mut a: App, from: u64) {
     if a.focus == carousel_arrow("next") && from + a.wide >= a.going_on().len() { a.refocus = carousel_arrow("prev") }
 }
 
-/// A short swipe advances once. A longer gesture travels another card at a time.
-fn resume_steps(dx: f32) -> u64 { ((dx.abs() + WIDE_MIN - 24.0) / WIDE_MIN).to_u64() }
+@derive(Copy, Eq)
+pub enum Carousel { Continue, Season { first: u64, last: u64 } }
 
-fn App.resume_scroll(mut a: App, dx: f32, at: u64) {
-    if at.saturating_sub(a.resume_at) > 160_000_000 || dx * a.resume_dx < 0.0 { a.resume_dx = 0.0 }
-    a.resume_at = at
-    let before = resume_steps(a.resume_dx)
-    a.resume_dx += dx
-    let steps = resume_steps(a.resume_dx) - before
+/// A short swipe advances once. A longer gesture travels another card at a time.
+fn swipe_steps(dx: f32) -> u64 { ((dx.abs() + WIDE_MIN - 24.0) / WIDE_MIN).to_u64() }
+
+fn App.slide_row(mut a: App, row: Carousel, dx: f32, at: u64) {
+    if row != a.swipe_row || at.saturating_sub(a.swipe_at) > 160_000_000 || dx * a.swipe_dx < 0.0 { a.swipe_dx = 0.0 }
+    a.swipe_row = row
+    a.swipe_at = at
+    let before = swipe_steps(a.swipe_dx)
+    a.swipe_dx += dx
+    let steps = swipe_steps(a.swipe_dx) - before
     if steps == 0 { return }
+    if row is .Season { first, last } {
+        let start = std.num.clamp(a.panel.starts.get(first) ?? first, first, last)
+        let to = if dx > 0.0 { std.num.min(last, start + steps) } else { std.num.max(first, start.saturating_sub(steps)) }
+        if to != start { a.season_page(first, to, last) }
+        return
+    }
     let count = a.going_on().len()
     let start = a.resume_start(count, a.wide)
     let to = if dx > 0.0 { std.num.min(start + steps, count.saturating_sub(a.wide)) } else { start.saturating_sub(steps) }
     if to != start { a.resume_page(to) }
 }
 
-fn carousel_wheel(mut v: ui.View<Msg>) { v.on_input({ move e => slide(e) }) }
-fn slide(e: ui.InputEvent) -> ui.Reply<Msg> {
+fn carousel_wheel(mut v: ui.View<Msg>, row: Carousel) { v.on_input({ move e => slide(e, row) }) }
+fn slide(e: ui.InputEvent, row: Carousel) -> ui.Reply<Msg> {
     match e.kind {
-        .Wheel { dx, dy, .. } if dx == 0.0 && e.mods.shift => .Send(Msg.ResumeScroll { dx: dy, at: e.time_ns })
-        .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(Msg.ResumeScroll { dx, at: e.time_ns }) } else { .Pass }
+        .Wheel { dx, dy, .. } if dx == 0.0 && e.mods.shift => .Send(Msg.SlideRow { row, dx: dy, at: e.time_ns })
+        .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(Msg.SlideRow { row, dx, at: e.time_ns }) } else { .Pass }
         _ => .Pass
     }
 }
@@ -300,6 +310,7 @@ fn libraries(a: App, names: Vec<str>, room: f32, mut v: ui.View<Msg>) {
 fn search_box(a: App, wide: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let s = a.search
     let has_text = !s.value.is_empty()
+    let busy = !s.value.trim().is_empty() && s.value.trim() != a.found_for && a.note.is_empty()
     let hover_surface = ui.Color.over_srgb(t.surface, paint(BREAD), 0.04)
     // `ui` draws an empty box's name in it on Linux only, so that one is hidden and drawn again.
     let face = v.style(ui.Style {
@@ -307,7 +318,7 @@ fn search_box(a: App, wide: f32, t: ui.Theme, mut v: ui.View<Msg>) {
         bg: .Some(t.surface), color: .Some(if has_text { t.text } else { t.surface }), caret_ink: .Some(t.text)
         border: .Some(t.border), border_w: 1.0, radius: ROUND
         hover_bg: .Some(hover_surface), hover_border: .Some(t.subtle)
-        pad: ui.Insets { left: 12.0, top: 8.0, right: if has_text { 34.0 } else { 12.0 }, bottom: 8.0, specified: true }
+        pad: ui.Insets { left: 12.0, top: 8.0, right: if busy { 52.0 } else if has_text { 34.0 } else { 12.0 }, bottom: 8.0, specified: true }
     })
     v.stack("search-box", ui.Box { w: .Fixed(wide), h: .Fixed(TALL) }) { mut v =>
         v.text_field("search", "Search", s, ui.FieldSpec { h: .Fixed { pt: TALL }, style: face }, { move c => .Search(move c) })
@@ -317,6 +328,7 @@ fn search_box(a: App, wide: f32, t: ui.Theme, mut v: ui.View<Msg>) {
         } }
         if has_text {
             v.row("clear-wrap", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 4.0, bottom: 0.0, specified: true } }) { mut v =>
+                if busy { ui.kit.spinner(mut v, "searching", 14.0, t.accent) }
                 let clear_style = v.style(ui.Style {
                     bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), corners: .Circle
                     hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.14))
@@ -362,19 +374,14 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     v.scroll("rows", ui.Box { h: .Fill, style: filter_transition(a, mut v) }) { mut v => v.col("in", ui.Box { gap: 28.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
         let term = a.search.value.trim()
         if !term.is_empty() {
-            if a.found_for != term {
-                if a.note.is_empty() {
-                    quiet(mut v, "searching", "Searching…", t)
-                    v.describe(0, STATUS)
-                }
-                return
-            }
-            if a.shelf("found") is .Some(s) {
-                if !s.items.is_empty() { cards(a, "found", s.items, 0, std.u64.MAX, 0, t, mut v) }
-                else {
-                    quiet(mut v, "none", "Nothing found", t)
-                    v.describe(0, STATUS)
-                }
+            if a.shelf("found") is .Some(s) && !s.items.is_empty() {
+                cards(a, "found", s.items, 0, std.u64.MAX, 0, t, mut v)
+            } else if a.found_for == term {
+                quiet(mut v, "none", "Nothing found", t)
+                v.describe(0, STATUS)
+            } else if a.note.is_empty() {
+                quiet(mut v, "searching", "Searching…", t)
+                v.describe(0, STATUS)
             }
             return
         }
@@ -460,7 +467,7 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             let selected = a.inline_open() && a.panel.grid == in_rows().child("resume") && a.screen() is .Page { id } && id == target
             let face = card_face(here || selected, hot, t, mut v)
             v.button_box("open", "${if i.position > 0 { "Resume" } else { "Play" }} ${i.title}", .Fill, .Fill, face, .Play { id: i.id.clone(), from: i.position })
-            hears(a.plays(i), mut v, true)
+            hears(a.plays(i), mut v, .Some(.Continue))
             let inset: f32 = if here || selected { FRAME } else if hot { 2.0 } else { 0.0 }
             wide_picture(a, i, w - 2.0 * inset, h - 2.0 * inset, hot || here, t, mut v)
             if hot || here {
@@ -476,7 +483,7 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             // In a browser `ui` shows it here by itself.
             let here = !a.host.overlays && a.focus == v.scope_id().child("open")
             v.button_box("open", name, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), border: .Some(if here { t.text } else { ui.Color.clear() }), border_w: 2.0, radius: 6.0 }), .Card { id: target, grid: in_rows().child("resume"), index: 0 })
-            carousel_wheel(mut v)
+            carousel_wheel(mut v, .Continue)
             v.col("words", ui.Box { h: .Fill, gap: 3.0, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
                 let (big, small) = (ui.Font.sized(15.0, ui.FACE_SEMIBOLD), ui.Font.sized(13.0, ui.FACE_REGULAR))
                 say(mut v, "title", wrap(mut v, name, big, w - 8.0, 1)[0], ui.Style { color: .Some(t.text), font: lettered(big, name) })

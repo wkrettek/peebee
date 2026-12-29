@@ -183,10 +183,20 @@ fn Panel.seasons(p: Panel, all: Vec<Item>, room: f32) -> Vec<SeasonRow> {
     rows
 }
 
+fn App.season_page(mut a: App, first: u64, start: u64, last: u64) {
+    let _ = a.panel.starts.insert(first, start)
+    let head = a.panel.id().child("season-$first").child("head")
+    let prev = head.child("prev").child("open")
+    let next = head.child("next").child("open")
+    if start == first && a.focus == prev { a.refocus = next }
+    if start == last && a.focus == next { a.refocus = prev }
+}
+
 fn seasons(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let .Some(s) = a.shelf("show/$id") else { return }
     for r in a.panel.seasons(s.items, room) {
         let first = r.first
+        let row = Carousel.Season { first, last: r.last }
         let season = s.items[first].season
         let name = if season.is_empty() { "Episodes" } else { season }
         v.col("season-$first", ui.Box { gap: 8.0 }) { mut v =>
@@ -203,13 +213,14 @@ fn seasons(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
                     let e = s.items[n]
                     v.col(e.id, ui.Box { w: .Fixed(r.width), gap: 5.0 }) { mut v =>
                         v.col("thumbnail", ui.Box { h: .Fixed(r.width * 9.0 / 16.0 + 5.0) }) { mut v =>
-                            still(a, e, r.width, t, mut v)
+                            still(a, e, r.width, t, mut v, .Some(row))
                         }
                         let title = if e.number is .Some(num) { "$num. ${e.title}" } else { e.title.clone() }
                         let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
                         v.stack("title", ui.Box { h: .Fixed(32.0) }) { mut v =>
                             let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.border), radius: 5.0 })
                             v.button_box("open", e.title, .Fill, .Fill, clear, .Show(e.id.clone()))
+                            carousel_wheel(mut v, row)
                             enter_opens(a, v.scope_id().child("open"), .Show(e.id.clone()), mut v)
                             v.col("label", ui.Box { h: .Fill, justify: .Center }) { mut v =>
                                 say(mut v, "name", wrap(mut v, title, font, r.width, 1)[0], ui.Style { font, color: .Some(t.text) })

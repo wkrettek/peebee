@@ -904,6 +904,8 @@ scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
     assert.equal((await api.post(`/Items/${Id}`, { ...original, Overview: plot, People: [{ Name: 'Mira Lane', Type: 'Actor', Role: 'Keeper' }], Genres: ['Mystery'], GenreItems: [{ Name: 'Mystery' }] })).status, 204)
     await home(); await film('Long Drift')
     await app.see('Play', { role: 'button' })
+    await app.click('Long Drift', 'button'); await app.gone('Play')
+    await app.click('Long Drift', 'button'); await app.see('Play', { role: 'button' })
     const more = await app.see('Show more', { role: 'button' })
     assert.ok(more.y > (await app.see('Long Drift', { role: 'heading' })).y)
     await app.click('Show more', 'button'); await app.key('end'); await app.see('Show less', { role: 'button' })
@@ -1695,6 +1697,11 @@ scenario('APP-1112 a smaller quality', async () => {
       // Three choices fit, but two pairs leave none alone on the last row.
       const choices = []
       for (const name of ['Original', '2 Mbps', '1 Mbps', '420 kbps']) choices.push(await app.see(name, { role: 'button' }))
+      await until('focus on current quality', async () => (await focused())?.name === '420 kbps', 3000)
+      await app.key('up')
+      await until('quality above', async () => (await focused())?.name === '2 Mbps', 3000)
+      await app.key('left')
+      await until('first quality', async () => (await focused())?.name === 'Original', 3000)
       const [a, b, c, d] = choices
       assert.ok(a.y === b.y && c.y === d.y && a.y + a.h <= c.y, 'two pairs of rates')
       for (const [l, r] of [[a, b], [c, d]]) assert.ok(l.x >= 0 && l.x + l.w <= r.x && r.x + r.w <= 320, 'both rates within reach')

@@ -587,6 +587,7 @@ test "a picture subtitle that was chosen for a show is drawn, marked as on, and 
         assert body.contains("\"SubtitleStreamIndex\":4,")
         a.hear(.Reply { id: again, status: 200, body: answer.replace("\"SupportsDirectPlay\":true", "\"DefaultSubtitleStreamIndex\":4") })
         assert a.player.started && on_now(a) == "Disc"
+        assert !a.player.can_resize()
         let _ = a.take()
         press(mut a, .Subtitle(.None))
         assert on_now(a) == "" && a.show_tracks("e2").subtitles == "off" && a.likes.subtitles == general
@@ -757,7 +758,7 @@ test "APP-5876 the pointer on a picture in Continue watching is heard once, and 
     assert a.hover is .Some(_)
     // The same button also moves the row sideways.
     w.input_with(mut a, .Wheel { x: 120.0, y, dy: 0.0, dx: 5.0 }, draw, on)
-    assert a.resume_dx == 5.0
+    assert a.swipe_dx == 5.0
     w.input_with(mut a, .Move { x: 1.0, y: 1.0 }, draw, on)
     assert a.hover is .None
     // Somebody saw it to its end elsewhere, so its card goes from under the pointer.

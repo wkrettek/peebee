@@ -95,12 +95,12 @@ fn App.is_hovered(a: App, id: str) -> bool { a.hover is .Some(h) && h.item == id
 struct Plays { item: str, from: i64, readies: bool, hovered: bool }
 fn App.plays(a: App, i: Item) -> Plays { Plays { item: i.id.clone(), from: i.position, readies: a.host.readies, hovered: a.is_hovered(i.id) } }
 /// Hears the pointer on the button that was just drawn. On nothing around it, or that would be a stop for the Tab key too.
-/// Only one thing can hear a button, so with `slides` this also moves "Continue watching" sideways.
-fn hears(p: Plays, mut v: ui.View<Msg>, slides: bool = false) {
+/// Only one thing can hear a button, so a carousel also handles horizontal scrolling here.
+fn hears(p: Plays, mut v: ui.View<Msg>, row: Option<Carousel> = .None) {
     v.on_input({ move e => match e.kind {
         .Move if p.readies && !p.hovered => .Send(Msg.Hover { id: p.item.clone(), from: p.from })
         .Leave if p.hovered => .Send(Msg.Unhover)
-        _ => if slides { slide(e) } else { .Pass }
+        _ => if row is .Some(r) { slide(e, r) } else { .Pass }
     } })
 }
 /// It goes before the films on Home whose starts are still to be kept. They have their turn after it.
