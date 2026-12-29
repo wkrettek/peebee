@@ -1271,7 +1271,7 @@ scenario('APP-5317 films in folders of folders', async () => {
   } finally { await api.del('/Library/VirtualFolders?name=Nested'); rmSync(dir, { recursive: true, force: true }) }
 })
 scenario('APP-5160 a film in two files', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'halves-')), d = join(dir, 'Two Reels (2004)'), names = ['Red Tide (2019)', 'Long Drift (2010)']; let list; mkdirSync(d); names.forEach((n, i) => copyFileSync(join(MEDIA, 'movies', n, `${n}.mp4`), join(d, `Two Reels (2004) CD${i + 1}.mp4`)))
+  const dir = mkdtempSync(join(tmpdir(), 'halves-')), d = join(dir, 'Two Reels (2004)'), names = ['A Green Sea (2005)', 'Long Drift (2010)']; let list; mkdirSync(d); names.forEach((n, i) => copyFileSync(join(MEDIA, 'movies', n, `${n}.mp4`), join(d, `Two Reels (2004) CD${i + 1}.mp4`)))
   try {
     assert.equal((await addLibrary(api, 'Reels', 'movies', dir)).status, 204); const found = async () => (await api.items('recursive=true&searchTerm=Two Reels&includeItemTypes=Movie')).Items; await scan(api, 'the film', async () => (await found()).some(i => i.PartCount === 2 && i.RunTimeTicks > 0))
     const [{ Id }] = await found(), [two] = (await api.get(`/Videos/${Id}/AdditionalParts?userId=${api.userId}`)).json.Items, playing = async id => (await api.get('/Sessions')).json.some(s => s.NowPlayingItem?.Id === id)
