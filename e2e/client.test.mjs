@@ -1406,6 +1406,16 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
     await app.key('k')
     await app.see('Play', { role: 'button' })
     near((await app.see('Down here, too')).y, dialogue.y, 1, 'dialogue after pause')
+    const checkTime = async lower => {
+      const bar = await app.see('Position'), x = bar.x + 7 + (bar.w - 14) * 20.5 / 40, y = bar.y + bar.h / 2
+      await app.pull({ x, y })
+      const time = await app.see('0:20')
+      near(time.x + time.w / 2, x, 2, 'time follows the pointer')
+      assert.ok(time.y >= lower.y + lower.h && time.y + time.h < y && y - time.y < 48)
+      near((await app.see('Down here, too')).y, lower.y, 1, 'hover leaves dialogue in place')
+      await app.pull({ x, y: 50 })
+    }
+    await checkTime(dialogue)
     await app.click('Subtitles', 'button')
     const smaller = await app.see('Smaller subtitles', { role: 'button' }), off = await app.see('Off', { role: 'button' })
     const cc = await app.see('Subtitles', { role: 'button' })
@@ -1422,6 +1432,7 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
       await app.gone('Smaller subtitles')
       const lower = await app.see('Down here, too')
       assert.ok(lower.y + lower.h <= (await app.see('Position')).y)
+      await checkTime(lower)
       const paused = await app.position()
       await app.key('k')
       await app.key('right')
