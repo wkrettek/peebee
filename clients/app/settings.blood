@@ -88,7 +88,7 @@ fn App.prefer(mut a: App, move p: Preference) {
         .Skip(seconds) => a.likes.skip = seconds
         .NextCard(style) => a.likes.next_card = move style
     }
-    a.preference = .None
+    if std.mem.take(mut a.preference).is_some() { a.come_back() }
     a.keep_likes()
 }
 

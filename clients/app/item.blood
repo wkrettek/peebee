@@ -69,12 +69,16 @@ fn Item.to_lose(i: Item, deed: str) -> Option<Lost> {
 fn App.undo(mut a: App) {
     let .Some(l) = std.mem.take(mut a.lost) else { return }
     a.changes.retain { c => c.id != l.id || c.what != .Played }
+    a.restore_place(l)
+    a.returning = .Some(l)
+    a.give_back()
+}
+
+fn App.restore_place(mut a: App, l: Lost) {
     for s in mut a.shelves { for i in mut s.items { if i.id == l.id {
         i.played = l.played
         i.position = l.position
     } } }
-    a.returning = .Some(l)
-    a.give_back()
 }
 
 /// Whether the server still has to hear, or to answer, something that the person did.
@@ -401,6 +405,7 @@ fn App.look_for(mut a: App, term: str, episodes: bool) {
 /// Show titles as soon as they arrive. A matching series already contains its episodes.
 fn App.found(mut a: App, term: str, episodes: bool, move items: Vec<Item>, asked: u64) {
     if !episodes {
+        items.sort_by { x, y => (y.kind == "Series").cmp(x.kind == "Series") }
         a.episodes_for = term.clone()
         a.found_for = if items.is_empty() { "" } else { term.clone() }
         if !items.is_empty() { a.stock("found", move items, asked) }
@@ -468,9 +473,10 @@ fn App.marked(mut a: App, id: str, what: Flag, sent: bool, v: std.json.Value) {
 /// The server wouldn't make a change, so the screen shows what it was before.
 fn App.refused(mut a: App, id: str, what: Flag, to: bool) {
     let unsure = a.changes.any({ c => c.id == id && c.what == what && c.unsure }) || a.expects(.Shelf { key: "page/$id" })
-    // So nothing was lost either.
-    if what == .Played { a.lost = .None }
     a.changes.retain { c => c.id != id || c.what != what }
-    a.set_flag(id, what, !to)
+    if what == .Played && a.lost is .Some(l) && l.id == id {
+        a.restore_place(l)
+        a.lost = .None
+    } else { a.set_flag(id, what, !to) }
     if unsure { a.enter() }
 }

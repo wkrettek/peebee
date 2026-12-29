@@ -182,9 +182,9 @@ fn App.got_lists(mut a: App, v: std.json.Value) {
 
 /// Whether the film is in `list`. While a change is on its way, that is newer.
 fn App.learn(mut a: App, list: str, has: bool) {
-    if a.changes_list(list) { return }
+    let now = a.pending_move(list) ?? has
     for c in mut a.choice { if c.id == list {
-        c.has = has
+        c.has = now
         c.known = true
     } }
 }
@@ -197,12 +197,17 @@ fn App.got_collected(mut a: App, sets: Vec<Item>) {
     for c in a.choice { if c.kind is .Collection { all.push(c.id.clone()) } }
     for list in all { a.learn(list, sets.any({ s => s.id == list })) }
 }
-fn App.changes_list(a: App, list: str) -> bool { a.expects(.Moved { list: list.clone(), to: true }) || a.expects(.Moved { list: list.clone(), to: false }) }
+fn App.pending_move(a: App, list: str) -> Option<bool> {
+    for to in [true, false] {
+        if a.expects(.Moved { list: list.clone(), film: a.sorting.clone(), to }) { return .Some(to) }
+    }
+    .None
+}
 
 /// Shows the change at once, and undoes it if the server refuses. A second press waits for the first.
 fn App.put_in(mut a: App, list: str) {
     let at = a.choice.find_index({ c => c.id == list }) ?? return
-    if !(a.screen() is .InLists { .. }) || a.changes_list(list) { return }
+    if !(a.screen() is .InLists { .. }) || a.pending_move(list) is .Some(_) { return }
     let to = !a.choice[at].has
     a.choice[at].has = to
     a.note = ""
@@ -211,10 +216,18 @@ fn App.put_in(mut a: App, list: str) {
     a.held.retain { w => !(w.want is .Collected) && w.want != .Inside { list: list.clone() } }
     let film = a.sorting.clone()
     let path = if a.choice[at].kind is .Collection { "/Collections/$list/Items?ids=$film" } else if to { "/Playlists/$list/Items?ids=$film&userId=${a.me.user}" } else { "/Playlists/$list/Items?entryIds=$film" }
-    a.ask(.Moved { list: list.clone(), to }, if to { "POST" } else { "DELETE" }, path, "")
+    a.ask(.Moved { list: list.clone(), film, to }, if to { "POST" } else { "DELETE" }, path, "")
 }
 fn App.moved_in(mut a: App, list: str, to: bool, status: u64) {
-    if status >= 200 && status <= 299 { return }
+    if status >= 200 && status <= 299 {
+        // A listing requested on the way back may still describe the list before the change.
+        let inside = Want.Inside { list: list.clone() }
+        if a.expects(inside) { a.ask(move inside, "GET", "/Playlists/$list", "") }
+        if a.expects(.Collected) && a.choice.any({ c => c.id == list && c.kind is .Collection }) {
+            a.ask(.Collected, "GET", "/Items/${a.sorting}/Collections?userId=${a.me.user}", "")
+        }
+        return
+    }
     for c in mut a.choice { if c.id == list { c.has = !to } }
     a.note = if status == 0 { "Can't reach the server, so that wasn't saved" } else if status == 403 { "You can't change this list" } else { "That wasn't saved. The server answered with an error ($status)" }
 }
