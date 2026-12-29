@@ -27,8 +27,8 @@ function share(register, usual, seconds, late = {}) {
 export const suite = share(runSuite, 2, {
   'noticing changes': 33, transcoding: 14, 'changing the files': 18, updating: 11
 })
-export const player = share(runTest, 6, {
-  5870: 29, 5871: 23, 5876: 18, 3497: 18, 5875: 17, 3493: 15, 4730: 15, 34950: 12, 34956: 11, 34957: 11
+export const player = share(runTest, 5, {
+  5870: 29, 5871: 23, 5875: 19, 3497: 18, 4730: 15, 34950: 12, 34956: 12, 34957: 11, 34953: 10, 5876: 9, 3493: 8, 5873: 8
 }, { 3230: 39, 3518: 28 })
 const common = { 2861: 47, 5160: 22, 1110: 43, 1112: 32, 790: 24, 1116: 20, 1229: 17, 2020: 16, 1224: 14 }
 // Other native clients probe these ports on startup. Only one runs on the first machine.
