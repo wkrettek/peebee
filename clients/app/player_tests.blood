@@ -158,13 +158,33 @@ test "brief frame delays and songs do not trigger video conversion" {
     assert a.player.started && a.player.at == 237.0 && !a.player.encoded
 }
 
+test "APP-1990 playback recovers at the same position after a connection loss" {
+    for status in [0u64, 502, 503, 504] {
+        let a = signed_in()
+        let _ = a.take()
+        press(mut a, .Play { id: "f1", from: ticks(42.0) })
+        let (id, _, path, _, sent) = request(mut a)
+        a.hear(.Reply { id, status, body: "" })
+        assert a.reconnecting() && screen_of(a).contains("status Reconnecting…")
+        assert a.take().any({ d => d is .Wake { id: wake, after } && wake == WAKE_BACK && after >= 1000 && after < 1500 })
+        a.hear(.Awake { id: WAKE_BACK })
+        let (probe, _, url, auth, _) = request(mut a)
+        assert url.ends_with(ABOUT) && auth.is_empty()
+        a.hear(.Reply { id: probe, status: 200, body: info("aa", "den") })
+        let (again, method, next, _, body) = request(mut a)
+        assert again != id && method == "POST" && next == path && body == sent && body.contains("420000000")
+        a.hear(.Reply { id: again, status: 200, body: FILE })
+        assert a.player.started && !a.reconnecting()
+    }
+}
+
 test "a film that failed can be tried again, from where it was" {
     let a = watching(5.0, FILE)
     a.hear(.Media { now: .Playing, at: 42.0 })
     a.hear(.Media { now: .Failed, at: 0.0 })
     a.hear(.Media { now: .Failed, at: 0.0 })
     let _ = a.take()
-    for w in a.waiting.clone() { if w.want is .Stream { a.hear(.Reply { id: w.id, status: 502, body: "" }) } }
+    for w in a.waiting.clone() { if w.want is .Stream { a.hear(.Reply { id: w.id, status: 500, body: "" }) } }
     assert a.player.failed
     heard(mut a)
     press(mut a, .PlayAgain)

@@ -1067,6 +1067,14 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         _ => {}
     } }
     let fine = status >= 200 && status <= 299
+    if w.want is .Stream && !a.awaiting_video() && (status == 0 || status >= 502 && status <= 504) {
+        if a.own_file(a.player.item) is .Some(_) { return a.start_alone() }
+        if !a.player.started { a.player.waiting = true }
+        a.note = "Can't reach the server"
+        a.failed.push(w)
+        a.away = true
+        return
+    }
     if w.want is .Stream && a.player.change.is_some() && status != 401 && status != 0 {
         return if fine { a.stage(body) } else { a.staged(false, "server returned HTTP $status") }
     }

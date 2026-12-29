@@ -247,13 +247,14 @@ pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let plain = ui.Font.sized(14.0, ui.FACE_REGULAR)
     let ink = if a.note.ends_with("…") { t.muted } else { t.accent }
     let room = std.num.max(v.width() - 2.0 * EDGE, 120.0)
-    let retry_w = if a.failed.is_empty() { 0.0 } else { button_width(mut v, "Try again") + 12.0 }
+    let retry = !a.failed.is_empty() && !a.reconnecting()
+    let retry_w = if retry { button_width(mut v, "Try again") + 12.0 } else { 0.0 }
     if width(mut v, a.note, plain) + retry_w <= room {
         v.row("note", ui.Box { gap: 12.0, align: .Center }) { mut v =>
             // Something that is still going on isn't a fault.
             say(mut v, "words", a.note, ui.Style { color: .Some(ink) })
             v.describe(0, ALERT)
-            if !a.failed.is_empty() { main_button(mut v, "again", "Try again", .Retry) }
+            if retry { main_button(mut v, "again", "Try again", .Retry) }
         }
     } else {
         let wrapped = wrap(mut v, a.note, plain, room, 4)
@@ -264,7 +265,7 @@ pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 say(mut v, "line-$n", wrapped[n], ui.Style { font: plain, color: .Some(ink) })
                 v.decorative()
             }
-            if !a.failed.is_empty() { main_button(mut v, "again", "Try again", .Retry) }
+            if retry { main_button(mut v, "again", "Try again", .Retry) }
         }
     }
 }
