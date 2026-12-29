@@ -1284,7 +1284,8 @@ scenario('APP-5160 a film in two files', async () => {
     let label; await until('its place', async () => { for (let n = 30; n < 45; n++) if (await app.find(label = `Resume part 2 from 0:${n}`)) return true }, 5000); assert.equal(await app.find('Play part 2'), undefined)
     await app.click(label, 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await until('it to go on there', async () => (await app.position()) >= 30, 5000); await until('the server to know', () => playing(two.Id), 5000)
     // In a list too, where nobody opened its page.
-    list = (await api.post('/Playlists', { Name: 'Evening', Ids: [Id], UserId: api.userId })).json.Id; for (let i = 0; i < 3; i++) await app.click('Back', 'button')
+    list = (await api.post('/Playlists', { Name: 'Evening', Ids: [Id], UserId: api.userId })).json.Id
+    await app.click('Back', 'button'); await app.see('Two Reels', { role: 'heading' }); await app.click('Home', 'button'); await app.see('Home', { role: 'heading' })
     await library('Playlists'); await app.click('Evening', 'button'); await app.click('Play all', 'button'); await until('the first part', () => playing(Id), 20000); await until('the second part again', () => playing(two.Id), 30000)
   } finally { if (list) await api.del(`/Items/${list}`); await api.del('/Library/VirtualFolders?name=Reels'); rmSync(dir, { recursive: true, force: true }) }
 })
