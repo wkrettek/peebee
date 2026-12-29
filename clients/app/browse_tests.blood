@@ -123,7 +123,7 @@ test "APP-10 Continue watching moves by points and keeps its stills while scroll
 }
 
 test "APP-56 rotating an iPad keeps the open Home card and its actions visible" {
-    for (row, pick, refresh) in [("resume", 3u64, false), ("resume", 3, true), ("latest", 12, false)] {
+    for (row, pick, refresh) in [("resume", 3u64, false), ("resume", 3, true), ("latest", 12, false), ("latest", 12, true)] {
         let a = at_home()
         a.host.overlays = true
         a.host.under = true
@@ -147,8 +147,9 @@ test "APP-56 rotating an iPad keeps the open Home card and its actions visible" 
         let portrait = ui.Scene.open<Msg>(256, 834.0, 1210.0)
         for n in 6..10 { frame(mut a, mut portrait, n, []) }
         let visible = seen(portrait)
-        assert visible.any({ b => b.role == "button" && b.name == "Film $pick" && b.y + b.h <= 1210.0 })
-        assert visible.any({ b => b.name == "Favourite" && b.y + b.h <= 1210.0 })
+        assert !a.more_latest
+        assert visible.any({ b => b.role == "button" && b.name == "Film $pick" && b.y >= 0.0 && b.y + b.h <= 1210.0 })
+        assert visible.any({ b => b.name == "Favourite" && b.y >= 0.0 && b.y + b.h <= 1210.0 })
     }
 }
 

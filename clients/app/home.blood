@@ -141,16 +141,27 @@ fn Item.resume_target(i: Item) -> str {
     if is_id(i.show) && !i.series.is_empty() { i.show.clone() } else { i.id.clone() }
 }
 
-/// A progress refresh can move the open title, even while the player covers its details.
-fn App.fit_resume(mut a: App, across: u64) {
-    if !a.host.ios() || a.panel.depth == 0 || a.panel.depth >= a.screens.len() || a.panel.grid != in_rows().child("resume") { return }
+/// A refresh can move the open title, even while the player covers its details.
+fn App.fit_home_row(mut a: App, across: u64, wide: u64) {
+    if a.panel.depth == 0 || a.panel.depth >= a.screens.len() { return }
     let .Page { id } = a.screens[a.panel.depth] else { return }
-    let row = a.going_on()
-    let selected = a.resume_start(row.len(), a.wide) + a.panel.index
-    if selected >= row.len() || row[selected].resume_target() != id {
-        selected = row.find_index({ i => i.resume_target() == id }) ?? return
+    if a.panel.grid == in_rows().child("latest").child("cards") {
+        if !a.host.ios() {
+            if a.panel.index >= across { a.more_latest = true }
+            return
+        }
+        let .Some(s) = a.shelf("latest") else { return }
+        let selected = s.items.find_index({ i => i.id == id }) ?? return
+        if a.more_latest { a.panel.index = selected; return }
+        a.recent_from = a.panel.fit_row(selected, a.recent_start(s.items.len(), across), across)
+    } else if a.host.ios() && a.panel.grid == in_rows().child("resume") {
+        let row = a.going_on()
+        let selected = a.resume_start(row.len(), a.wide) + a.panel.index
+        if selected >= row.len() || row[selected].resume_target() != id {
+            selected = row.find_index({ i => i.resume_target() == id }) ?? return
+        }
+        a.resume_from = a.panel.fit_row(selected, a.resume_start(row.len(), wide), wide)
     }
-    a.resume_from = a.panel.fit_row(selected, a.resume_start(row.len(), across), across)
 }
 
 fn App.resume_end(a: App, count: u64, across: u64) -> u64 {

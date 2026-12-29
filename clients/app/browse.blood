@@ -97,14 +97,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let listed = a.in_list
     let grid = poster_grid(scene.vp().w)
     let wide = wide_across(scene.vp().w).0
-    if a.panel.depth > 0 && grid.columns != a.across && !a.more_latest && a.panel.grid == in_rows().child("latest").child("cards") {
-        if a.host.ios() && a.shelf("latest") is .Some(s) {
-            let count = s.items.len()
-            let selected = a.recent_start(count, a.across) + a.panel.index
-            a.recent_from = a.panel.fit_row(selected, a.recent_start(count, grid.columns), grid.columns)
-        } else if a.panel.index >= grid.columns { a.more_latest = true }
-    }
-    if wide != a.wide { a.fit_resume(wide) }
+    if grid.columns != a.across || wide != a.wide { a.fit_home_row(grid.columns, wide) }
     let changed = grid.columns != a.across || grid.w != a.card_w || wide != a.wide
     if a.focus != was || changed {
         a.across = grid.columns
