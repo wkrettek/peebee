@@ -59,8 +59,8 @@ pub enum Do {
     /// about `at`. Get as far with it as can be without showing or playing anything, and say nothing of it. After
     /// [[Do.Unready]] it won't come. Only for hosts that said they want to know. With `keep` its start stays on the disk, so
     /// that a later start needs no server. Say [[Event.Laid]] when that is done, or can't be.
-    /// With `hls` the server would have to convert the film: get the list of its pieces, and none of them.
-    Ready { url: str, at: f64, sound: i64, keep: bool = false, hls: bool = false }
+    /// With `hls`, get only the playlist unless the server explicitly permits preloading.
+    Ready { url: str, at: f64, sound: i64, keep: bool = false, hls: bool = false, tag: str = "", size: i64 = 0, container: str = "" }
     Unready
     /// Of all that [[Do.Ready]] kept on the disk, only the starts of these may stay.
     Only { urls: Vec<str> }
@@ -90,6 +90,8 @@ pub enum Do {
     Stop
     /// Fill the screen with the window, or stop that. Only for hosts that said they can.
     FullScreen { on: bool }
+    NativePlayer
+    Caption { line: str }
     /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
     /// Crop to this shape and size at most. A preview sheet has zero bounds and stays whole.
     Picture { url: str, width: u64, height: u64, behind: bool = false }
@@ -306,7 +308,7 @@ pub enum Msg {
     Pass(ui.FieldChange)
     SignIn
     SignOut, ConfirmSignOut
-    EditPreference(Preference), Prefer(Preference), Autoplay
+    EditPreference(Preference), Prefer(Preference), Autoplay, PeebeePlayer
     SwitchServer, AddServer, PickServer(str), RemoveServer(str), ConfirmServer(str)
     EditPassword, SavePassword
     CurrentPassword(ui.FieldChange), NewPassword(ui.FieldChange), RepeatPassword(ui.FieldChange)
@@ -432,6 +434,7 @@ pub enum Msg {
     /// The pointer came to something that plays this from there, or has left it.
     Hover { id: str, from: i64 }, Unhover
     FullScreen
+    NativePlayer
 }
 
 pub struct App {
@@ -851,7 +854,12 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.how = []
     a.laid.clear()
     a.laying = ""
+    a.laying_at = 0
     a.usual = Usual {}
+    if a.host.overlays && a.host.under && a.host.readies {
+        if !a.ready.is_empty() { a.drop_following() }
+        a.todo.push(.Only { urls: [] })
+    }
     if a.player.open { a.todo.push(.Stop) }
     a.fill_screen(false)
     a.player = Player {}
@@ -1038,6 +1046,9 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     // It plays from this device, and goes on without the server, or starts without it.
     if status == 0 && w.want is .Stream && a.own_file(a.player.item) is .Some(_) { return a.start_alone() }
+    if status == 0 && w.want is .Stream && !a.player.started && a.host.overlays && a.host.under {
+        return a.cannot_play()
+    }
     // Then the film only starts a little later.
     if w.want is .Readied { .. } && status != 200 && status != 401 {
         // Without a line all the others would fail too.
@@ -1156,6 +1167,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     if w.want is .Added { return a.library_added() }
     let pack_smaller = if w.want is .PacksSmaller { id: item } { item.clone() } else { "" }
+    let stream = w.want is .Stream
     let pack_how = if w.want is .PacksHow { id: item } { item.clone() } else { "" }
     try {
         let v = std.json.Value.parse(body)?
@@ -1251,6 +1263,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         std.json.Bad { .. } | std.NotFound { .. } => {
             if !pack_smaller.is_empty() && a.carrying == pack_smaller { a.carrying = "" }
             if !pack_how.is_empty() { a.leave_behind(pack_how) }
+            if stream && !a.player.started { return a.cannot_play() }
             a.note = "Unexpected server response"
         }
     }
@@ -1413,6 +1426,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if !a.focus.is_none() { a.refocus = a.list().child("in").child("option-0").child("open") }
         }
         .Prefer(p) => a.prefer(move p)
+        .PeebeePlayer => {
+            a.likes.peebee_player = !a.likes.peebee_player
+            a.keep_likes()
+        }
         .Autoplay => {
             a.likes.autoplay = !a.likes.autoplay
             a.keep_likes()
@@ -1608,6 +1625,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Unhover => a.unhover()
         .FullScreen => a.fill_screen(!a.full)
+        .NativePlayer => if a.system_player() {
+            a.player.system_controls = true
+            a.todo.push(.NativePlayer)
+        }
     }
     if !a.refocus.is_none() { cmds.focus(a.refocus) }
     if a.inline_open() && opening {

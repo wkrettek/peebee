@@ -51,12 +51,13 @@ targets:
       - sdk: CoreText.framework
       - sdk: CoreGraphics.framework
       - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
       - sdk: VideoToolbox.framework
       - sdk: Security.framework
   PeebeeTests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [ tests ]
+    sources: [ tests, host/VideoRanges.swift ]
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: org.peebee.tests, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.0", ARCHS: arm64 } }
     dependencies: [ { target: Peebee } ]
 schemes:

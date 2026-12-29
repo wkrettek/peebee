@@ -219,6 +219,10 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
                 a.trust()
             } else {
                 a.note = if a.stranger { "Server identity changed" } else { "Can't reach the server" }
+                if a.host.overlays && a.host.under && a.player.open && !a.player.started && a.held.any({ w => w.want is .Stream }) {
+                    a.held.retain { w => !(w.want is .Stream) }
+                    if a.own_file(a.player.item) is .Some(_) { a.start_alone() } else { a.cannot_play() }
+                }
                 if a.held.get_cloned(0) is .Some(w) { a.failed.push(w) }
                 a.away = true
             }

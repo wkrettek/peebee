@@ -8,13 +8,13 @@ const REMEMBERED: u64 = 40
 const LAID: u64 = 12
 
 /// How the server said that a film would be played here: its first source, and the sound it was asked for, or -1.
-struct Known { item: str, sound: i64, most: i64, source: str, url: str }
+struct Known { item: str, sound: i64, most: i64, at: i64, tag: str, source: str, url: str }
 
 /// A film can be played as it is. `source` is what the server said about it.
-fn App.remember_how(mut a: App, item: str, source: view std.json.Value) {
+fn App.remember_how(mut a: App, item: str, source: view std.json.Value, at: i64 = 0) {
     a.how.retain { k => k.item != item }
     if a.how.len() >= REMEMBERED { let _ = try a.how.remove(0) }
-    a.how.push(Known { item: item.clone(), sound: if a.usual.item == item { a.usual.sound } else { -1 }, most: a.likes.quality, source: std.json.encode<std.json.Value>(source.to_owned()), url: a.file_of(item, text(source, "Id")) })
+    a.how.push(Known { item: item.clone(), sound: if a.usual.item == item { a.usual.sound } else { -1 }, most: a.likes.quality, at, tag: text(source, "ETag"), source: std.json.encode<std.json.Value>(source.to_owned()), url: a.file_of(item, text(source, "Id")) })
 }
 
 /// Plays the film that was just opened by what is known of it. Whether that was enough.
@@ -71,7 +71,7 @@ fn App.lay_next(mut a: App) {
 }
 
 fn App.cancel_probes(mut a: App) {
-    a.waiting.retain { w => !(w.want is .Readied { .. }) }
+    a.waiting.retain { w => w.id == a.player.joining || !(w.want is .Readied { .. }) }
     a.held.retain { w => !(w.want is .Readied { .. }) }
 }
 fn App.forget_preparation(mut a: App) {
@@ -83,12 +83,12 @@ fn App.forget_preparation(mut a: App) {
     if !a.ready.is_empty() { a.drop_following() }
 }
 
-/// On a phone only the first Continue Watching title gets a playlist.
+/// On a phone only the first Continue Watching title is buffered.
 fn App.lay_first(mut a: App) {
     if a.expects(.Shelf { key: "resume" }) && a.shelf("resume") is .None { return }
     let all = a.going_on()
     if !all.is_empty() && a.laying == all[0].id && a.laying_at == all[0].position {
-        if a.prepared is .Some(p) && p.item == a.laying && p.quality == a.likes.quality { return }
+        if a.ready_for(a.laying, a.laying_at) { return }
         if a.expects(.Readied { id: a.laying.clone(), quality: a.likes.quality, at: a.laying_at }) { return }
     }
     if !a.ready.is_empty() {

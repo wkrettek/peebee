@@ -55,7 +55,7 @@ pub fn app_hear(handle: u64, data: [u8]) -> bool { std.hot.try_with_box_mut<Stat
 
 /// Readies what the app wants done, as a JSON list, and gives its length. Empty lists give 0.
 @export("app_todo")
-pub fn app_todo(handle: u64) -> u32 { std.hot.try_with_box_mut<State, u32>(handle, { mut s => s.app.todo_json(mut s.out) }) ?? 0 }
+pub fn app_todo(handle: u64) -> u32 { std.hot.try_with_box_mut<State, u32>(handle, { mut s => peebee.app.todo_json(s.app.take(), mut s.out) }) ?? 0 }
 
 /// Readies what is on the screen, as a JSON list, and gives its length.
 @export("app_seen")

@@ -12,6 +12,7 @@ final class Host {
     private var embedded: [NSLayoutConstraint] = []
     private var edgeToEdge: [NSLayoutConstraint] = []
     private let film = Film()
+    private let system = SystemPlayer()
     private var waking = false
     private lazy var web: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -30,7 +31,13 @@ final class Host {
             // A touch brings the player's controls back.
             if kind == UInt32(PEEBEE_TOUCHED), !Host.shared.film.isHidden { Host.shared.hear("Touched") }
         }
-        film.hear = { [weak self] in self?.hear($0) }
+        film.hear = { [weak self] event in
+            if let media = (event as? [String: Any])?["Media"] as? [String: Any],
+               media["now"] as? String == "Ended" {
+                self?.system.close()
+            }
+            self?.hear(event)
+        }
         page.loadViewIfNeeded()
         let surface = page.view.subviews[0]
         self.surface = surface
@@ -47,7 +54,15 @@ final class Host {
         film.frame = page.view.bounds
         film.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         page.view.insertSubview(film, belowSubview: surface)
-        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.closing() }
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            if let self, !self.system.inPicture { self.closing() }
+        }
+    }
+
+    func returned() {
+        guard system.controller != nil, !system.inPicture else { return }
+        system.close()
+        hear(["Remote": ["press": "Stop"]])
     }
 
     // MARK: Talking to the app
@@ -90,17 +105,23 @@ final class Host {
         waking = true
         DispatchQueue.main.async { [self] in
             waking = false
-            surface?.perform(Selector(("tick:")), with: nil)
+            // The Blood surface is suspended while AVKit covers it, including in PiP.
+            if system.controller != nil || surface?.window == nil || UIApplication.shared.applicationState != .active { jobs() }
+            else { surface?.perform(Selector(("tick:")), with: nil) }
         }
     }
 
     private func stepped() {
+        jobs()
+        showFilm(app_showing(handle))
+        typing()
+    }
+
+    private func jobs() {
         for job in take(app_todo) {
             // One of the app's `Do`: {"Fetch":{...}}, or only its name if it carries nothing.
             if let name = job as? String { run(name, [:]) } else if let (name, data) = (job as? [String: Any])?.first { run(name, data as? [String: Any] ?? [:]) }
         }
-        showFilm(app_showing(handle))
-        typing()
     }
 
     /// Blood draws the boxes, and the text goes through one hidden `UITextField`. iOS has to know which
@@ -145,18 +166,30 @@ final class Host {
         case "Keep": Keep.keep(d["text"] as? String ?? "")
         case "Picture": picture(url, width: d["width"] as? Int ?? 0, height: d["height"] as? Int ?? 0)
         case "Drop": if let id = d["id"] as? UInt32 { ui_metal_release_image(peebee_renderer(surface), id) }
-        case "Ready": film.prepare(url, at: at, hls: d["hls"] as? Bool ?? false)
-        case "Unready": film.unprepare()
+        case "Ready":
+            film.prepare(url, at: at, hls: d["hls"] as? Bool ?? false, tag: d["tag"] as? String ?? "",
+                         size: d["size"] as? Int64 ?? 0, container: d["container"] as? String ?? "")
+            if film.isHidden { system.prepare(film.player) }
+        case "Only": VideoRanges.clear()
+        case "Unready": system.unprepare(); film.unprepare()
         case "Stage": film.stage(url)
         case "Unstage": film.unstage()
-        case "Play": film.play(url, at: at, going: d["going"] as? Bool ?? true)
+        case "Play":
+            let background = UIApplication.shared.applicationState == .background && !system.inPicture
+            film.play(url, at: at, going: !background && (d["going"] as? Bool ?? true))
+        case "NativePlayer":
+            if let page, UIApplication.shared.applicationState != .background { system.show(from: page, film: film) }
+        case "Caption": system.caption(d["line"] as? String ?? "")
         case "FullScreen": page?.setFullScreen(d["on"] as? Bool ?? false)
         case "Speed": film.setSpeed(d["rate"] as? Float ?? 1)
         case "Pause": film.pause()
         case "Resume": film.resume()
         case "Seek": film.seek(to: at)
         case "Alert": film.alert(at: at)
-        case "Stop": film.stop()
+        case "Stop":
+            system.close()
+            system.caption("")
+            film.stop()
         default: assertionFailure("the app asked for \(name), which this host doesn't know")
         }
     }

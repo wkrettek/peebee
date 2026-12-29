@@ -280,3 +280,38 @@ test "when restoring, connection failures get a grace period" {
     a.hear(.Awake { id: WAKE_START })
     assert screen_of(a).contains("button Try again")
 }
+
+test "APP-28 iOS can retry after the saved server disappears during playback" {
+    let a = watching(42.0, STREAM)
+    a.host.overlays = true
+    a.host.under = true
+    a.host.server = ""
+    a.me.id = "aa"
+    a.known = true
+    let _ = a.take()
+    a.hear(.Media { now: .Playing, at: 45.0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 0, body: "" })
+    assert !a.known
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    assert a.held.any({ w => w.want is .Stream })
+    answer(mut a, [])
+    answer(mut a, [])
+    assert a.player.failed && a.take().any({ d => d is .Stop })
+    assert !a.expects(.Stream) && !a.failed.any({ w => w.want is .Stream })
+    press(mut a, .PlayAgain)
+    answer(mut a, [("http://s", "aa", "den")])
+    let streams = a.waiting.filter({ w => w.want is .Stream })
+    assert streams.len() == 1 && streams[0].body.contains("\"StartTimeTicks\":450000000")
+}
+
+test "APP-28 an invalid metadata update leaves cached playback running" {
+    let a = watching(42.0, FILE)
+    a.host.overlays = true
+    a.host.under = true
+    let _ = a.take()
+    a.ask(.Stream, "POST", "/Items/f1/PlaybackInfo", "")
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: "{" })
+    assert a.player.started && !a.player.failed && !a.take().any({ d => d is .Stop })
+}

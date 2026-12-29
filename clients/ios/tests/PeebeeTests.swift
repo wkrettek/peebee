@@ -145,6 +145,24 @@ final class PeebeeTests: XCTestCase {
         picture("4 film")
 
         tap("Play")
+        // APP-20: Close returns to the film page.
+        let system = app.otherElements["PeebeeSystemPlayer"].firstMatch
+        XCTAssertTrue(system.waitForExistence(timeout: 30))
+        picture("5 system player")
+        let close = app.buttons.matching(NSPredicate(format: "label IN {'Close', 'Done'}")).firstMatch
+        close.tap()
+        see("Favourite", 5)
+        tap("Back")
+        tap("Back")
+
+        // Peebee controls are an explicit choice, including after a relaunch.
+        tap("Settings")
+        if !thing("Use Peebee player").isHittable { app.swipeUp() }
+        tap("Use Peebee player")
+        tap("Back")
+        tap("Movies")
+        tap("Long Drift")
+        tap("Play")
         see("Pause", 30)
         try checkSigns()
         // Pause is already visible. A second wait can outlast the controls.
@@ -169,10 +187,16 @@ final class PeebeeTests: XCTestCase {
 
         // A clock can advance without a picture. Check the pixels after a fresh resume.
         tap("Position")
-        tap("Back")
+        tap("iOS player")
+        XCTAssertTrue(system.waitForExistence(timeout: 5))
+        see("Play")
+        close.tap()
         let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from'")).firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 10))
         resume.tap()
+        see("Pause", 30)
+        tap("iOS player")
+        XCTAssertTrue(system.waitForExistence(timeout: 30))
         see("Pause", 30)
         sleep(4)
         let shot = XCUIScreen.main.screenshot()
@@ -196,5 +220,34 @@ final class PeebeeTests: XCTestCase {
         app.launch()
         see("Movies", 20)
         picture("6 started again")
+
+        // APP-4730: reload a direct file from disk after losing the media connection.
+        tap("Movies")
+        tap("A Green Sea")
+        see("Play")
+        let hold = try XCTUnwrap(URL(string: try XCTUnwrap(env["PEEBEE_HOLD"])))
+        let held = expectation(description: "server holds media requests")
+        URLSession.shared.dataTask(with: hold) { data, _, _ in
+            XCTAssertEqual(data, Data("held".utf8))
+            held.fulfill()
+        }.resume()
+        wait(for: [held], timeout: 12)
+        app.terminate()
+        app.launch()
+        tap("Movies")
+        tap("A Green Sea")
+        tap("Play")
+        see("Pause", 5)
+        let cached = XCUIScreen.main.screenshot()
+        picture("7 cached", cached)
+        let screen = try XCTUnwrap(cached.image.cgImage)
+        let center = try XCTUnwrap(screen.cropping(to: CGRect(x: screen.width / 2, y: screen.height / 2, width: 1, height: 1)))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        try pixel.withUnsafeMutableBytes { bytes in
+            let c = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.draw(center, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        XCTAssertTrue(pixel[1] > 80 && pixel[0] < 50 && pixel[2] < 50, "Expected green video, got \(pixel)")
     }
 }

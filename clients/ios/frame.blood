@@ -7,6 +7,7 @@ struct State {
     surface: ui.ios.Surface<peebee.app.Msg>
     /// Text waiting for the host to copy it out.
     out: str = ""
+    caption: str = ""
 }
 
 /// The most a box may hold, in bytes.
@@ -92,7 +93,16 @@ pub fn hear(handle: u64, data: [u8]) -> bool { std.hot.try_with_box_mut<State, b
 
 /// Readies what the app wants done, as a JSON list, and gives its length. Empty lists give 0.
 @export("app_todo")
-pub fn todo(handle: u64) -> u32 { std.hot.try_with_box_mut<State, u32>(handle, { mut s => s.app.todo_json(mut s.out) }) ?? 0 }
+pub fn todo(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let all = s.app.take()
+    if s.caption != s.app.player.line {
+        s.caption = s.app.player.line.clone()
+        all.push(.Caption { line: s.caption.clone() })
+    }
+    peebee.app.todo_json(all, mut s.out)
+}
 
 @export("app_showing")
 pub fn showing(handle: u64) -> bool {

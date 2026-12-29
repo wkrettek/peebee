@@ -43,7 +43,7 @@ fn wishes(mut a: App) -> Vec<str> {
             .Keep { text } => out.push("keep $text")
             .FullScreen { on } => out.push("full $on")
             .Sound { stream } => out.push("sound $stream")
-            .Stage { .. } | .Unstage | .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
+            .Stage { .. } | .Unstage | .NativePlayer | .Caption { .. } | .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
         }
     }
     out
@@ -94,6 +94,19 @@ test "APP-60 a failed iPhone stream retries once without copying video or audio"
     let _ = a.take()
     a.hear(.Media { now: .Failed, at: 0.0 })
     assert a.player.failed && !a.expects(.Stream)
+}
+
+test "APP-28 losing the server on iOS recovery exposes retry at the current position" {
+    let a = watching(42.0, STREAM)
+    a.host.overlays = true
+    a.host.under = true
+    let _ = a.take()
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 0, body: "" })
+    assert a.player.failed && a.take().any({ d => d is .Stop })
+    press(mut a, .PlayAgain)
+    assert request(mut a).4.contains("\"StartTimeTicks\":420000000")
 }
 
 test "an advancing clock without a picture retries once with decoded video at the resume position" {
@@ -715,19 +728,52 @@ test "APP-4730 iOS prepares only the first Continue Watching title and resumes i
         let (id, _, url, _, body) = request(mut a)
         assert url.contains("/f1/PlaybackInfo") && body.contains("\"EnableTranscoding\":true")
         assert body.contains("\"IsPlayback\":false") && body.contains("\"StartTimeTicks\":39940000000")
-        a.hear(.Reply { id, status: 200, body: if hls { STREAM } else { FILE } })
+        let answer = (if hls { STREAM } else { FILE }).replace(r#""Id":"f1""#, r#""Id":"f1","Size":6000000000,"ETag":"v1","Container":"mp4""#)
+        a.hear(.Reply { id, status: 200, body: answer.clone() })
         a.lay_next()
         let work = a.take()
-        assert work.any({ d => d is .Ready { hls: true, .. } }) == hls
-        assert !work.any({ d => d is .Play { .. } | .Fetch { .. } | .Ready { hls: false, .. } })
+        assert work.len() == 1 && work.any({ d => d is .Ready { hls: stream, at, tag, size, container, .. } &&
+            stream == hls && at == 3994.0 && (hls || tag == "v1" && size == 6000000000 && container == "mp4") })
         press(mut a, .Play { id: "f1", from: ticks(3994.0) })
         assert a.take().any({ d => d is .Play { hls: stream, at, .. } && stream == hls && at == 3994.0 })
-        if hls { assert !a.expects(.Stream) }
+        assert a.expects(.Stream) == !hls
+        if !hls {
+            let .Some(check) = a.waiting.find({ w => w.want == .Stream }) else { assert false; return }
+            a.hear(.Reply { id: check.id, status: 200, body: answer.replace("v1", "v2") })
+            assert a.take().any({ d => d is .Play { hls: false, .. } })
+        }
     }
+}
+
+test "APP-4730 a new iOS resume point supersedes pending work and sign-out clears the cache" {
+    let a = signed_in()
+    a.host.readies = true
+    a.host.overlays = true
+    a.host.under = true
+    let _ = a.take()
+    let film = Item { id: "f1", kind: "Movie", title: "One", ticks: ticks(400.0), position: ticks(10.0) }
+    a.stock("resume", [film.clone()], 0)
+    let (old, _, _, _, _) = request(mut a)
+    film.position = ticks(65.0)
+    a.stock("resume", [film], 0)
+    let (fresh, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: fresh, status: 200, body: FILE })
+    assert a.take().any({ d => d is .Ready { at, hls: false, .. } && at == 65.0 })
+    a.hear(.Reply { id: old, status: 200, body: STREAM })
+    assert a.take().is_empty()
+    press(mut a, .Show("f1"))
+    press(mut a, .Stayed { nth: a.pages })
+    assert asked_how(a).is_empty() && a.ready == "f1"
+    let _ = a.take()
+    press(mut a, .SignOut)
+    let jobs = a.take()
+    assert jobs.any({ d => d is .Unready }) && jobs.any({ d => d is .Only { urls } && urls.is_empty() })
+    assert a.how.is_empty() && a.prepared.is_none() && a.laying_at == 0
 }
 
 test "iOS replaces a pending playlist on quality change and prepares the preferred dub" {
     let a = signed_in()
+    a.host.under = true
     let _ = a.take()
     a.host.readies = true
     a.host.overlays = true
@@ -741,12 +787,12 @@ test "iOS replaces a pending playlist on quality change and prepares the preferr
     assert body.contains("\"MaxStreamingBitrate\":4000000")
     a.hear(.Reply { id: old, status: 200, body: STREAM })
     assert a.take().is_empty()
-    let answer = r#"{"MediaSources":[{"Id":"f1","DefaultAudioStreamIndex":1,"TranscodingUrl":"/jp.m3u8","MediaStreams":[{"Type":"Audio","Index":2,"Language":"eng"}]}]}"#
+    let answer = r#"{"MediaSources":[{"Id":"f1","DefaultAudioStreamIndex":1,"TranscodingUrl":"/jp.m3u8","MediaStreams":[{"Type":"Video","Codec":"hevc"},{"Type":"Audio","Index":2,"Language":"eng"}]}]}"#
     a.hear(.Reply { id: fresh, status: 200, body: answer.clone() })
     let (dub, _, _, _, audio) = request(mut a)
     assert audio.contains("\"AudioStreamIndex\":2,")
     a.hear(.Reply { id: dub, status: 200, body: answer.replace("jp.m3u8", "en.m3u8").replace("Index\":1", "Index\":2") })
-    assert a.take().any({ d => d is .Ready { url, .. } && url.ends_with("en.m3u8") })
+    assert a.take().any({ d => d is .Ready { url, hls: true, .. } && url.ends_with("en.m3u8") })
     press(mut a, .Play { id: "f1", from: 0 })
     assert a.player.tongue == 2 && a.player.started && !a.expects(.Stream)
 }
@@ -1024,6 +1070,7 @@ test "phone playback wraps a long caption above the controls and keeps full scre
         if w < 500.0 { assert lines.len() > 1 }
         assert nodes.any({ n => n.name == "Full screen" && n.x > w / 2.0 && n.x + n.w <= w && n.y + n.h <= h })
         assert nodes.any({ n => n.name == "Speed" })
+        assert nodes.any({ n => n.name == "iOS player" && n.x + n.w <= w })
     }
     let last = 0.0f32
     for size in SIZES {
@@ -1142,8 +1189,9 @@ test "APP-5876 a button that hears the pointer is one stop for the Tab key" {
 }
 
 test "APP-4730 tapping Resume during preparation reuses a playable reply and bounds the wait" {
-    for answer in [STREAM, "{}", "late"] {
+    for answer in [STREAM, FILE, "{}", "late"] {
         let a = signed_in()
+        a.host.under = true
         a.host.readies = true
         a.host.overlays = true
         let _ = a.take()
@@ -1151,13 +1199,18 @@ test "APP-4730 tapping Resume during preparation reuses a playable reply and bou
         let (id, _, _, _, _) = request(mut a)
         press(mut a, .Play { id: "f1", from: ticks(80.0) })
         let jobs = a.take()
+        a.cancel_probes()
         assert !a.expects(.Stream)
         if answer == "late" {
             for job in jobs { if job is .Wake { id: timer, after: 100 } { a.hear(.Awake { id: timer }) } }
             a.hear(.Reply { id, status: 200, body: STREAM })
         } else { a.hear(.Reply { id, status: 200, body: answer.clone() }) }
-        assert a.expects(.Stream) == (answer != STREAM)
-        assert a.take().any({ d => d is .Play { at, .. } && at == 80.0 }) == (answer == STREAM)
+        let result = a.take()
+        if answer == FILE {
+            assert !a.expects(.Stream)
+            assert result.any({ d => d is .Ready { hls: false, at, .. } && at == 80.0 })
+        } else { assert a.expects(.Stream) == (answer != STREAM) }
+        assert result.any({ d => d is .Play { at, .. } && at == 80.0 }) == (answer == STREAM || answer == FILE)
     }
 }
 
@@ -1178,4 +1231,43 @@ test "APP-4730 a delayed dub cannot override a reset to server audio" {
     let _ = a.take()
     a.hear(.Reply { id: dub, status: 200, body: STREAM })
     assert !a.take().any({ d => d is .Ready { .. } })
+}
+
+test "APP-20 closing the iOS player stops the film and returns to Home" {
+    let a = signed_in()
+    let _ = a.take()
+    a.host.overlays = true
+    a.host.under = true
+    press(mut a, .Play { id: "f1", from: ticks(100.0) })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: FILE })
+    let started = a.take()
+    assert started.any({ d => d is .NativePlayer })
+    a.hear(.Media { now: .Playing, at: 107.25 })
+    heard(mut a)
+    a.hear(.Remote { press: .Stop })
+    assert a.screen() == .Home && !a.player.open
+    assert wishes(mut a) == ["stop", "http://s/Sessions/Playing/Stopped 1072500000"]
+}
+
+test "APP-20 stay in the selected iOS player when retrying a missing picture" {
+    let a = signed_in()
+    let _ = a.take()
+    a.host.overlays = true
+    a.host.under = true
+    press(mut a, .PeebeePlayer)
+    assert a.take().any({ d => d is .Keep { text } && likes_in(text).peebee_player })
+    press(mut a, .Play { id: "f1", from: ticks(233.0) })
+    let (first, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: first, status: 200, body: FILE })
+    let started = a.take()
+    assert started.any({ d => d is .Play { .. } }) && !started.any({ d => d is .NativePlayer })
+    press(mut a, .NativePlayer)
+    assert a.take().any({ d => d is .NativePlayer })
+    a.hear(.Media { now: .NoPicture, at: 233.0 })
+    a.hear(.Media { now: .NoPicture, at: 234.0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: STREAM })
+    assert a.take().any({ d => d is .NativePlayer })
+    assert a.likes.peebee_player
 }

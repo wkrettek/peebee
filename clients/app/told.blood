@@ -63,9 +63,8 @@ pub fn App.hear_bytes(mut a: App, mut scene: ui.Scene<Msg>, data: [u8]) -> bool 
     true
 }
 
-/// Readies what `a` wants done into `out`, as a JSON list, and gives its length. Empty lists give 0.
-pub fn App.todo_json(mut a: App, mut out: str) -> u32 {
-    let all = a.take()
+/// Readies the host jobs into `out`, as a JSON list, and gives its length. Empty lists give 0.
+pub fn todo_json(all: Vec<Do>, mut out: str) -> u32 {
     out = if all.is_empty() { "" } else { std.json.encode<Vec<Do>>(all) }
     out.len().to_u32()
 }
@@ -102,6 +101,7 @@ fn likes_in(kept: str) -> Likes {
         caption_size: SIZES[size_index(size)]
         skip: if skip == 15 || skip == 30 { skip } else { 10 }
         autoplay: if v.get_view("autoplay") is .Some(x) { x.as_bool() ?? true } else { true }
+        peebee_player: truth(v, "peebee_player")
         quality: std.num.max(number(v, "quality"), 0), along: std.num.max(number(v, "along"), 0), details: truth(v, "details")
         unsent: listed(v, "unsent"), decoding: text(v, "decoding")
     }
