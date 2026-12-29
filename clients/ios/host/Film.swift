@@ -184,8 +184,8 @@ final class Film: UIView {
         over = false
         player.allowsExternalPlayback = true
         watches = [
-            player.observe(\.timeControlStatus) { [weak self] player, _ in
-                DispatchQueue.main.async { if self?.player === player { self?.say() } }
+            player.observe(\.timeControlStatus) { [weak self] _, _ in
+                DispatchQueue.main.async { if self?.player.currentItem === item { self?.say() } }
             },
             item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] item, _ in
                 DispatchQueue.main.async {
@@ -203,12 +203,12 @@ final class Film: UIView {
             }
         ]
         clock = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] _ in
-            if let self, self.player.timeControlStatus == .playing { self.say() }
+            if let self, self.player.currentItem === item, self.player.timeControlStatus == .playing { self.say() }
         }
         endings = [
             // An AirPlay receiver can open the server URL but not the phone's cached asset.
             NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
-                guard let self, let reading = self.reading, self.airPlay else { return }
+                guard let self, self.player.currentItem === item, let reading = self.reading, self.airPlay else { return }
                 self.play(reading.url.absoluteString, at: self.now, going: reading.going)
             },
             // Scrubbing in AVKit while paused does not advance our periodic clock.
@@ -334,16 +334,17 @@ final class Film: UIView {
         start = at
         over = false
         drop(&bell)
+        guard let item = player.currentItem else { return }
         player.seek(to: time(at), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
-            DispatchQueue.main.async { if done { self?.say() } }
+            DispatchQueue.main.async { if done && self?.player.currentItem === item { self?.say() } }
         }
     }
 
     func alert(at: Double) {
         drop(&bell)
-        guard at > now else { return say() }
+        guard let item = player.currentItem, at > now else { return say() }
         bell = player.addBoundaryTimeObserver(forTimes: [NSValue(time: time(at))], queue: .main) { [weak self] in
-            guard let self else { return }
+            guard let self, self.player.currentItem === item else { return }
             self.drop(&self.bell)
             self.say()
         }
