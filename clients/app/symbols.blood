@@ -22,12 +22,16 @@ const PREVIOUS: u32 = 15
 const NEXT: u32 = 16
 const CHEVRON_UP: u32 = 17
 const CHEVRON_DOWN: u32 = 18
+const SYSTEM_PLAYER: u32 = 19
 
 pub fn player_mark(n: u32) -> Vec<Vec<f32>> {
     let out: Vec<Vec<f32>> = []
     if n == CHEVRON_UP || n == CHEVRON_DOWN {
         let y: f32 = if n == CHEVRON_UP { 15.0 } else { 9.0 }
         out.push([2.6, 5.0, y, 12.0, 24.0 - y, 19.0, y])
+    } else if n == SYSTEM_PLAYER {
+        out.push([1.9, 4.0, 4.0, 20.0, 4.0, 22.0, 6.0, 22.0, 18.0, 20.0, 20.0, 4.0, 20.0, 2.0, 18.0, 2.0, 6.0, 4.0, 4.0])
+        out.push([1.8, 10.0, 8.5, 15.5, 12.0, 10.0, 15.5, 10.0, 8.5])
     } else if n == GO {
         for i in 0..13 {
             let x = i.to_f32()
@@ -189,13 +193,15 @@ fn player_hint(a: App, sign: Sign, mut v: ui.View<Msg>) {
     }
 }
 
+fn App.system_player(a: App) -> bool { a.host.overlays && a.host.under && !a.player.song && a.player.started && !a.player.failed }
+
 /// Reserve space for the signs on the right before breaking a long title at a word.
 fn player_top(a: App, mut v: ui.View<Msg>) {
     let p = a.player
     let tells = a.reports() && !p.failed
     let gap: f32 = 6.0
     let next = !p.song && !p.next.is_empty() && !p.failed
-    let used = HIT + gap + (if tells { HIT + gap } else { 0.0 }) + (if next { HIT + gap } else { 0.0 })
+    let used = HIT + gap + (if a.system_player() { HIT + gap } else { 0.0 }) + (if tells { HIT + gap } else { 0.0 }) + (if next { HIT + gap } else { 0.0 })
     let room = std.num.max(a.player_room(v.width()) - used, 60.0)
     let font = ui.Font.sized(if v.width() < NARROW { 16.0 } else { 20.0 }, ui.FACE_SEMIBOLD)
     let offer = p.offering() && offer_in_bar(v.width(), v.height())
@@ -223,6 +229,7 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
                 if lines.len() > 1 { v.decorative() } else { v.describe(0, HEADING) }
             }
         }
+        if a.system_player() { player_button(a, mut v, "system", Sign { name: "iOS player", mark: SYSTEM_PLAYER }, .NativePlayer) }
         if tells { player_button(a, mut v, "tell", Sign { name: BUTTON, mark: REPORT }, .WriteReport) }
         if next { player_button(a, mut v, "next", Sign { name: "Next episode", mark: NEXT }, .NextEpisode) }
     }

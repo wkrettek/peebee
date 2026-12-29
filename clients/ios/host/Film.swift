@@ -1,4 +1,4 @@
-// Plays films as the app asks, and says where they are. The app draws the controls over it.
+// Plays films for both sets of controls and reports the shared playback position.
 import AVFoundation
 import UIKit
 import VideoToolbox
@@ -8,7 +8,8 @@ final class Film: UIView {
     static let slot: UInt32 = 2_000_000_000
     var hear: (Any) -> Void = { _ in }
 
-    private var player = AVPlayer()
+    weak var system: SystemPlayer? { didSet { system?.controller?.player = player } }
+    private var player = AVPlayer() { didSet { system?.controller?.player = player } }
     private var picture = AVPlayerLayer()
     private var prepared: (url: URL, item: AVPlayerItem)?
     private var pending: AVPlayerLayer?
@@ -143,6 +144,10 @@ final class Film: UIView {
             if let self, self.player.timeControlStatus == .playing { self.say() }
         }
         endings = [
+            // Scrubbing in AVKit while paused does not advance our periodic clock.
+            NotificationCenter.default.addObserver(forName: AVPlayerItem.timeJumpedNotification, object: item, queue: .main) { [weak self] _ in
+                if let self, self.system != nil, self.player.timeControlStatus == .paused { self.say() }
+            },
             NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
                 self?.over = true
                 self?.say()
@@ -324,7 +329,8 @@ final class Film: UIView {
         buffering?.cancel()
         buffering = nil
         if over { return tell("Ended") }
-        if player.timeControlStatus == .playing && !picture.isReadyForDisplay &&
+        let visible = system?.controller?.isReadyForDisplay ?? picture.isReadyForDisplay
+        if player.timeControlStatus == .playing && !visible && system?.inPicture != true &&
             !player.isExternalPlaybackActive && UIApplication.shared.applicationState == .active {
             return tell("NoPicture")
         }

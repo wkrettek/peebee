@@ -353,7 +353,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                     other.decode(film.tries)
                     other.play(if hls && app.ours { straight(url) } else { loads.path(url) }, hls, film.place(now).to_f64() / 1000000.0, false, sound, orders[1 - active], source[1 - active])
                 }
-                .Unstage => {}
+                .Unstage | .NativePlayer | .Caption { .. } => {}
                 .Pause => film.pause()
                 .Resume => film.resume()
                 .Peek { at, loose } => film.peek(at, loose)

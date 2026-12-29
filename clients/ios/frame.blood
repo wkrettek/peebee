@@ -7,6 +7,7 @@ struct State {
     surface: ui.ios.Surface<peebee.app.Msg>
     /// Text waiting for the host to copy it out.
     out: str = ""
+    caption: str = ""
 }
 
 /// The most a box may hold, in bytes.
@@ -114,6 +115,10 @@ pub fn todo(handle: u64) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let all = s.app.take()
+    if s.caption != s.app.player.line {
+        s.caption = s.app.player.line.clone()
+        all.push(.Caption { line: s.caption.clone() })
+    }
     s.out = if all.is_empty() { "" } else { std.json.encode<Vec<peebee.app.Do>>(all) }
     s.out.len().to_u32()
 }

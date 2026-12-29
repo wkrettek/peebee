@@ -51,6 +51,7 @@ targets:
       - sdk: CoreText.framework
       - sdk: CoreGraphics.framework
       - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
       - sdk: VideoToolbox.framework
       - sdk: Security.framework
   PeebeeTests:

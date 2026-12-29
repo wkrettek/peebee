@@ -87,6 +87,8 @@ pub enum Do {
     Stop
     /// Fill the screen with the window, or stop that. Only for hosts that said they can.
     FullScreen { on: bool }
+    NativePlayer
+    Caption { line: str }
     /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
     /// `whole` is a sheet of previews, which must keep its size. Others are posters.
     Picture { url: str, whole: bool }
@@ -430,6 +432,7 @@ pub enum Msg {
     /// The pointer came to something that plays this from there, or has left it.
     Hover { id: str, from: i64 }, Unhover
     FullScreen
+    NativePlayer
 }
 
 pub struct App {
@@ -1606,6 +1609,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Unhover => a.unhover()
         .FullScreen => a.fill_screen(!a.full)
+        .NativePlayer => if a.system_player() { a.todo.push(.NativePlayer) }
     }
     if !a.refocus.is_none() { cmds.focus(a.refocus) }
     if a.inline_open() && opening {
