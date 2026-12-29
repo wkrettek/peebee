@@ -419,14 +419,18 @@ try {
   addEventListener('storage', () => { if (read('peebee.saved') !== mine) location.reload() })
   // A browser fills in the password while the name has the focus, and the app only takes changes to the
   // box that has it. So the box gets the focus for that moment.
+  let refocusing = false
   access.addEventListener('input', e => {
     const box = e.target, had = document.activeElement
-    if (!e.isTrusted || box.tagName !== 'INPUT' || box === had) return
+    if (refocusing || box.tagName !== 'INPUT' || box === had) return
     e.stopPropagation()
     const text = box.value
-    box.focus({ preventScroll: true })
-    if (document.activeElement === box) { box.value = text; box.dispatchEvent(new Event('input')) }
-    if (access.contains(had)) had.focus({ preventScroll: true })
+    refocusing = true
+    try {
+      box.focus({ preventScroll: true })
+      if (document.activeElement === box) { box.value = text; box.dispatchEvent(new Event('input')) }
+      if (access.contains(had)) had.focus({ preventScroll: true })
+    } finally { refocusing = false }
   }, true)
   finger(surface, () => !film.shown() && !ui.dead, () => ui.exports.app_scrolled(ui.handle),
     (x, y) => ui.exports.app_on_scrollbar(ui.handle, x, y))
