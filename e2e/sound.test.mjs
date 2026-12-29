@@ -43,6 +43,10 @@ describe('the sound of our own player', { concurrency: 3 }, () => {
     for (const [i, end] of [503, 3003, 3711].entries()) assert.ok(on[i][1] - end < 60, `it was still heard ${(on[i][1] - end).toFixed(0)} ms after it should end at ${end}`)
     // The first time it has to find out when the speakers begin. The app does that before anybody presses Play.
     for (const [i, begin] of [0, 900, 3400].entries()) assert.ok(on[i][0] - begin < (i ? 60 : 120), `it began ${(on[i][0] - begin).toFixed(0)} ms late at ${begin}`)
+    const commands = Array.from({ length: 20 }, (_, i) => (500 + 257 * i) + ':speed=' + (i % 2 ? 1 : 1.5))
+    console.log('EXTRA SPEED CHANGES')
+    const extra = await heard(['0:at=0', ...commands, '5700:end'], 'hum')
+    assert.deepEqual(clicks(extra.room, extra.p), [])
   })
   test('APP-34942 the headphones are unplugged', async () => {
     let other

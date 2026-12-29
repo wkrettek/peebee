@@ -143,6 +143,11 @@ export const apart = (marks, film) => marks.map(m => ({ ...m, off: (m.second + (
 export function clicks(room, film, { hz = 220, loud = .5 } = {}) {
   const x = room.heard(), w = 2 * Math.PI * hz / RATE, most = loud * w * w + 2 * loud / 240, found = []
   for (let i = 2; i < x.length; i++) if (Math.abs(x[i] - 2 * x[i - 1] + x[i - 2]) > most) { const t = room.after(film, i); if (!found.length || t - found.at(-1) > 3) found.push(Math.round(t)) }
+  for (const at of found.slice(0, 6)) {
+    const center = Math.round((at - room.after(film, 0)) * RATE / 1000)
+    const samples = x.slice(Math.max(0, center - 480), center + 480)
+    console.log('SEAM ' + JSON.stringify([at, most, Buffer.from(samples.buffer).toString('base64')]))
+  }
   return found
 }
 /// From when to when there was sound, in milliseconds after the film began.
