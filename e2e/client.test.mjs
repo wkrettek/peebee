@@ -2470,6 +2470,7 @@ if (CLIENT === 'web') {
   const back = () => app.page.goBack(), forward = () => app.page.goForward()
   scenario('APP-53 the browser goes back and forward through the screens', async () => {
     await home(); const start = await app.page.evaluate(() => history.length); await film('Red Tide')
+    await app.key('F8'); await feedbackForm()
     await app.page.evaluate(() => history.go(-2)); await app.see('Home', { role: 'heading' })
     assert.equal(await app.page.evaluate(() => history.length), start + 2)
     await app.page.evaluate(() => history.go(2)); await app.see('Red Tide', { role: 'heading' })
@@ -2486,6 +2487,7 @@ if (CLIENT === 'web') {
   scenario('APP-53 the browser goes back out of the player', async () => {
     const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
     await skipToForty(); await app.key('f'); await until('full screen', () => app.full(), 5000)
+    await app.key('?'); await app.see('Keyboard shortcuts')
     await back(); await app.gone('Position'); await until('out of full screen', async () => !await app.full(), 5000)
     await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); await until('the place on the server', async () => (await api.state(Id)).PlaybackPositionTicks >= 40e7, 3000)
     await forward(); await app.see('Pause', { role: 'button', ms: 20000 }); assert.ok(await app.position() >= 39)

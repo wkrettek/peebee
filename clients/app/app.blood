@@ -713,7 +713,9 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.subtitle(if index == -1 { .None } else { .Some(index.to_u64()) })
         }
         .Follow { trail, back } => {
-            for _ in 0..std.num.min(back, a.screens.len()) {
+            // Back can close a menu or dialog without leaving its screen.
+            let depth = a.screens.len() - std.num.min(back, a.screens.len())
+            while a.screens.len() > std.num.max(depth, 1) {
                 let _ = on(mut a, .Back, ui.Cmds.new<Msg>())
             }
             a.follow_trail(trail)
