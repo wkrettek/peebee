@@ -3,6 +3,7 @@ import { after, before } from 'node:test'
 import { player as test } from './shard.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
@@ -388,7 +389,10 @@ test('APP-34950 the sound of a film is heard with its picture, and only then', {
   try {
     // The first half of each second encodes its number. Press in the gap between tones.
     const press = async (key, second) => {
-      if (second !== undefined) await until(`the gap after tone ${second}`, () => eye.seen.some(s => s.top >= second * 24 + 16), 5000)
+      if (second !== undefined) {
+        const signal = AbortSignal.timeout(5000)
+        while (!eye.seen.some(s => s.top >= second * 24 + 16)) await once(eye.kid.stdout, 'data', { signal })
+      }
       return await eye.press(`key ${key}`) * 1e6
     }
     const stops = await press('space', 2)
