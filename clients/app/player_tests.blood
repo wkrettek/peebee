@@ -818,7 +818,7 @@ test "landscape audio menu fits the main track and a long commentary label" {
     a.host.under = true
     let main = "English - AAC - Stereo"
     let extra = "Commentary by the series creator, two writers, the lead actors and several members of the production team - English - AAC - Stereo"
-    a.player.tongues = [Tongue { index: 1, stream: 1, name: main.clone(), language: "eng" }, Tongue { index: 2, stream: 2, name: extra.clone(), language: "eng" }]
+    a.player.tongues = [Tongue { index: 1, stream: 1, name: main, language: "eng" }, Tongue { index: 2, stream: 2, name: extra, language: "eng" }]
     for selected in [1i64, 2] {
         a.player.tongue = selected
         press(mut a, .Sounds)

@@ -456,7 +456,7 @@ fn App.show_target(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let grid = poster_grid(scene.vp().w)
     let (y, h) = if scene.rect_of(a.going) is .Some(it) { (it.y - area.y + at, it.h) } else {
         let (top, line): (f32, u64) = if a.browsing() is .Library { .. } { (0.0, a.going_line) }
-            else if a.browsing() is .Home && films_top(scene) is .Some(start) { (start, a.going_line.saturating_sub(a.home_lines().1)) }
+            else if a.browsing() is .Home && films_top(scene) is .Some(start) { (start, a.going_line.saturating_sub(a.home_before())) }
             else { return false }
         let extra = if a.inline_open() && a.panel.grid == a.film_grid() && line > a.panel.index / grid.columns && scene.rect_of(a.panel.id()) is .Some(card) { card.h + GAP } else { 0.0 }
         (top + line.to_f32() * grid.step + extra, grid.h)
@@ -481,6 +481,7 @@ fn App.measure_bar(a: App, scene: ui.Scene<Msg>) -> Scrollbar {
     if range.most <= 0.0 || area.h <= 32.0 { return Scrollbar {} }
     let height = std.num.max(28.0, area.h * area.h / (area.h + range.most))
     let travel = area.h - height
+    if travel <= 0.0 { return Scrollbar {} }
     Scrollbar { list, top: area.y, travel, offset: travel * scene.scroll_of(list) / range.most, height }
 }
 
@@ -671,7 +672,7 @@ const FRAME: f32 = 3.0
 
 /// Items side by side, on as many lines as they need. Only the lines `from..upto` are drawn,
 /// and the one with the focus.
-fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, t: ui.Theme, mut v: ui.View<Msg>) {
+fn cards(a: App, key: str, items: [Item], from: u64, upto: u64, before: u64, t: ui.Theme, mut v: ui.View<Msg>) {
     let grid = poster_grid(v.width())
     let across = grid.columns
     let lines = (items.len() + across - 1) / across
@@ -695,6 +696,8 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
     })
     let faces = [card_face(false, false, t, mut v), card_face(true, false, t, mut v), card_face(false, true, t, mut v)]
     let group = v.scope_id().child(key)
+    let grid_details = a.grid_details()
+    let open_id = if expanded && a.screen() is .Page { id } { id } else { "" }
     v.col(key, ui.Box { gap: GAP }) { mut v =>
         let next: u64 = 0
         for line in drawn {
@@ -706,9 +709,9 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
                     v.col(i.key(), ui.Box { w: .Fixed(grid.w) }) { mut v =>
                         v.stack("card", ui.Box { h: .Fixed(grid.h) }) { mut v =>
                             let open = v.scope_id().child("open")
-                            let here = a.focus == open || expanded && a.screen() is .Page { id } && i.id == id
+                            let here = a.focus == open || expanded && !open_id.is_empty() && i.id == open_id
                             let hot = v.is_hovered(open)
-                            let click: Msg = if i.kind is "Movie" | "Series" | "Episode" && a.grid_details() {
+                            let click: Msg = if i.kind is "Movie" | "Series" | "Episode" && grid_details {
                                 .Card { id: i.id.clone(), grid: group, index: n }
                             } else { .Show(i.id.clone()) }
                             if !pending { enter_opens(a, open, click, mut v) }
@@ -735,8 +738,9 @@ fn face_of(a: App, i: Item, grid: PosterGrid, face: ui.StyleId, t: ui.Theme, mut
             if poster(a, i.poster, grid.w - 6.0, grid.poster_h - 6.0, mut v) { return }
             let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
             let words = wrap(mut v, i.title, font, grid.w - 24.0, 8)
+            let word_style = v.style(ui.Style { color: .Some(t.text), font: lettered(font, i.title) })
             for w in 0..words.len() {
-                v.text_box("words-$w", words[w], .Fill, .Hug, v.style(ui.Style { color: .Some(t.text), font: lettered(font, i.title) }))
+                v.text_box("words-$w", words[w], .Fill, .Hug, word_style)
                 v.decorative()
             }
         }
@@ -786,6 +790,7 @@ pub fn clock(ticks: i64) -> str {
 
 /// A running time as people say it: `7 min` or `1 h 42 min`.
 pub fn length(ticks: i64) -> str {
-    let min = std.num.max((ticks + 300000000) / 600000000, 1)
+    let t = std.num.max(ticks, 0)
+    let min = std.num.max(t / 600000000 + (if t % 600000000 >= 300000000 { 1 } else { 0 }), 1)
     if min < 60 { "$min min" } else if min % 60 == 0 { "${min / 60} h" } else { "${min / 60} h ${min % 60} min" }
 }

@@ -66,7 +66,7 @@ fn likes_in(kept: str) -> Likes {
         caption_size: SIZES[size_index(size)]
         skip: if skip == 15 || skip == 30 { skip } else { 10 }
         autoplay: if v.get_view("autoplay") is .Some(x) { x.as_bool() ?? true } else { true }
-        quality: std.num.max(number(v, "quality"), 0), details: truth(v, "details")
+        quality: std.num.max(number(v, "quality"), 0), along: std.num.max(number(v, "along"), 0), details: truth(v, "details")
         unsent: listed(v, "unsent"), decoding: text(v, "decoding")
     }
 }

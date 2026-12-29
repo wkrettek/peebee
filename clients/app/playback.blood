@@ -20,8 +20,10 @@ fn App.keep_show(mut a: App, move tracks: ShowTracks) {
     let was = a.show_tracks_of(tracks.show.clone())
     if was.audio != tracks.audio || was.audio_name != tracks.audio_name {
         // How its episodes would be played is asked again.
-        let others = a.how.filter { k => !(a.item(k.item) is .Some(i) && i.show == tracks.show) }
-        a.how = others
+        let show = tracks.show.clone()
+        let how = std.mem.take(mut a.how)
+        how.retain { k => !(a.item(k.item) is .Some(i) && i.show == show) }
+        a.how = move how
         a.laid.clear()
         a.player.laid = false
     }
@@ -148,7 +150,7 @@ fn track_name(t: view std.json.Value) -> str {
 }
 
 fn Player.can_resize(p: Player) -> bool {
-    if p.track is .Some(i) { return !p.tracks[i].url.is_empty() }
+    if p.track is .Some(i) { return if p.tracks.get_view(i) is .Some(t) { !t.url.is_empty() } else { false } }
     p.tracks.any({ t => !t.url.is_empty() })
 }
 
@@ -205,9 +207,17 @@ fn player_menu(a: App, captions: bool, mut v: ui.View<Msg>) {
     let title = match p.choosing {
         .Subtitles => {
             choices.push(("Off", p.track.is_none(), .Subtitle(.None)))
+            let seen: Map<str, i64> = Map.new()
+            for t in p.tracks {
+                match seen.get_cloned(t.name) {
+                    .None => seen.insert(t.name.clone(), t.index)
+                    .Some(prev) if prev != t.index => seen.insert(t.name.clone(), -2)
+                    _ => {}
+                }
+            }
             for n in 0..p.tracks.len() {
                 let t = p.tracks[n]
-                let duplicate = p.tracks.any({ other => other.index != t.index && other.name == t.name })
+                let duplicate = seen.get_cloned(t.name) == .Some(-2)
                 let name = if duplicate { "${t.name} · Track ${t.index}" } else { t.name.clone() }
                 choices.push((name, p.track == .Some(n), .Subtitle(.Some(n))))
             }
@@ -215,8 +225,16 @@ fn player_menu(a: App, captions: bool, mut v: ui.View<Msg>) {
         }
         .Quality => "Quality"
         .Sound => {
+            let seen: Map<str, i64> = Map.new()
             for t in p.tongues {
-                let duplicate = p.tongues.any({ other => other.index != t.index && other.name == t.name })
+                match seen.get_cloned(t.name) {
+                    .None => seen.insert(t.name.clone(), t.index)
+                    .Some(prev) if prev != t.index => seen.insert(t.name.clone(), -2)
+                    _ => {}
+                }
+            }
+            for t in p.tongues {
+                let duplicate = seen.get_cloned(t.name) == .Some(-2)
                 let name = if duplicate { "${t.name} · Track ${t.index}" } else { t.name.clone() }
                 choices.push((name, t.index == p.tongue, .Sound(t.index)))
             }

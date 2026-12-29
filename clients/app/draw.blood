@@ -65,7 +65,11 @@ const ROUND: f32 = 10.0
 /// the letters, so a W is as wide as an i. Then the letters of our own font tell.
 fn width(mut v: ui.View<Msg>, words: str, plain: ui.Font) -> f32 {
     let font = lettered(plain, words)
-    if v.measure_text("W", font) != v.measure_text("i", font) { return v.measure_text(words, font) }
+    let proportional = v.measure_text("W", font) != v.measure_text("i", font)
+    width_with(mut v, words, font, proportional)
+}
+fn width_with(mut v: ui.View<Msg>, words: str, font: ui.Font, proportional: bool) -> f32 {
+    if proportional { return v.measure_text(words, font) }
     let hundredths: u64 = 0
     for c in words.chars() {
         let n = c.to_u64()
@@ -165,14 +169,14 @@ pub fn heading(mut v: ui.View<Msg>, key: str, words: str) {
 /// Where a line that begins at `from` ends if it takes all the words that fit, or `from` if not even one does. It measures each
 /// word once: `ui` measures only so many pieces for a frame and guesses the others, which a film's description letter by letter is
 /// far too much for.
-fn words_in(mut v: ui.View<Msg>, words: str, from: u64, font: ui.Font, gap: f32, room: f32) -> u64 {
+fn words_in(mut v: ui.View<Msg>, words: str, from: u64, font: ui.Font, proportional: bool, gap: f32, room: f32) -> u64 {
     let end = from
     let used: f32 = 0.0
     let at = from
     while at < words.len() {
         let stop = at
         while stop < words.len() && words.byte(stop) != ' ' { stop += 1 }
-        let need = used + width(mut v, words[at..stop], font) + (if end > from { gap } else { 0.0 })
+        let need = used + width_with(mut v, words[at..stop], font, proportional) + (if end > from { gap } else { 0.0 })
         if need > room { break }
         used = need
         end = stop
@@ -184,17 +188,23 @@ fn words_in(mut v: ui.View<Msg>, words: str, from: u64, font: ui.Font, gap: f32,
 
 /// Breaks `words` into lines no wider than `room`, because `ui` squeezes a long line instead. Breaks at
 /// spaces, or inside a word that is too long by itself. What doesn't fit in `most` lines ends in "…".
-pub fn wrap(mut v: ui.View<Msg>, words: str, font: ui.Font, room: f32, most: u64) -> Vec<str> {
+pub fn wrap(mut v: ui.View<Msg>, words: str, plain: ui.Font, room: f32, most: u64) -> Vec<str> {
     let out: Vec<str> = []
-    if width(mut v, words, font) <= room {
+    if words.is_empty() {
+        out.push("")
+        return out
+    }
+    let font = lettered(plain, words)
+    let proportional = v.measure_text("W", font) != v.measure_text("i", font)
+    if width_with(mut v, words, font, proportional) <= room {
         out.push(words.clone())
         return out
     }
-    let gap = width(mut v, "a a", font) - 2.0 * width(mut v, "a", font)
+    let gap = width_with(mut v, "a a", font, proportional) - 2.0 * width_with(mut v, "a", font, proportional)
     let from: u64 = 0
     while from < words.len() {
         // The last line may have to be cut within a word.
-        let whole = if out.len() + 1 < most { words_in(mut v, words, from, font, gap, room) } else { from }
+        let whole = if out.len() + 1 < most { words_in(mut v, words, from, font, proportional, gap, room) } else { from }
         if whole > from {
             out.push(words[from..whole].trim())
             from = whole
@@ -208,12 +218,12 @@ pub fn wrap(mut v: ui.View<Msg>, words: str, font: ui.Font, room: f32, most: u64
             let next = end + 1
             while !words.is_char_boundary(next) { next += 1 }
             if words.byte(end) == ' ' { space = end }
-            if end > from && width(mut v, words[from..next], font) > room { break }
+            if end > from && width_with(mut v, words[from..next], font, proportional) > room { break }
             end = next
         }
         let stop = if end < words.len() && space > from { space } else { end }
         if out.len() + 1 == most && stop < words.len() {
-            while end > from && width(mut v, "${words[from..end]}…", font) > room { end = words.floor_char_boundary(end - 1) }
+            while end > from && width_with(mut v, "${words[from..end]}…", font, proportional) > room { end = words.floor_char_boundary(end - 1) }
             out.push("${words[from..end].trim()}…")
             return out
         }
