@@ -112,7 +112,7 @@ fn App.list_anew(mut a: App) {
     a.note = ""
     a.failed = []
     a.to_end = false
-    if a.screen() is .Home { return a.ask_grid(EVERYTHING, false) }
+    if a.browsing() is .Home { return a.ask_grid(EVERYTHING, false) }
     a.scroll_to = .Some(0.0)
     a.enter()
 }

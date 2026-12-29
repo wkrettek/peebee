@@ -50,10 +50,21 @@ pub fn described(rest: str, codec: str) -> peebee.Track {
 
 /// Whether a file has any lines to show, by how it starts.
 pub fn has_lines(start: [u8], codec: str) -> bool {
-    // Two bytes a letter, in the older way of writing.
-    let plain = std.bytes.Bytes.new()
-    for b in start { if b != 0 { plain.push_byte(b) } }
-    std.text.from_utf8_lossy(plain).contains(if codec == "ass" { "Dialogue:" } else { "-->" })
+    // Two bytes a letter, in the older way of writing: skip NUL bytes without copying.
+    let needle: [u8] = if codec == "ass" { b"Dialogue:" } else { b"-->" }
+    let matched: u64 = 0
+    for b in start {
+        if b == 0 { continue }
+        if b == needle[matched] {
+            matched += 1
+            if matched == needle.len() { return true }
+        } else if needle[0] == '-' && matched == 2 && b == '-' {
+            matched = 2
+        } else {
+            matched = if b == needle[0] { 1 } else { 0 }
+        }
+    }
+    false
 }
 
 /// What a file says that starts by telling that its letters take two bytes each, which ffmpeg gets wrong.

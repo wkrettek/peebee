@@ -13,6 +13,7 @@ pub struct Edit {
     pub genres: Option<Vec<str>> = .None, pub studios: Option<Vec<str>> = .None, pub people: Option<Vec<peebee.nfo.Person>> = .None
 }
 
+@derive(Copy)
 priv enum Shape { Text, Number, Texts, Named }
 /// What is only kept, and what it has to look like.
 priv const KEPT: [(str, Shape); 9] = [("OriginalTitle", .Text), ("PremiereDate", .Text), ("CustomRating", .Text), ("Status", .Text), ("CommunityRating", .Number), ("CriticRating", .Number), ("Taglines", .Texts), ("ProductionLocations", .Texts), ("ProviderIds", .Named)]
@@ -36,10 +37,28 @@ priv fn ratings() -> Vec<(str, i64, i64)> {
 pub fn Edit.fact(e: Edit, known: Option<peebee.rights.Fact>) -> peebee.rights.Fact {
     let f = (known ?? peebee.rights.Fact {}).clone()
     f.tags.append_cloned(e.tags)
-    for (name, age, finer) in ratings() {
-        if !name.eq_ignore_ascii_case(e.rating) { continue }
-        f.age = if age < 0 { .None } else { .Some(age) }
-        f.finer = finer
+    if e.rating.is_empty() { return f }
+    for (name, age, finer) in RATINGS {
+        if name.eq_ignore_ascii_case(e.rating) {
+            f.age = if age < 0 { .None } else { .Some(age) }
+            f.finer = finer
+            return f
+        }
+    }
+    for (base, why) in REASONS {
+        if e.rating.len() > base.len() + 1 && e.rating.byte(base.len()) == '-' && e.rating[..base.len()].eq_ignore_ascii_case(base) {
+            let tail = e.rating[base.len() + 1..]
+            for w in why.split(" ") {
+                if !w.eq_ignore_ascii_case(tail) { continue }
+                for (name, age, _) in RATINGS {
+                    if name == base {
+                        f.age = if age < 0 { .None } else { .Some(age) }
+                        f.finer = 1
+                        return f
+                    }
+                }
+            }
+        }
     }
     f
 }

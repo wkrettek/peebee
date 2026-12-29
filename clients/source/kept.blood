@@ -112,8 +112,8 @@ fn Shelf.note(mut s: Shelf, block: u64, bytes: [u8], fresh: bool) needs { std.sy
         std.sys.Fs.make_dir_all(s.dir) ?? return
         s.draft = true
     }
-    let whole = bytes.to_vec()
-    while whole.len() < peebee.film.BLOCK { whole.push(0) }
+    let whole: Vec<u8> = Vec.filled(std.num.max(bytes.len(), peebee.film.BLOCK), 0u8)
+    for i in 0..bytes.len() { whole[i] = bytes[i] }
     // Without room on the disk nothing is kept.
     if !add("${s.name}.new", if first { .Truncate } else { .Append }, whole) { return s.drop_draft() }
     s.wrote.push((block, sum(block, whole)))
@@ -127,8 +127,7 @@ fn Shelf.done(mut s: Shelf, size: u64, stamp: str) needs { std.sys.Fs } {
         let words: [u8] = line
         for b in words { end.push(b) }
         for i in 0..8 { end.push((line.len() >> (56 - i * 8) & 255).to_u8()) }
-        if add("${s.name}.new", .Append, end) {
-            std.sys.Fs.rename("${s.name}.new", s.name) ?? ()
+        if add("${s.name}.new", .Append, end) && (try std.sys.Fs.rename("${s.name}.new", s.name)).is_ok() {
             s.draft = false
         }
         s.make_room()

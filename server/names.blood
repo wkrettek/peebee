@@ -293,11 +293,11 @@ pub fn season_number(folder: str) -> Option<i64> {
     if low == "specials" { return .Some(0) }
     let bs: [u8] = low
     for word in SEASONS {
-        let at = low.find(fold(word)) ?? continue
-        if word_number(bs, fold(word)) is .Some(n) { return .Some(n) }
+        let at = low.find(word) ?? continue
+        if word_number(bs, word) is .Some(n) { return .Some(n) }
         // `1. Staffel`, `1st Season`
         let .Some((n, end)) = number_at(bs, 0) else { continue }
-        for mark in ["st", "nd", "rd", "th"] { if low[end..].starts_with(mark) { end += 2 } }
+        for mark in ["st", "nd", "rd", "th"] { if low[end..].starts_with(mark) { end += 2; break } }
         if at > end && past_gap(bs, end) == at { return .Some(n) }
     }
     // `S01` on its own, but not `S01E02` and not `S01-S03`, which holds more than one
@@ -424,16 +424,29 @@ pub fn is_part(label: str) -> bool {
 
 /// How high the picture is, by a version's name, or 0 if it doesn't say.
 pub fn height_named(label: str) -> i64 {
-    let word = ""
-    for part in std.text.ascii_lower_str(label).replace("[", " ").replace("]", " ").replace("(", " ").replace(")", " ").replace(".", " ").replace("-", " ").replace("_", " ").split(" ") {
-        word = part.clone()
-        if word == "4k" || word == "uhd" { return 2160 }
-        if !word.ends_with("p") && !word.ends_with("i") { continue }
-        let n = std.num.parse_i64(word[..word.len() - 1]) ?? 0
-        if n >= 100 && n < 10000 { return n }
+    let bytes: [u8] = label
+    let i: u64 = 0
+    while i < bytes.len() {
+        while i < bytes.len() && is_height_sep(bytes[i]) { i += 1 }
+        let start = i
+        while i < bytes.len() && !is_height_sep(bytes[i]) { i += 1 }
+        let len = i - start
+        if len == 0 { continue }
+        if len == 2 && bytes[start] == '4' && std.text.ascii_lower(bytes[start + 1]) == 'k' { return 2160 }
+        if len == 3 && std.text.ascii_lower(bytes[start]) == 'u' && std.text.ascii_lower(bytes[start + 1]) == 'h' && std.text.ascii_lower(bytes[start + 2]) == 'd' { return 2160 }
+        let last = std.text.ascii_lower(bytes[i - 1])
+        if (last == 'p' || last == 'i') && len >= 4 && len <= 5 {
+            let n: i64 = 0
+            let digits = for k in start..i - 1 {
+                if !std.text.is_ascii_digit(bytes[k]) { break false }
+                n = n * 10 + (bytes[k] - '0').to_i64()
+            } else { true }
+            if digits && n >= 100 && n < 10000 { return n }
+        }
     }
     0
 }
+priv fn is_height_sep(b: u8) -> bool { b == ' ' || b == '[' || b == ']' || b == '(' || b == ')' || b == '.' || b == '-' || b == '_' }
 
 test "films by the names of their files" {
     assert version("Red (2019)", "red (2019)") == .Some("") && version("Red (2019)", "Red (2019) - 1080p") == .Some("1080p") && version("Red (2019)", "Red (2019).Director's Cut") == .Some("Director's Cut")

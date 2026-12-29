@@ -82,17 +82,27 @@ priv fn counted(id: peebee.Id, liked: Option<bool>, user: peebee.Id, st: peebee.
 priv fn counts(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let user = a.user()?.id
     let liked: Option<bool> = if a.q("isFavorite") is .Some(v) && !v.is_empty() { .Some(v.eq_ignore_ascii_case("true")) } else { .None }
+    let movies: i64 = 0
+    let series: i64 = 0
+    let episodes: i64 = 0
+    let all: i64 = if liked == .Some(true) { 0 } else { st.libraries_of(user).len().to_i64() }
+    for i in st.items {
+        if i.kind is .Video || !st.sees(user, i.id) || !counted(i.id, liked, user, st) { continue }
+        all += 1
+        match i.kind {
+            .Movie => movies += 1
+            .Series => series += 1
+            .Episode => episodes += 1
+            _ => {}
+        }
+    }
     let j = peebee.J.new()
     j.open("{")
-    for (name, kind) in [("MovieCount", peebee.Kind.Movie), ("SeriesCount", peebee.Kind.Series), ("EpisodeCount", peebee.Kind.Episode)] {
-        let n: i64 = 0
-        for i in st.items { if i.kind == kind && st.sees(user, i.id) && counted(i.id, liked, user, st) { n += 1 } }
-        j.n(name, n)
-    }
+    j.n("MovieCount", movies)
+    j.n("SeriesCount", series)
+    j.n("EpisodeCount", episodes)
     for name in ["ArtistCount", "ProgramCount", "TrailerCount", "SongCount", "AlbumCount", "MusicVideoCount", "BookCount"] { j.n(name, 0) }
     j.n("BoxSetCount", if liked == .Some(true) { 0 } else { st.lists_of(user, true).len().to_i64() })
-    let all: i64 = if liked == .Some(true) { 0 } else { st.libraries_of(user).len().to_i64() }
-    for i in st.items { if !(i.kind is .Video) && st.sees(user, i.id) && counted(i.id, liked, user, st) { all += 1 } }
     j.n("ItemCount", all)
     j.close("}")
     j.reply()
@@ -123,34 +133,35 @@ priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer f
     j.close("]")
     // There can be thousands of different tags in a library.
     let seen: Set<str> = Set.new()
-    let ratings: Vec<str> = []
-    let years: Vec<i64> = []
+    let rating_set: Set<str> = Set.new()
+    let year_set: Set<i64> = Set.new()
+    let films = !first && kinds.any({ k => k.eq_ignore_ascii_case("Movie") })
+    let episodes = !first && kinds.any({ k => k.eq_ignore_ascii_case("Episode") || k.eq_ignore_ascii_case("Series") })
+    let sounds: Set<str> = Set.new()
+    let words: Set<str> = Set.new()
     for i in st.items {
         if !(parent is .None || parent == .Some(i.library)) || !st.sees(user, i.id) { continue }
         for t in move i.tags() { let _ = seen.insert(move t) }
-        if !first { continue }
-        if i.year is .Some(y) && !years.contains(y) { years.push(y) }
-        let r = peebee.dto.rating(i, st)
-        if !r.is_empty() && !ratings.contains(r) { ratings.push(r) }
+        if first {
+            if i.year is .Some(y) { let _ = year_set.insert(y) }
+            let r = peebee.dto.rating(i, st)
+            if !r.is_empty() { let _ = rating_set.insert(r) }
+        } else if (if i.kind == .Movie { films } else { i.kind == .Episode && episodes }) {
+            for b in i.beside { let _ = words.insert(peebee.tracks.language_of(b.track)) }
+            for t in i.media.tracks { if t.kind == "Audio" { let _ = sounds.insert(peebee.tracks.language_of(t)) } else if t.kind == "Subtitle" { let _ = words.insert(peebee.tracks.language_of(t)) } }
+        }
     }
     let tags = seen.items()
     tags.sort_by { x, y => x.cmp(y) }
     j.raw("Tags", std.json.encode<Vec<str>>(tags))
     if first {
+        let years = year_set.items()
+        let ratings = rating_set.items()
         years.sort_by { x, y => x.cmp(y) }
         ratings.sort_by { x, y => x.cmp(y) }
         j.raw("OfficialRatings", std.json.encode<Vec<str>>(ratings))
         j.raw("Years", std.json.encode<Vec<i64>>(years))
     } else {
-        let films = kinds.any({ k => k.eq_ignore_ascii_case("Movie") })
-        let episodes = kinds.any({ k => k.eq_ignore_ascii_case("Episode") || k.eq_ignore_ascii_case("Series") })
-        let sounds: Set<str> = Set.new()
-        let words: Set<str> = Set.new()
-        for i in st.items {
-            if !(if i.kind == .Movie { films } else { i.kind == .Episode && episodes }) || !(parent is .None || parent == .Some(i.library)) || !st.sees(user, i.id) { continue }
-            for b in i.beside { let _ = words.insert(peebee.tracks.language_of(b.track)) }
-            for t in i.media.tracks { if t.kind == "Audio" { let _ = sounds.insert(peebee.tracks.language_of(t)) } else if t.kind == "Subtitle" { let _ = words.insert(peebee.tracks.language_of(t)) } }
-        }
         peebee.tracks.languages(mut j, "AudioLanguages", sounds)
         peebee.tracks.languages(mut j, "SubtitleLanguages", words)
     }
@@ -168,9 +179,10 @@ priv fn nothing(a: peebee.Ask, counted: bool, st: peebee.State) -> peebee.Answer
 priv fn speed_test(size: i64) -> peebee.Answer needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno } {
     if size < 1 || size > MOST_TEST { fail peebee.Refuse { status: 400 } }
     // Compression only looks back 32 KB, so a longer block can be repeated.
-    let block = std.sys.Random.bytes(65536)?
-    let out = std.bytes.Bytes.new()
-    let left = size.to_u64()
+    let want = size.to_u64()
+    let block = std.sys.Random.bytes(std.num.min(want, 65536))?
+    let out = std.bytes.Bytes.with_capacity(want)
+    let left = want
     while left > 0 {
         let n = std.num.min(left, block.len())
         out.push_bytes(block.view_of()[0..n])

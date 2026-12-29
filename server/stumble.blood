@@ -24,7 +24,7 @@ pub fn begin(data: str, program: str) -> Stumble needs { std.sys.Fs, std.sys.Std
     let s = Stumble {}
     let list = "$data/left-out.json"
     let note = "$data/scanning"
-    if read_note(std.sys.Fs.read_text(note) ?? "") is .Some((times, path)) { if times > 1 { s.out.push(path) } else { s.once = path } }
+    if (try std.sys.Fs.read_regular_bounded(note, 65536)) is .Ok(raw) && read_note(raw.view_of()) is .Some((times, path)) { if times > 1 { s.out.push(path) } else { s.once = path } }
     let old = try { std.json.decode<LeftOut>(std.sys.Fs.read_text(list)?)? } catch { std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => LeftOut { program: "", paths: [] } }
     if old.program == program { for p in old.paths { if !s.out.contains(p) { s.out.push(p.clone()) } } }
     if !s.out.is_empty() {
@@ -57,13 +57,14 @@ priv fn Stumble.keep(s: Stumble, text: str) needs { std.sys.Fs } {
 
 /// How often, and what. The length says where it ends, because an older note may have been longer.
 priv fn note(times: i64, path: str) -> str { "$times ${path.len()}\n$path" }
-priv fn read_note(text: str) -> Option<(i64, str)> {
-    let end = text.find("\n") ?? return .None
-    let gap = text.find(" ") ?? return .None
-    if gap > end { return .None }
-    let n = std.num.parse_u64(text[gap + 1..end]) ?? return .None
-    let bs: [u8] = text[end + 1..]
-    if n == 0 || n > bs.len { return .None }
-    let path = std.bytes.to_str(bs[..n]) ?? return .None
-    .Some((std.num.parse_i64(text[..gap]) ?? return .None, path.clone()))
+priv fn read_note(raw: [u8]) -> Option<(i64, str)> {
+    let end = std.bytes.find_byte(raw, 0, raw.len(), '\n')
+    if end >= raw.len() { return .None }
+    let head = std.text.from_utf8_slice(raw[..end]) ?? return .None
+    let gap = head.find(" ") ?? return .None
+    let n = std.num.parse_u64(head[gap + 1..]) ?? return .None
+    let rest = raw[end + 1..]
+    if n == 0 || n > rest.len() { return .None }
+    let path = std.text.from_utf8_slice(rest[..n]) ?? return .None
+    .Some((std.num.parse_i64(head[..gap]) ?? return .None, path))
 }

@@ -68,7 +68,7 @@ fn server_option(a: App, f: Found, state: ServerState, room: f32, t: ui.Theme, m
     let addresses = address_lines(mut v, address, inside)
     let details = wrap(mut v, status, ADDRESS_FONT, inside, status.len() + 1)
     let extra = if status.is_empty() { 0 } else { details.len() }
-    let high = 62.0 + (names.len() + addresses.len() - 2 + extra).to_f32() * 21.0
+    let high = 62.0 + ((names.len() + addresses.len()).saturating_sub(2) + extra).to_f32() * 21.0
     let label = "$title, $address"
     let face = v.style(ui.Style {
         bg: .Some(t.surface), color: .Some(ui.Color.clear())

@@ -5,7 +5,7 @@ import { Server, TARGET } from './server.mjs'
 export { TARGET }
 
 export const MEDIA = process.env.MEDIA ?? '/tmp/peebee-media'
-execFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures.sh'), [MEDIA], { stdio: 'inherit' })
+if (process.env.E2E_FIXTURES !== '0') execFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures.sh'), [MEDIA], { stdio: 'inherit' })
 export const USER = 'fin', PASS = 'fin-e2e-Pass'
 export const NOWHERE = `${'0'.repeat(31)}1`
 

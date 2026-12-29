@@ -219,7 +219,7 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
                 a.trust()
             } else {
                 a.note = if a.stranger { "Server identity changed" } else { "Can't reach the server" }
-                a.failed.push(a.held[0].clone())
+                if a.held.get_cloned(0) is .Some(w) { a.failed.push(w) }
                 a.away = true
             }
             a.found = []

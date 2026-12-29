@@ -129,6 +129,7 @@ pub fn shown_width(t: peebee.Track) -> i64 { (t.width.to_f64() * t.dots + 0.5).t
 pub fn is_stretched(t: peebee.Track) -> bool { t.dots < 0.99 || t.dots > 1.01 }
 
 priv fn shape(width: i64, height: i64) -> str {
+    if width <= 0 || height <= 0 { return "" }
     // Stretched dots seldom come out even.
     for (w, h) in [(16i64, 9i64), (4, 3)] {
         let off = width * h - height * w
@@ -169,8 +170,9 @@ pub fn begin(mut j: peebee.J, t: peebee.Track, index: i64, path: str) {
         j.n("BitDepth", t.bits)
         j.n("Level", t.level)
         j.s("PixelFormat", t.pixels)
-        j.raw("AverageFrameRate", "${t.fps}")
-        j.raw("RealFrameRate", "${t.fps}")
+        let fps = if t.fps >= 0.0 && t.fps < 1_000_000.0 { t.fps } else { 0.0 }
+        j.raw("AverageFrameRate", "$fps")
+        j.raw("RealFrameRate", "$fps")
         if t.codec == "h264" { j.b("IsAVC", true) }
         j.b("IsAnamorphic", is_stretched(t))
     }

@@ -221,6 +221,8 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     if a.route.starts_with("DELETE ") {
         if a.parts.len() == 3 && a.parts[2] != p.version || a.parts.len() > 3 { fail peebee.Refuse { status: 404 } }
         remove(st.data, p.folder)?
+        let _ = st.plugs.failed.remove(p.id)
+        st.plugs.some = list.any({ x => x.runs() })
         std.sys.Stdio.eprintln("peebee: plugin ${p.name} was deleted")
         return .Some(peebee.status(204))
     }
@@ -254,7 +256,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     p.agreed = if p.on { .Some(p.may()) } else { .None }
     p.keep(st.data)?
     let _ = st.plugs.failed.remove(p.id)
-    if p.on { st.plugs.some = true }
+    st.plugs.some = p.runs() || list.any({ x => x.runs() })
     std.sys.Stdio.eprintln("peebee: plugin ${p.name} ${p.version} is ${if p.on { "enabled. It ${p.may()}" } else { "disabled" }}")
     .Some(peebee.status(204))
 }
@@ -452,10 +454,22 @@ priv fn look(name: str, arg: lua.Value, st: peebee.State) -> lua.Value {
         }
         _ => {
             let n = std.num.min(std.num.max(arg.as_i64() ?? 10, 0).to_u64(), most)
-            let places: Vec<u64> = []
-            for k in 0..st.items.len() { if st.items[k].kind.file() { places.push(k) } }
-            places.sort_by { x, y => st.items[y].added.cmp(st.items[x].added) }
-            places.truncate(n)
+            if n == 0 { return list_of([]) }
+            let places: Vec<u64> = Vec.with_capacity(n)
+            for k in 0..st.items.len() {
+                if !st.items[k].kind.file() { continue }
+                let added = st.items[k].added
+                if places.len() == n && added <= st.items[places[n - 1]].added { continue }
+                let at = places.len()
+                while at > 0 && added > st.items[places[at - 1]].added { at -= 1 }
+                if places.len() < n { places.push(k) }
+                let j = places.len() - 1
+                while j > at {
+                    places[j] = places[j - 1]
+                    j -= 1
+                }
+                places[at] = k
+            }
             list_of(places.map({ k => about(st.items[k], st) }))
         }
     }
@@ -513,7 +527,10 @@ priv fn ask(p: Plugin, args: [lua.Value]) -> lua.Value needs { std.sys.Clock, st
 
 // JSON.
 
-priv fn from_json(v: std.json.Value) -> lua.Value {
+priv const JSON_DEPTH: u64 = 64
+
+priv fn from_json(v: std.json.Value, depth: u64 = 0) -> lua.Value {
+    if depth >= JSON_DEPTH { return .Nil }
     match v {
         .Null => .Nil
         .Bool { value } => .Bool(value)
@@ -521,12 +538,12 @@ priv fn from_json(v: std.json.Value) -> lua.Value {
         .Str { value } => lua.Value.from_str(value)
         .List { items } => {
             let out: Vec<lua.Value> = []
-            for n in 0..items.len() { out.push(from_json(items[n])) }
+            for n in 0..items.len() { out.push(from_json(items[n], depth + 1)) }
             list_of(move out)
         }
         .Object { keys, values } => {
             let out: Vec<lua.Entry> = []
-            for n in 0..keys.len() { if !(values[n] is .Null) { out.push(entry(keys[n], from_json(values[n]))) } }
+            for n in 0..keys.len() { if !(values[n] is .Null) { out.push(entry(keys[n], from_json(values[n], depth + 1))) } }
             .Table(move out)
         }
     }
@@ -534,11 +551,12 @@ priv fn from_json(v: std.json.Value) -> lua.Value {
 /// A table with the keys 1 to its length is a list, and any other an object.
 priv fn to_json(v: lua.Value) -> str fails { lua.Error } {
     let j = peebee.J.new()
-    write(mut j, v)
+    write(mut j, v, 0)?
     if j.len() > ANSWER { fail lua.Error.host("that is more than 1 MB of JSON") }
     j.text_of()
 }
-priv fn write(mut j: peebee.J, v: lua.Value) {
+priv fn write(mut j: peebee.J, v: lua.Value, depth: u64) fails { lua.Error } {
+    if depth >= JSON_DEPTH { fail lua.Error.host("JSON is nested too deeply") }
     if j.len() > ANSWER { return }
     match v {
         .Str(_) => j.text(words(v))
@@ -549,13 +567,17 @@ priv fn write(mut j: peebee.J, v: lua.Value) {
             for k in 0..entries.len() { if entries[k].key.as_i64() is .Some(n) && n >= 1 && n.to_u64() <= places.len() { places[n.to_u64() - 1] = .Some(k) } }
             if !entries.is_empty() && places.all({ x => x is .Some(_) }) {
                 j.open("[")
-                for x in places { if x is .Some(k) { write(mut j, entries[k].value) } }
+                for x in places {
+                    if j.len() > ANSWER { break }
+                    if x is .Some(k) { write(mut j, entries[k].value, depth + 1)? }
+                }
                 j.close("]")
             } else {
                 j.open("{")
                 for e in entries {
+                    if j.len() > ANSWER { break }
                     j.odd_key(words(e.key))
-                    write(mut j, e.value)
+                    write(mut j, e.value, depth + 1)?
                 }
                 j.close("}")
             }

@@ -140,11 +140,11 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
     let times: Vec<i64> = []
     // The first line says where the film's own clock starts, by ffprobe.
     for l in (std.sys.Fs.read_text(o.times) ?? "").lines() { times.push(std.num.parse_i64(l) ?? continue) }
-    if !o.times.is_empty() && times.is_empty() { return fault("no times in ${o.times}") }
+    if !o.times.is_empty() && times.len() < 2 { return fault("no times in ${o.times}") }
     let start = if times.is_empty() { 0 } else { times[0] }
     times = times.slice(std.num.min(times.len(), 1), times.len())
-    let last = if times.is_empty() { (size / 64).to_i64() - 1 } else { times.len().to_i64() - 1 }
-    let most = if times.is_empty() { (last * 1000000 / FPS).to_u64() } else { (times[times.len() - 1] - start + 1).to_u64() }
+    let last = if times.is_empty() { std.num.max((size / 64).to_i64() - 1, 0) } else { times.len().to_i64() - 1 }
+    let most = if times.is_empty() { std.num.max(last * 1000000 / FPS, 1).to_u64() } else { std.num.max(times[times.len() - 1] - start + 1, 1).to_u64() }
     let (done, shown, starts): (u64, u64, u64) = (0, 0, 1)
     let began = std.sys.Clock.now()
     let since = began
@@ -357,7 +357,9 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
         }
     }
     took.sort()
-    std.sys.Stdio.eprintln("✔ $done jumps, $shown pictures, none wrong.${if exchanged > 0 { " Another film $exchanged times." } else { "" }} $again jumps were overtaken, $starts helpers, $followed followed, $missed missed, $spoilt spoilt, ${reads * 10 / std.num.max(done, 1)} blocks and ${heard * 10 / std.num.max(done, 1)} messages for 10 jumps. Middle ${took[std.num.min(took.len() / 2, took.len() - 1)] / 1000} µs, 1 in 20 ${took[took.len() * 95 / 100] / 1000} µs, in ${(std.sys.Clock.now() - began) / 1000000} ms")
+    let mid = if took.is_empty() { 0 } else { took[took.len() / 2] / 1000 }
+    let p95 = if took.is_empty() { 0 } else { took[took.len() * 95 / 100] / 1000 }
+    std.sys.Stdio.eprintln("✔ $done jumps, $shown pictures, none wrong.${if exchanged > 0 { " Another film $exchanged times." } else { "" }} $again jumps were overtaken, $starts helpers, $followed followed, $missed missed, $spoilt spoilt, ${reads * 10 / std.num.max(done, 1)} blocks and ${heard * 10 / std.num.max(done, 1)} messages for 10 jumps. Middle $mid µs, 1 in 20 $p95 µs, in ${(std.sys.Clock.now() - began) / 1000000} ms")
     if o.kill > 0 {
         recovered.sort()
         let times = if recovered.is_empty() { "" } else { " Middle ${recovered[recovered.len() / 2] / 1000} µs, 1 in 20 ${recovered[recovered.len() * 95 / 100] / 1000} µs, worst ${recovered[recovered.len() - 1] / 1000} µs." }

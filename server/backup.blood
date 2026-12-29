@@ -47,12 +47,12 @@ pub fn slow(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mu
     let v = peebee.body_of(req)?
     if !v.is_object() { fail peebee.Refuse { status: 400 } }
     // Whoever writes to the database holds the state, so nothing changes while it is copied.
-    let data = std.sync.Shared.with_mutex(state) { mut st =>
-        if a.route == "POST backup/create" { peebee.copies.begin_by_hand(st.data)? }
-        st.data.clone()
+    let (data, raw) = std.sync.Shared.with_mutex(state) { mut st =>
+        let raw = if a.route == "POST backup/create" { peebee.copies.begin_by_hand(st.data)? } else { "" }
+        (st.data.clone(), raw)
     }
     if a.route == "POST backup/create" {
-        let name = peebee.copies.finish_by_hand(data) catch {
+        let name = peebee.copies.finish_by_hand(data, raw) catch {
             peebee.copies.Lost { why } => {
                 std.sys.Stdio.eprintln("peebee: $why")
                 fail peebee.Refuse { status: 500 }

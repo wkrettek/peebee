@@ -34,6 +34,7 @@ pub fn Tries.begin() -> Tries needs { std.sys.Env } {
 
 /// What goes out.
 priv struct Letter { title: str, text: str }
+@derive(Copy)
 priv enum Got { Ticket(i64), Later, Refused(i64), NoCurl }
 
 pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { peebee.Refuse, sql.Error, std.sys.IoError } {
@@ -120,7 +121,7 @@ pub fn slow(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mu
     if !(std.sys.Fs.exists(place(data)) ?? false) { return other("Open", letter) }
     // It may have got there the last time, when only the answer was lost.
     let got = if before is .Some(_) { look(github, data, id) } else { Option<i64>.None }
-    let out = if got is .Some(n) { Got.Ticket(n) } else { send(github, data, letter)? }
+    let out = if got is .Some(n) { Got.Ticket(n) } else { send(github, data, id, letter)? }
     match out {
         .Ticket(n) => {
             std.sync.Shared.with_mutex(state) { mut st => for t in mut st.tries.all { if t.id == id.hex() { t.number = n } } }
@@ -249,7 +250,7 @@ priv fn ask(at: str, data: str, query: str, more: Vec<str>) -> Option<(i64, str)
     let end = out.stdout.rfind("\n") ?? return .Some((0, ""))
     .Some((std.num.parse_i64(out.stdout[end + 1..].trim()) ?? 0, out.stdout[..end].clone()))
 }
-priv fn send(at: str, data: str, l: Letter) -> Got needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+priv fn send(at: str, data: str, id: peebee.Id, l: Letter) -> Got needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let j = peebee.J.new()
     j.open("{")
     j.s("title", l.title)
@@ -259,9 +260,10 @@ priv fn send(at: str, data: str, l: Letter) -> Got needs { std.sys.Fs, std.sys.P
     j.text(LABEL)
     j.close("]")
     j.close("}")
-    let file = "$data/$FOLDER/unsent"
+    let name = "unsent-${id.hex()}"
+    let file = "$data/$FOLDER/$name"
     defer std.sys.Fs.remove(file) ?? ()
-    hide(data, "unsent", j.text_of())?
+    hide(data, name, j.text_of())?
     let (code, answer) = ask(at, data, "", ["--data-binary", "@$file", "--header", "Content-Type: application/json"]) ?? return .NoCurl
     if code == 201 && (try std.json.Value.parse(answer)) is .Ok(v) && v.get_view("number") is .Some(n) && n.as_i64() is .Some(number) { return .Ticket(number) }
     if code == 0 || code == 201 || code == 408 || code == 429 || code >= 500 { .Later } else { .Refused(code) }
