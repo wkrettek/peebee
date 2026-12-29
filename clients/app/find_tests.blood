@@ -265,6 +265,37 @@ test "saved servers appear before discovery and exclude their nearby addresses" 
     assert b.other_servers().len() == 2
 }
 
+test "Home loads when the saved server misses the first identity check" {
+    let a = lone(SAVED)
+    answer(mut a, [])
+    let other = a.clone()
+    answer(mut other, [("http://nas:8096", "bb", "other")])
+    assert other.note == "Server identity changed" && sent_by(mut other).is_empty()
+    answer(mut a, [("http://nas:8096", "aa", "den")])
+    a.hear(.Awake { id: WAKE_START })
+    assert !screen_of(a).contains("button Try again")
+    assert sent_by(mut a).any({ q => q.1.starts_with("http://nas:8096/UserViews?") && q.2.contains("tok") })
+}
+
+test "a late recovery reply cannot verify a new address" {
+    let a = lone(SAVED)
+    answer(mut a, [])
+    answer(mut a, [])
+    a.hear(.Awake { id: WAKE_BACK })
+    let old = sent_by(mut a)[0]
+    press(mut a, .Retry)
+    answer(mut a, [])
+    answer(mut a, [("http://nas:8099", "aa", "den")])
+    let home = sent_by(mut a)[0]
+    assert home.1.starts_with("http://nas:8099/")
+    a.hear(.Reply { id: home.0, status: 0, body: "" })
+    answer(mut a, [])
+    answer(mut a, [])
+    assert a.misses()
+    a.hear(.Reply { id: old.0, status: 200, body: info("aa", "den") })
+    assert !a.trusts() && sent_by(mut a).is_empty()
+}
+
 test "when restoring, connection failures get a grace period" {
     let a = lone(SAVED)
     answer(mut a, [])
@@ -274,7 +305,8 @@ test "when restoring, connection failures get a grace period" {
     assert before.contains("status Connecting…") && !before.contains("button Try again")
     let early = a.clone()
     early.hear(.Awake { id: WAKE_BACK })
-    for _ in 0..2 { answer(mut early, [("http://nas:8096", "aa", "den")]) }
+    answer(mut early, [("http://nas:8096", "aa", "den")])
+    assert sent_by(mut early).any({ q => q.1.starts_with("http://nas:8096/UserViews?") && q.2.contains("tok") })
     early.hear(.Awake { id: WAKE_START })
     assert early.note.is_empty() && early.signed_in() && early.trusts()
     a.hear(.Awake { id: WAKE_START })
@@ -298,11 +330,18 @@ test "APP-1544 playback resumes on the new port of the same server" {
         assert a.failed.len() == 1
     }
     a.hear(.Awake { id: WAKE_BACK })
+    // The saved address can answer during discovery after missing the first probe.
+    let same = a.clone()
+    answer(mut same, [])
+    answer(mut same, [("http://s", "aa", "den")])
+    let resumed = sent_by(mut same)
+    assert resumed.len() == 1 && resumed[0].1.starts_with("http://s/Items/f1/PlaybackInfo")
+    assert same.trusts() && same.failed.is_empty()
     answer(mut a, [("http://s", "bb", "other")])
     answer(mut a, [("http://s:8098", "aa", "den")])
     let (_, method, url, auth, body) = request(mut a)
     assert method == "POST" && url.starts_with("http://s:8098/Items/f1/PlaybackInfo")
-    assert auth.contains("tok") && body == original && a.failed.is_empty()
+    assert auth.contains("tok") && body == original && a.failed.is_empty() && !a.stranger
     assert a.waiting.filter({ w => w.want is .Stream }).len() == 1
 }
 

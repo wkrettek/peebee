@@ -49,6 +49,79 @@ test "home shows only the rows that have something" {
     assert !all.contains("heading Continue watching") && !all.contains("heading Next up")
 }
 
+test "APP-10 Continue watching moves by points and keeps its stills while scrolling" {
+    let a = at_home()
+    let items: Vec<Item> = []
+    for n in 0..8 {
+        items.push(Item { id: "r$n", title: "Film $n", kind: "Movie", position: 10000000, ticks: 100000000, wide: "/art/$n" })
+    }
+    a.stock("resume", move items, 20)
+    let w = ui.Scene.open<Msg>(256, 800.0, 640.0)
+    for n in 0..4 { frame(mut a, mut w, n, []) }
+    let cards = in_rows().child("resume").child("cards")
+    let .Some(area) = w.rect_of(cards) else { assert false; return }
+    let x = area.x + 80.0
+    let y = area.y + 60.0
+    let first = a.home_lines().0[1][0]
+    let .Some(before) = w.rect_of(first) else { assert false; return }
+    let picture: u32 = 1
+    for job in a.take() {
+        if job is .Picture { url, .. } {
+            a.hear(.Picture { url: url.clone(), id: picture, pixels: 1000000 })
+            picture += 1
+        }
+    }
+    assert picture >= 5
+    w.input_with(mut a, .Wheel { x, y, dx: 32.0, dy: 1.0, precise: true }, draw, on)
+    frame(mut a, mut w, 4, [])
+    let .Some(after) = w.rect_of(first) else { assert false; return }
+    assert (before.x - after.x - 32.0).abs() < 0.1 && before.w == after.w && before.y == after.y
+    assert a.home_lines().0[1].len() == 3
+    assert a.glide.alpha > 0.0 && a.glide.alpha < 1.0
+    let gap = after.x + after.w + GAP / 2.0
+    w.input_with(mut a, .Wheel { x: gap, y, dx: 24.0, dy: 0.0 }, draw, on)
+    frame(mut a, mut w, 5, [])
+    assert a.glide.left > 0.0 && a.glide.left < 24.0
+    for n in 6..72 { frame(mut a, mut w, n, []) }
+    let .Some(rest) = w.rect_of(first) else { assert false; return }
+    assert (before.x - rest.x - 56.0).abs() < 0.1 && a.glide.alpha == 0.0
+    w.input_with(mut a, .Wheel { x, y, dx: 5000.0, dy: 0.0, precise: true }, draw, on)
+    a.picture_pixels = MAX_PIXELS + 1
+    frame(mut a, mut w, 72, [])
+    assert a.resume_from == 6 && !a.take().any({ d => d is .Drop { .. } })
+    w.input_with(mut a, .Wheel { x, y, dx: -5000.0, dy: 0.0, precise: true }, draw, on)
+    frame(mut a, mut w, 73, [])
+    assert a.resume_from == 0 && !a.take().any({ d => d is .Picture { .. } })
+    w.input_with(mut a, .Focus { id: carousel_arrow("next") }, draw, on)
+    frame(mut a, mut w, 74, [])
+    frame(mut a, mut w, 75, [.Tab])
+    assert w.focused() == first && w.focus_visible()
+    // Four-point trackpad deltas must carry the gap past a stationary pointer.
+    for n in 76..84 {
+        w.input_with(mut a, .Wheel { x: before.x + before.w - 6.0, y, dx: 4.0, dy: 0.0, precise: true }, draw, on)
+        frame(mut a, mut w, n, [])
+    }
+    let .Some(moved) = w.rect_of(first) else { assert false; return }
+    assert (before.x - moved.x - 32.0).abs() < 0.1
+    for n in 84..94 { frame(mut a, mut w, n, []) }
+    assert w.later.any({ t => t.msg is .Coast && t.due_ns == a.glide.until })
+    w.input_with(mut a, .Tick { now_ns: a.glide.until }, draw, on)
+    assert a.follow(mut w) && a.glide.alpha == 1.0
+    w.input_with(mut a, .Tick { now_ns: a.glide.until + 230_000_000 }, draw, on)
+    assert a.follow(mut w) && a.glide.alpha == 0.0
+    // With the heading scrolled away, the top bar leads directly to the first card.
+    assert scroll(mut w, a.list(), 86.0)
+    w.invalidate()
+    frame(mut a, mut w, 150, [])
+    let tabs = w.routing.displayed.tabs
+    let at = tabs.find_index({ t => t.owner.key == cards.bits }) ?? 0
+    assert at > 0 && tabs[at - 1].owner.key != carousel_arrow("next").bits
+    w.input_with(mut a, .Focus { id: ui.Id { bits: tabs[at - 1].owner.key } }, draw, on)
+    frame(mut a, mut w, 151, [])
+    frame(mut a, mut w, 152, [.Tab])
+    assert w.focused() == first
+}
+
 test "a film page offers to resume, until it is marked watched" {
     let a = at_home()
     press(mut a, .Show("f1"))
