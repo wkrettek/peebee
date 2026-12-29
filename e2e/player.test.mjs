@@ -227,12 +227,33 @@ test('APP-4730 a film is got ready while its page is open', { timeout: 60000 }, 
 test('APP-5870 going on with a film while the server keeps it waiting', { timeout: 90000 }, async () => {
   const usual = (await api.get('/System/Configuration')).json, it = (await api.movies()).Items.find(i => i.Name === 'Again'), kept = join(person.home, '.cache/peebee/starts'), t = truth(LONG), seen = () => eye.seen.filter(s => s.top >= 0), f = join(dir, 'Again/Again.mp4'), files = () => { try { return readdirSync(kept).filter(f => !f.endsWith('.new')) } catch { return [] } }
   await api.post('/System/Configuration', { ...usual, MinResumeDurationSeconds: 0 })
-  const press = async () => { const { x, y, w, h } = await app.see('Resume from 0:40', { role: 'button' }); eye.seen.length = 0; return eye.press(`move ${Math.round(x + w / 2)} ${Math.round(y + h / 2)}`, 'click') }, back = async () => { await app.click('Back', 'button'); await app.see('Films', { role: 'heading' }) }
+  const epoch = performance.now()
+  const trace = async tag => {
+    const controls = (await app.controls()).filter(c => c.role === 'heading' || /^(Again|Back|Play|Resume from 0:40|Add to a list|Song|Pause)$/.test(c.name))
+    const starts = files().map(file => {
+      try {
+        const data = readFileSync(join(kept,file))
+        return JSON.parse(data.subarray(-8 - Number(data.readBigUInt64BE(data.length - 8)), -8)).blocks
+      } catch { return 'missing' }
+    })
+    console.log('TRACE', process.env.RETURN, Math.round(performance.now()-epoch),tag, JSON.stringify({controls: controls.map(c=>[c.name,c.role,c.x,c.y]),starts,media: door.log.slice(-4).map(l=>[l.path.includes(it.Id),l.range,l.given])}))
+  }
+  const press = async () => { const { x, y, w, h } = await app.see('Resume from 0:40', { role: 'button' }); eye.seen.length = 0; return eye.press(`move ${Math.round(x + w / 2)} ${Math.round(y + h / 2)}`, 'click') }
+  const back = async () => {
+    if (process.env.RETURN === 'normal') await app.click('Back','button')
+    else {
+      const {x,y,w,h} = await app.see('Back',{role:'button'})
+      app.x11('mousemove','--window',app.win,Math.round(x+w/2),Math.round(y+h/2),'click','--delay','0',1)
+      if(process.env.RETURN === 'settled') await app.gone('Add to a list')
+    }
+    await app.see('Films',{role:'heading'})
+    await trace('after-back')
+  }
   try {
-    await api.watchTo(it.Id, 40); await app.click('Again', 'button'); await until('its start is kept', () => files().length === 1, 10000); await back()
+    await trace('before'); await api.watchTo(it.Id, 40); await app.click('Again', 'button'); await until('its start is kept', () => files().length === 1, 10000); await trace('kept'); await back()
     // From now on nothing about a film comes any more.
     door.always({ late: 60000 }); const n = door.log.length; await app.click('Again', 'button'); await app.see('Resume from 0:40', { role: 'button' }); await sleep(1500) // sleep: a person reads
-    const at = await press(); await until('the first picture', () => seen().length > 0, 3000); assert.ok(seen()[0].t - at < 400, `it came ${(seen()[0].t - at).toFixed(0)} ms after Resume`)
+    await trace('press'); const at = await press(); await until('the first picture', () => seen().length > 0, 3000).catch(async e => { await trace('miss'); throw e }); await trace('first'); assert.ok(seen()[0].t - at < 400, `it came ${(seen()[0].t - at).toFixed(0)} ms after Resume`)
     const first = t.numbers[due(t.times, 40)]; assert.ok(Math.abs(seen()[0].top - first) < 3, `it goes on with ${seen()[0].top}, not ${first}`); await until('five seconds of it', () => seen().at(-1).top > first + 5 * 24, 8000)
     assert.ok(door.log.slice(n).every(l => l.given === 0), 'nothing came from the server')
     // The server is back before what was kept is over, and nobody notices.
