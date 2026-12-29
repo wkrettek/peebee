@@ -128,6 +128,24 @@ test "an advancing clock without a picture retries once with decoded video at th
     }
 }
 
+test "APP-20 a missing picture after a native jump retries from the landing point" {
+    for target in [200.0f64, 40.0] {
+        let a = watching(100.0, STREAM)
+        a.host.overlays = true
+        a.host.under = true
+        let _ = a.take()
+        a.player.guess = .Some(("resume", 100.0))
+        a.hear(.Media { now: .NoPicture, at: 100.0 })
+        a.hear(.Media { now: .NoPicture, at: target })
+        assert a.player.at == target && a.player.guess.is_none() && a.take().is_empty()
+        a.hear(.Media { now: .NoPicture, at: target + 0.75 })
+        assert a.take().is_empty()
+        a.hear(.Media { now: .NoPicture, at: target + 1.0 })
+        let (_, _, _, _, body) = request(mut a)
+        assert body.contains("\"StartTimeTicks\":${ticks(target)}")
+    }
+}
+
 test "brief frame delays and songs do not trigger video conversion" {
     let a = watching(233.0, STREAM)
     let _ = a.take()

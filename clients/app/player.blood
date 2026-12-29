@@ -140,7 +140,8 @@ pub struct Player {
     pub going: bool = true
     waiting: bool = false
     on_card: bool = false
-    unseen: f64 = -1.0
+    /// First and latest clock readings without a picture.
+    unseen: Option<(f64, f64)> = .None
     stalls: Stalls = Stalls {}
     pub failed: bool = false
     failure: str = ""
@@ -705,10 +706,17 @@ fn App.stalled(mut a: App) {
 fn App.media(mut a: App, now: Playback, at: f64) {
     if !a.player.open { return }
     if !a.player.started || a.player.failed { return }
+    // AVKit can jump without sending the in-app seek command.
+    let previous = if a.player.unseen is .Some((_, last)) { last } else { a.player.at }
+    if a.system_player() && now != .Failed && at >= 0.0 && (at - previous).abs() > 1.0 {
+        a.player.guess = .None
+        a.player.unseen = .None
+        a.player.at = at
+    }
     if now is .NoPicture && !a.player.song {
-        if a.player.unseen < 0.0 || at < a.player.unseen { a.player.unseen = at }
-        if at - a.player.unseen < 1.0 { return }
-        a.player.unseen = -1.0
+        let start = if a.player.unseen is .Some((first, _)) && first <= at { first } else { at }
+        if at - start < 1.0 { a.player.unseen = .Some((start, at)); return }
+        a.player.unseen = .None
         a.cancel_change()
         if a.player.encoded { return a.cannot_play() }
         a.player.prepared = false
@@ -721,7 +729,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
         a.todo.push(.Stop)
         return a.ask_stream()
     }
-    a.player.unseen = -1.0
+    a.player.unseen = .None
     if now is .Failed | .Ended { a.cancel_change() }
     if now is .Failed {
         a.player.buffered = 0.0
@@ -740,11 +748,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
         a.look_for_file()
         return
     }
-    if at >= 0.0 {
-        // AVKit can jump without sending the in-app seek command.
-        if a.system_player() && (at - a.player.at).abs() > 1.0 { a.player.guess = .None }
-        a.player.at = at
-    }
+    if at >= 0.0 { a.player.at = at }
     if a.note.starts_with("Couldn't switch ") && at >= a.player.awake { a.note = "" }
     a.player.waiting = now is .Waiting
     match now {
@@ -1004,7 +1008,7 @@ fn App.jump_near(mut a: App, to: f64, loose: f64) {
     if a.player.failed { return }
     a.player.guess = .None
     a.player.stalls = Stalls {}
-    a.player.unseen = -1.0
+    a.player.unseen = .None
     a.player.at = a.player.within(to)
     a.player.buffered = 0.0
     a.player.awake = a.player.at + STAY
