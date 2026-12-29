@@ -2060,13 +2060,17 @@ scenario('APP-1223 the volume stays as it was', async () => {
   app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Red Tide'); await is('50%'); await heard(0.5)
 })
 scenario('APP-1224 subtitles that were on are on again', async () => {
-  await home(); await play('Deep Trench'); await app.see('Subtitles', { role: 'button' }); await app.key('c'); await app.see('Hello from the trench', { ms: 8000 }); await app.click('Back', 'button')
+  // Home takes the player's Back position while the film's details are open.
+  const backToMovies = async () => {
+    await app.click('Back', 'button'); await app.see('Home', { role: 'button' })
+    await app.click('Back', 'button'); await app.gone('Home'); await app.see('Movies', { role: 'heading' })
+  }
+  await home(); await play('Deep Trench'); await app.see('Subtitles', { role: 'button' }); await app.key('c'); await app.see('Hello from the trench', { ms: 8000 }); await backToMovies()
   // A press where the button would be on a film without words can't turn off the preference.
-  await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' })
   await app.click('Red Tide', 'button'); await app.click('Play', 'button'); await shows('Red Tide')
   const cc = await app.see('Subtitles', { role: 'button' }); assert.ok(cc.disabled)
   await app.clickAt(cc.x + cc.w / 2, cc.y + cc.h / 2); await app.see('Pause', { role: 'button' })
-  await app.click('Back', 'button'); await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' })
+  await backToMovies()
   await app.click('Deep Trench', 'button')
   await app.click('Play', 'button'); await app.see('Hello from the trench', { ms: 20000 })
   // The server is slow with the news that they are off. It hears that the film was left only after that, or a Jellyfin writes the old choice last.
