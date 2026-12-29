@@ -6,7 +6,7 @@ version=$(tools/version.sh)
 server="peebee-$version-macos-arm64"
 app="peebee-app-$version-macos-arm64"
 ./build.sh
-clients/build.sh web
+BLOOD_CC="$(brew --prefix llvm@22)/bin/clang" BLOOD_WASM_LD="$(brew --prefix lld@22)/bin/wasm-ld" clients/build.sh web
 cd build
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
