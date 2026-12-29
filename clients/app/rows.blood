@@ -7,8 +7,8 @@ const SHEET: f32 = 640.0
 fn sheet_room(mut v: ui.View<Msg>) -> f32 { std.num.min(v.width() - 2.0 * EDGE, SHEET) }
 
 /// What is in the middle of a list that scrolls. The list itself is as wide as the window, so that the wheel works beside it.
-const CENTERED: ui.Box = ui.Box { h: .Fill, align: .Center, justify: .Center }
 const MIDDLE: ui.Box = ui.Box { gap: 8.0, align: .Center }
+const CENTERED: ui.Box = ui.Box { h: .Fill, align: .Center, justify: .Center }
 /// Keep rows compact on a phone on its side, with space to wrap a long name.
 fn low(mut v: ui.View<Msg>) -> bool { v.height() < 480.0 }
 

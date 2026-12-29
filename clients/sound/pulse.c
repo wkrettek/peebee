@@ -62,7 +62,6 @@ typedef struct {
 #undef X
 } Ear;
 
-
 // Waits for the sound server or for our own bell, whichever comes first.
 static int listen_too(struct pollfd *f, unsigned long n, int ms, void *us) {
     Ear *e = us;

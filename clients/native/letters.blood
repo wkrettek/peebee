@@ -38,7 +38,7 @@ priv fn font_with(letter: u64) -> str needs { std.sys.Process } {
             }
         }
     }
-    let _ = kid.wait() ?? return ""
+    let _ = (try kid.wait()).ok()
     std.text.from_utf8_lossy(out.view_of()).trim()
 }
 

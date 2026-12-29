@@ -15,10 +15,10 @@ typedef struct {
     void (*close)(void *ear);
 } Way;
 
-static int64_t now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
+static inline int64_t now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
 
 // Takes the bytes out of the bell, so that it can ring again.
-static void hush(int bell) {
+static inline void hush(int bell) {
     char rung[64];
     for (;;) {
         ssize_t got = read(bell, rung, sizeof rung);
