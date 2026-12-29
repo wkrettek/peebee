@@ -3,6 +3,7 @@ import { after, before } from 'node:test'
 import { player as test } from './shard.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
@@ -49,13 +50,15 @@ const leave = async () => {
   const page = ms => until('Play on the film page', async () => await app.find('Add to a list', 'button') && await app.find('Play', 'button'), ms)
   // The first press may only leave the full screen. A second one too early would leave the film's page as well.
   await app.key('Escape'); await page(1500).catch(() => app.key('Escape')); await page(10000)
-  await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+  await app.click('Back', 'button'); await app.gone('Add to a list'); await app.see('Films', { role: 'heading' })
 }
 /// Opens a film, does something in it, and goes back to the list.
 let began = 0
 const watching = async (name, what) => {
   // What the eye says is read late while a key is pressed, so what it saw of the film before may still come.
-  await app.click(named(name), 'button'); await app.see('Play', { role: 'button' }); await eye.still(150); eye.seen.length = 0; began = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
+  await app.click(named(name), 'button')
+  await Promise.all([app.see(named(name), { role: 'heading' }), waitForPlay(10000), eye.still(150)])
+  eye.seen.length = 0; began = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   try { await what(truth(name)) } finally { await leave() }
 }
 /// Stops at the film's very start.
@@ -86,13 +89,13 @@ for (const name of FILMS) {
   }))
 }
 
-const waitForPlay = async () => {
+const waitForPlay = async (ms = 5000) => {
   let previous
   await until('Play to settle inside the window', async () => {
     const play = await app.find('Play', 'button'), settled = play && play.y === previous && play.y >= 0 && play.y + play.h <= SIZE.height
     previous = play?.y
     return settled
-  }, 5000)
+  }, ms)
 }
 
 test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
@@ -386,9 +389,19 @@ test('APP-3497 APP-6930 the server goes away while a film plays, and comes back'
 test('APP-34950 the sound of a film is heard with its picture, and only then', { timeout: 40000 }, async () => {
   await app.click('Lips', 'button'); eye.seen.length = 0; await room.listen(); await room.further(100); await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   try {
-    const wait = ms => sleep(ms), press = async key => await eye.press(`key ${key}`) * 1e6 // sleep: it plays, and is listened to
-    await wait(2200); const stops = await press('space'); await wait(800); const goes = await press('space'); await wait(1400); const jumps = await press('Right'); await wait(2200)
-    const hushed = await press('m'); await wait(1000); const loud = await press('m'); await wait(1700); const ends = await press('space'); await room.further(300)
+    // The first half of each second encodes its number. Press in the gap between tones.
+    const press = async (key, second) => {
+      if (second !== undefined) {
+        const signal = AbortSignal.timeout(5000)
+        while (!eye.seen.some(s => s.top >= second * 24 + 16)) await once(eye.kid.stdout, 'data', { signal })
+      }
+      return await eye.press(`key ${key}`) * 1e6
+    }
+    const stops = await press('space', 2)
+    await sleep(800) // sleep: listen for silence while paused
+    const goes = await press('space'), jumps = await press('Right', 3)
+    const hushed = await press('m', 15), loud = await press('m', 16), ends = await press('space', 18)
+    await room.further(300)
     const seen = eye.seen.filter(s => s.top >= 0).map(s => ({ t: s.t * 1e6, at: s.top / 24 })), shown = t => { const s = seen.findLast(s => s.t <= t); return s ? s.at + Math.min((t - s.t) / 1e9, 1 / 24) : NaN }
     // A number that a key cut off can't be understood.
     const cut = m => [stops, jumps, hushed, ends].some(p => p > m.at && p < m.at + 6e8), marks = room.marks().filter(m => !cut(m)), off = marks.map(m => ({ second: m.second, off: Math.round((m.second - shown(m.at)) * 1000) }))
@@ -415,7 +428,8 @@ test('APP-34956 a song plays, stands still, jumps and ends', { timeout: 40000 },
 })
 
 test('APP-3518 a film that the server converts', { timeout: 90000 }, async () => {
-  await app.click('Other', 'button'); eye.seen.length = 0; await room.listen(); const tried = door.log.length; await app.click('Resume from 3:23', 'button')
+  await eye.still(150); eye.seen.length = 0
+  await app.click('Other', 'button'); await room.listen(); const tried = door.log.length; await app.click('Resume from 3:23', 'button')
   // The numbers and the spoken seconds begin anew every 20 s. A keyframe may show first, and an encoder can make a number unreadable.
   const all = [], shown = () => eye.seen.filter(s => s.top >= 0), here = async (what, to) => {
     const n = Math.round(to % 20 * 24), right = s => s.t >= at + 100 && Math.abs(s.top - n) < 6; await until(what, () => shown().some(right), 15000); await until('it plays on', () => shown().length > shown().findIndex(right) + 36, 5000)

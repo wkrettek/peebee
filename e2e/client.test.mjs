@@ -25,7 +25,8 @@ class Door {
     const d = new Door(); d.shut = false; d.log = []; d.queue = []; d.sockets = new Set(); d.met = d.far = 0
     d.http = createServer((req, res) => {
       if (d.shut || d.loses?.test(req.url)) return req.socket.destroy()
-      d.log.push(`${req.method} ${req.url}`); (req.socket.asked ??= []).push(req.url.split('?')[0]); (d.by ??= {})[req.url.split('?')[0]] = req.socket.asked
+      d.log.push(`${req.method} ${req.url}`); (req.socket.asked ??= []).push(req.url.split('?')[0])
+      if (req.url === '/System/Info/Public') d.first ??= req.socket.asked
       if (req.headers.authorization || req.headers['x-emby-authorization'] || req.headers['x-emby-token']) d.identified = true
       if (d.desk && /^\/Peebee\/Report/.test(req.url)) return d.report(req, res)
       // As a proxy does whose server is gone.
@@ -260,7 +261,13 @@ if (CLIENT === 'native') {
   const other = async (port, name = 'den') => { const s = createServer((q, r) => { s.heard.push({ url: q.url, headers: JSON.stringify(q.headers) }); r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ Id: 'b'.repeat(32), ServerName: name, Version: '12.4.0', ProductName: 'Jellyfin Server' })) }); s.heard = []; await new Promise(r => s.listen(port, '127.0.0.1', r)); const it = { heard: s.heard, close: () => { s.closeAllConnections(); return new Promise(r => s.close(r)) } }; open.push(it); return it }
   const shut = async d => { open.splice(open.indexOf(d), 1); await d.close() }
   // They need the ports for themselves.
-  const alone = f => async () => { if (!await free()) return console.log('# left out: a server is running here'); try { await f() } finally { for (const d of open.splice(0)) await d.close() } }
+  const alone = f => async () => {
+    if (!await free()) {
+      if (process.env.GITHUB_ACTIONS === 'true') throw Error('server discovery needs ports 8096–8105')
+      return console.log('# left out: a server is running here')
+    }
+    try { await f() } finally { for (const d of open.splice(0)) await d.close() }
+  }
 
   scenario('APP-4790 no Vulkan driver', async () => {
     const none = { VK_ICD_FILENAMES: '/nowhere', VK_DRIVER_FILES: '/nowhere' }, r = spawnSync(process.env.PEEBEE_CLIENT ?? process.env.PEEBEE_NATIVE ?? new URL('../build/peebee-client', import.meta.url).pathname, [], { env: { ...app.env, ...none }, encoding: 'utf8', timeout: 10000 })
@@ -1284,7 +1291,8 @@ scenario('APP-5160 a film in two files', async () => {
     let label; await until('its place', async () => { for (let n = 30; n < 45; n++) if (await app.find(label = `Resume part 2 from 0:${n}`)) return true }, 5000); assert.equal(await app.find('Play part 2'), undefined)
     await app.click(label, 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await until('it to go on there', async () => (await app.position()) >= 30, 5000); await until('the server to know', () => playing(two.Id), 5000)
     // In a list too, where nobody opened its page.
-    list = (await api.post('/Playlists', { Name: 'Evening', Ids: [Id], UserId: api.userId })).json.Id; for (let i = 0; i < 3; i++) await app.click('Back', 'button')
+    list = (await api.post('/Playlists', { Name: 'Evening', Ids: [Id], UserId: api.userId })).json.Id
+    await app.click('Back', 'button'); await app.see('Two Reels', { role: 'heading' }); await app.click('Home', 'button'); await app.see('Home', { role: 'heading' })
     await library('Playlists'); await app.click('Evening', 'button'); await app.click('Play all', 'button'); await until('the first part', () => playing(Id), 20000); await until('the second part again', () => playing(two.Id), 30000)
   } finally { if (list) await api.del(`/Items/${list}`); await api.del('/Library/VirtualFolders?name=Reels'); rmSync(dir, { recursive: true, force: true }) }
 })
@@ -2052,13 +2060,17 @@ scenario('APP-1223 the volume stays as it was', async () => {
   app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Red Tide'); await is('50%'); await heard(0.5)
 })
 scenario('APP-1224 subtitles that were on are on again', async () => {
-  await home(); await play('Deep Trench'); await app.see('Subtitles', { role: 'button' }); await app.key('c'); await app.see('Hello from the trench', { ms: 8000 }); await app.click('Back', 'button')
+  // Home takes the player's Back position while the film's details are open.
+  const backToMovies = async () => {
+    await app.click('Back', 'button'); await app.see('Home', { role: 'button' })
+    await app.click('Back', 'button'); await app.gone('Home'); await app.see('Movies', { role: 'heading' })
+  }
+  await home(); await play('Deep Trench'); await app.see('Subtitles', { role: 'button' }); await app.key('c'); await app.see('Hello from the trench', { ms: 8000 }); await backToMovies()
   // A press where the button would be on a film without words can't turn off the preference.
-  await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' })
   await app.click('Red Tide', 'button'); await app.click('Play', 'button'); await shows('Red Tide')
   const cc = await app.see('Subtitles', { role: 'button' }); assert.ok(cc.disabled)
   await app.clickAt(cc.x + cc.w / 2, cc.y + cc.h / 2); await app.see('Pause', { role: 'button' })
-  await app.click('Back', 'button'); await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' })
+  await backToMovies()
   await app.click('Deep Trench', 'button')
   await app.click('Play', 'button'); await app.see('Hello from the trench', { ms: 20000 })
   // The server is slow with the news that they are off. It hears that the film was left only after that, or a Jellyfin writes the old choice last.
@@ -2206,8 +2218,15 @@ scenario('APP-12203 a very large library', async () => {
   assert.equal(lists.length, 1)
   assert.match(lists[0], /[?&]limit=[1-9]\d*\b/i)
   await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); assert.ok(door.packed); assert.ok(door.met - met <= 8, `${door.met - met} connections`)
-  // The first question of all, who the server is, opens the connection that one of the next takes. They go out together.
-  if (CLIENT === 'native') { app = await person.reopen(); await app.see('Movies', { role: 'button' }); assert.ok(door.by['/System/Info/Public'].length > 1, `only ${door.by['/System/Info/Public']}`) }
+  // Home can show saved lists before the first connection is used again.
+  if (CLIENT === 'native') {
+    door.first = null
+    app = await person.reopen(); await app.see('Movies', { role: 'button' })
+    const next = await until('another request on the first connection', () => door.first?.[1], 5000)
+    assert.equal(door.first[0], '/System/Info/Public')
+    const homePaths = ['/UserViews', '/Peebee/Report', '/UserItems/Resume', '/Shows/NextUp', '/Items/Latest', '/Items', '/UserImage']
+    assert.ok(homePaths.includes(next) || /^\/Items\/[^/]+\/Images\/Primary$/.test(next), next)
+  }
 })
 scenario('APP-12204 posters are kept for the next start', async () => {
   const posters = from => door.log.slice(from).filter(l => /Images.Primary/.test(l)).length, start = door.log.length
