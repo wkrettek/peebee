@@ -9,6 +9,12 @@ for devices that need it, and takes over from Jellyfin. It has a web client and 
 Jellyfin server too.
 [SPEC.md](SPEC.md) says what it must do, and `e2e/` checks it. Not affiliated with the Jellyfin project.
 
+## Untagged builds
+
+Each push to main builds the desktop app and server for both platforms. Download `linux-x86-64` or
+`macos-arm64` from a successful **release** workflow run. Each contains two archives and their SHA-256 checksums.
+The **ci** workflow's `build` artifact is for tests. Nightlies and tags use the release archives from the same commit.
+
 ## Try the server locally
 
 Get the Linux server archive and install FFmpeg as described in [Installing](docs/installing.md).

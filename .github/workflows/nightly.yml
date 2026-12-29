@@ -1,4 +1,4 @@
-# Every night, if main has changed since the last one, the server and the Linux app come out as a pre-release. Beside them run
+# Every night, if main has changed since the last one, the tested archives come out as a pre-release. Beside them run
 # the wide tests, and whatever else is too slow for ci.yml. A red test here is a ticket, and holds nothing back.
 # When asked for: gh workflow run nightly
 name: nightly
@@ -52,19 +52,15 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    permissions: { contents: write } # the pre-release
+    permissions: { actions: read, contents: write } # the pre-release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 0 } # with the tags, for what is new since the last one
       - id: new
         run: if git describe --tags --exact-match --match 'v*' 2>/dev/null; then echo 'This is out already.'; else echo run=true >> "$GITHUB_OUTPUT"; fi
       - if: steps.new.outputs.run
-        run: tools/setup.sh clients
-      - if: steps.new.outputs.run
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: { path: ~/.peebee/film-*, key: "film-${{ hashFiles('clients/film/build.sh') }}" }
-      - if: steps.new.outputs.run
-        run: . ~/.peebee/env && tools/nightly.sh build
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: tools/download-release.sh && tools/nightly.sh notes
       # Only this step can write to the repository.
       - if: steps.new.outputs.run
         run: tools/nightly.sh publish

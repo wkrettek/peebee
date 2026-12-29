@@ -4,13 +4,14 @@ In Peebee’s apps you can add people and set their limits, sort and filter a li
 collections, and change picture quality during a film. The next episode can start by itself. In the browser
 you can also play an album or start with a song.
 
-The downloads below require [x86-64-v3](https://github.com/wkrettek/peebee/blob/vVERSION/docs/installing.md#what-you-need).
+The Linux downloads below require [x86-64-v3](https://github.com/wkrettek/peebee/blob/vVERSION/docs/installing.md#what-you-need).
 
 | What you need | What to download |
 |---|---|
 | Server and web client | `peebee-VERSION-linux-x86-64.tar.gz` and your system's FFmpeg. See [Installing](https://github.com/wkrettek/peebee/blob/vVERSION/docs/installing.md). |
 | Server with FFmpeg in a container | `ghcr.io/wkrettek/peebee:VERSION`. The [container guide](https://github.com/wkrettek/peebee/blob/vVERSION/docs/container.md) has a Compose file. The image builds after publication. |
 | Linux desktop app | `peebee-app-VERSION-linux-x86-64.tar.gz`. Follow the included `README.md`. You need Vulkan and a server. |
+| Apple Silicon Macs | `peebee-app-VERSION-macos-arm64.tar.gz` for the app or `peebee-VERSION-macos-arm64.tar.gz` for the server and web client. See the included `README.md`. |
 
 Download the matching `.sha256` file beside your archive. For the server, check and try it like this.
 
