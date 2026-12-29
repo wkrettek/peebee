@@ -96,6 +96,19 @@ test "APP-60 a failed iPhone stream retries once without copying video or audio"
     assert a.player.failed && !a.expects(.Stream)
 }
 
+test "APP-28 losing the server on iOS recovery exposes retry at the current position" {
+    let a = watching(42.0, STREAM)
+    a.host.overlays = true
+    a.host.under = true
+    let _ = a.take()
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 0, body: "" })
+    assert a.player.failed && a.take().any({ d => d is .Stop })
+    press(mut a, .PlayAgain)
+    assert request(mut a).4.contains("\"StartTimeTicks\":420000000")
+}
+
 test "an advancing clock without a picture retries once with decoded video at the resume position" {
     for source in [FILE, STREAM] {
         let a = watching(233.0, source)
@@ -1218,4 +1231,43 @@ test "APP-4730 a delayed dub cannot override a reset to server audio" {
     let _ = a.take()
     a.hear(.Reply { id: dub, status: 200, body: STREAM })
     assert !a.take().any({ d => d is .Ready { .. } })
+}
+
+test "APP-20 closing the iOS player stops the film and returns to Home" {
+    let a = signed_in()
+    let _ = a.take()
+    a.host.overlays = true
+    a.host.under = true
+    press(mut a, .Play { id: "f1", from: ticks(100.0) })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: FILE })
+    let started = a.take()
+    assert started.any({ d => d is .NativePlayer })
+    a.hear(.Media { now: .Playing, at: 107.25 })
+    heard(mut a)
+    a.hear(.Remote { press: .Stop })
+    assert a.screen() == .Home && !a.player.open
+    assert wishes(mut a) == ["stop", "http://s/Sessions/Playing/Stopped 1072500000"]
+}
+
+test "APP-20 stay in the selected iOS player when retrying a missing picture" {
+    let a = signed_in()
+    let _ = a.take()
+    a.host.overlays = true
+    a.host.under = true
+    press(mut a, .PeebeePlayer)
+    assert a.take().any({ d => d is .Keep { text } && likes_in(text).peebee_player })
+    press(mut a, .Play { id: "f1", from: ticks(233.0) })
+    let (first, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: first, status: 200, body: FILE })
+    let started = a.take()
+    assert started.any({ d => d is .Play { .. } }) && !started.any({ d => d is .NativePlayer })
+    press(mut a, .NativePlayer)
+    assert a.take().any({ d => d is .NativePlayer })
+    a.hear(.Media { now: .NoPicture, at: 233.0 })
+    a.hear(.Media { now: .NoPicture, at: 234.0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: STREAM })
+    assert a.take().any({ d => d is .NativePlayer })
+    assert a.likes.peebee_player
 }

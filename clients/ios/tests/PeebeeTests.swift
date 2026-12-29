@@ -145,22 +145,30 @@ final class PeebeeTests: XCTestCase {
         picture("4 film")
 
         tap("Play")
-        // APP-20: both players share the film and its pause state.
+        // APP-20: Close returns to the film page.
         let system = app.otherElements["PeebeeSystemPlayer"].firstMatch
         XCTAssertTrue(system.waitForExistence(timeout: 30))
         picture("5 system player")
         let close = app.buttons.matching(NSPredicate(format: "label IN {'Close', 'Done'}")).firstMatch
         close.tap()
+        see("Favourite", 5)
+        tap("Back")
+        tap("Back")
+
+        // Peebee controls are an explicit choice, including after a relaunch.
+        tap("Settings")
+        if !thing("Use Peebee player").isHittable { app.swipeUp() }
+        tap("Use Peebee player")
+        tap("Back")
+        tap("Movies")
+        tap("Long Drift")
+        tap("Play")
         see("Pause", 30)
         try checkSigns()
         // Pause is already visible. A second wait can outlast the controls.
         thing("Pause").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         see("Play")
         see("Speed")
-        tap("iOS player")
-        XCTAssertTrue(system.waitForExistence(timeout: 5))
-        close.tap()
-        see("Play")
         tap("Full screen")
         see("Leave full screen")
         waitForLandscape(true)
@@ -179,10 +187,15 @@ final class PeebeeTests: XCTestCase {
 
         // A clock can advance without a picture. Check the pixels after a fresh resume.
         tap("Position")
-        tap("Back")
+        tap("iOS player")
+        XCTAssertTrue(system.waitForExistence(timeout: 5))
+        see("Play")
+        close.tap()
         let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from'")).firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 10))
         resume.tap()
+        see("Pause", 30)
+        tap("iOS player")
         XCTAssertTrue(system.waitForExistence(timeout: 30))
         see("Pause", 30)
         sleep(4)
@@ -224,8 +237,6 @@ final class PeebeeTests: XCTestCase {
         tap("Movies")
         tap("A Green Sea")
         tap("Play")
-        XCTAssertTrue(system.waitForExistence(timeout: 10))
-        close.tap()
         see("Pause", 5)
         let cached = XCUIScreen.main.screenshot()
         picture("7 cached", cached)

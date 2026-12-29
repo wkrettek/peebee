@@ -74,9 +74,9 @@ final class Host {
     }
 
     func returned() {
-        guard system.controller != nil else { return }
+        guard system.controller != nil, !system.inPicture else { return }
         system.close()
-        hear("Moved")
+        hear(["Remote": ["press": "Stop"]])
     }
 
     // MARK: Talking to the app
@@ -124,7 +124,7 @@ final class Host {
         DispatchQueue.main.async { [self] in
             waking = false
             // The Blood surface is suspended while AVKit covers it, including in PiP.
-            if system.controller != nil || surface?.window == nil { jobs() }
+            if system.controller != nil || surface?.window == nil || UIApplication.shared.applicationState != .active { jobs() }
             else { surface?.perform(Selector(("tick:")), with: nil) }
         }
     }
@@ -196,10 +196,8 @@ final class Host {
         case "Play":
             let background = UIApplication.shared.applicationState == .background && !system.inPicture
             film.play(url, at: at, going: !background && (d["going"] as? Bool ?? true))
-            if background { return }
-            if let page { system.show(from: page, film: film) }
         case "NativePlayer":
-            if let page { system.show(from: page, film: film) }
+            if let page, UIApplication.shared.applicationState != .background { system.show(from: page, film: film) }
         case "Caption": system.caption(d["line"] as? String ?? "")
         case "FullScreen": page?.setFullScreen(d["on"] as? Bool ?? false)
         case "Speed": film.setSpeed(d["rate"] as? Float ?? 1)

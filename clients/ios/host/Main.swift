@@ -34,6 +34,16 @@ final class PlayerViewController: BloodViewController {
         fullScreen && traitCollection.userInterfaceIdiom == .phone ? .landscape : super.supportedInterfaceOrientations
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        guard presentedViewController?.isBeingDismissed == true else { return }
+        if let transition = transitionCoordinator, transition.isInteractive {
+            transition.notifyWhenInteractionChanges { context in
+                if !context.isCancelled { Host.shared.returned() }
+            }
+        } else { Host.shared.returned() }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if presentedViewController == nil { Host.shared.returned() }
@@ -64,6 +74,7 @@ final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
     private(set) var inPicture = false
     private let subtitle = UILabel()
     private var prepared: AVPlayerViewController?
+    private weak var presenter: UIViewController?
 
     func prepare(_ player: AVPlayer) {
         guard controller == nil && prepared == nil else { return }
@@ -103,6 +114,7 @@ final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
                 subtitle.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -54)
             ])
         }
+        presenter = page
         controller = vc
         film.system = self
         page.present(vc, animated: false)
@@ -126,10 +138,15 @@ final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
         playerViewControllerDidStopPictureInPicture(player)
     }
     func playerViewController(_ player: AVPlayerViewController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
-        completion(player === controller && player.presentingViewController != nil)
+        guard player === controller else { return completion(false) }
+        if player.presentingViewController != nil { return completion(true) }
+        guard let presenter, presenter.view.window != nil, presenter.presentedViewController == nil else { return completion(false) }
+        presenter.present(player, animated: true) { completion(player.presentingViewController != nil) }
     }
     func playerViewControllerDidStopPictureInPicture(_ player: AVPlayerViewController) {
+        guard player === controller else { return }
         inPicture = false
-        if UIApplication.shared.applicationState == .background { Host.shared.closing() }
+        if player.presentingViewController == nil { Host.shared.returned() }
+        else if UIApplication.shared.applicationState == .background { Host.shared.closing() }
     }
 }
