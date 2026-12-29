@@ -34,12 +34,35 @@ install_packages() {
     $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null
   fi
 }
+update_packages() {
+  echo "updating package lists"
+  # A package server that takes the connection and says nothing would hold it up for half an hour.
+  quick='-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=4'
+  if [ -n "${PEEBEE_CI:-}" ]; then
+    quick="--no-install-recommends -o Acquire::http::Timeout=8 -o Acquire::https::Timeout=8 -o Acquire::Retries=2"
+    # All CI packages come from Ubuntu. Skip the runner's third-party repositories.
+    if [ -s /etc/apt/sources.list.d/ubuntu.sources ]; then
+      quick="$quick -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-"
+    fi
+  fi
+  # shellcheck disable=SC2086
+  $sudo apt-get update -qq $quick
+}
 packages() {
   missing='' repair=''
   for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
   [ -z "$missing" ] && return
+  if [ "${PEEBEE_CI:-}" = packages ] || [ "${PEEBEE_CI:-}:${FETCH_BUILD_DEBS:-}" = build:true ]; then
+    update_packages
+    # A failed cache restore may leave a partial archive.
+    rm -f "$RUNNER_TEMP"/packages/*.deb
+    mkdir -p "$RUNNER_TEMP/packages/partial"
+    # shellcheck disable=SC2086
+    $sudo apt-get install -y -qq $quick --download-only -o "Dir::Cache::archives=$RUNNER_TEMP/packages" $missing
+    [ "$PEEBEE_CI" = packages ] && return
+  fi
   if [ -n "${PEEBEE_CI:-}" ] && [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP/packages" ]; then
-    # The packages job already resolved dependencies. Keep apt for different runner images.
+    # APT already resolved dependencies. Keep it as a fallback for different runner images.
     if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
       # shellcheck disable=SC2086
       $sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-unsafe-io -G --install \
@@ -54,24 +77,7 @@ packages() {
       -o Dir::Etc::sourceparts=- "$RUNNER_TEMP"/packages/*.deb $missing && return
     echo "runner packages differ, fetching from Ubuntu"
   fi
-  echo "updating package lists"
-  # A package server that takes the connection and says nothing would hold it up for half an hour.
-  quick='-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=4'
-  if [ -n "${PEEBEE_CI:-}" ]; then
-    quick="--no-install-recommends -o Acquire::http::Timeout=8 -o Acquire::https::Timeout=8 -o Acquire::Retries=2"
-    # All CI packages come from Ubuntu. Skip the runner's third-party repositories.
-    if [ -s /etc/apt/sources.list.d/ubuntu.sources ]; then
-      quick="$quick -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-"
-    fi
-  fi
-  # shellcheck disable=SC2086
-  $sudo apt-get update -qq $quick
-  if [ "${PEEBEE_CI:-}" = packages ]; then
-    mkdir -p "$RUNNER_TEMP/packages/partial"
-    # shellcheck disable=SC2086
-    $sudo apt-get install -y -qq $quick --download-only -o "Dir::Cache::archives=$RUNNER_TEMP/packages" $missing
-    return
-  fi
+  update_packages
   echo "installing$missing"
   # shellcheck disable=SC2086
   install_packages $repair $quick $missing
