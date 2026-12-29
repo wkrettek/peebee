@@ -26,7 +26,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 final class PlayerViewController: BloodViewController {
     private var fullScreen = false
-    private weak var fullScreenScene: UIWindowScene?
     private var restorePortrait = false
     private var playing = false
 
@@ -49,6 +48,7 @@ final class PlayerViewController: BloodViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if presentedViewController == nil { Host.shared.returned() }
+        if !fullScreen && restorePortrait { updateOrientation() }
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -64,16 +64,21 @@ final class PlayerViewController: BloodViewController {
     func setFullScreen(_ on: Bool) {
         guard fullScreen != on else { return }
         if on {
-            fullScreenScene = view.window?.windowScene
-            restorePortrait = fullScreenScene?.effectiveGeometry.interfaceOrientation.isPortrait == true
+            restorePortrait = view.window?.windowScene?.effectiveGeometry.interfaceOrientation.isPortrait == true
         }
         fullScreen = on
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
-        guard traitCollection.userInterfaceIdiom == .phone else { return }
+        // UIKit ignores rotation requests while the system player is dismissing.
+        if presentedViewController == nil { updateOrientation() }
+    }
+
+    private func updateOrientation() {
+        guard traitCollection.userInterfaceIdiom == .phone, let scene = view.window?.windowScene else { return }
         setNeedsUpdateOfSupportedInterfaceOrientations()
-        if on || restorePortrait {
-            fullScreenScene?.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscape : .portrait))
+        if fullScreen || restorePortrait {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: fullScreen ? .landscape : .portrait))
+            if !fullScreen { restorePortrait = false }
         }
     }
 }
