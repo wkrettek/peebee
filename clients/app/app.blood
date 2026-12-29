@@ -153,8 +153,8 @@ pub enum Event {
     Closing
     /// The app returned from the background and may have missed progress on another device.
     Foreground
-    /// Go on from this screen to each of these, as [[App.trail]] names them.
-    Follow { trail: Vec<str> }
+    /// Go back to the common screen, then follow the rest of the browser's history entry.
+    Follow { trail: Vec<str>, back: u64 = 0 }
     /// Someone used a media key, the lock screen or a headset.
     Remote { press: Remote }
     SelectSubtitle { index: i64 }
@@ -712,7 +712,12 @@ pub fn App.hear(mut a: App, move e: Event) {
         .SelectSubtitle { index } => if a.system_player() && a.player.system_controls && index >= -1 {
             a.subtitle(if index == -1 { .None } else { .Some(index.to_u64()) })
         }
-        .Follow { trail } => a.follow_trail(trail)
+        .Follow { trail, back } => {
+            for _ in 0..std.num.min(back, a.screens.len()) {
+                let _ = on(mut a, .Back, ui.Cmds.new<Msg>())
+            }
+            a.follow_trail(trail)
+        }
     }
     a.tidy_ready()
 }

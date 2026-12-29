@@ -335,8 +335,8 @@ addEventListener('popstate', () => {
   // Someone wrote an address by hand.
   if (!Array.isArray(history.state?.trail)) { location.reload(); return }
   const to = history.state.trail, n = common(trail, to)
-  for (let i = trail.length; i > n; i--) send(EV.key, 0, 27)
-  if (to.length > n) hear({ Follow: { trail: to.slice(n) } })
+  // Reconcile once. An intermediate screen would replace the browser's Forward entries.
+  hear({ Follow: { back: trail.length - n, trail: to.slice(n) } })
   settle()
 })
 
@@ -356,6 +356,7 @@ let wheelVolume = false, playerList = false, wheel = 0
 function syncCursor() {
   const state = ui.exports.app_cursor(ui.handle)
   wheelVolume = !!(state & 8)
+  if (!wheelVolume) wheel = 0
   playerList = !!(state & 16)
   const shape = state & 7
   document.documentElement.classList.toggle('still', shape === 5)
@@ -450,6 +451,7 @@ try {
     if (!wheelVolume || ui.dead || !e.deltaY || e.ctrlKey || e.metaKey) return
     e.preventDefault()
     e.stopPropagation()
+    if (wheel * e.deltaY < 0) wheel = 0
     wheel += e.deltaY * (e.deltaMode ? 40 : 1)
     if (Math.abs(wheel) >= 40) {
       send(EV.key, 0, wheel < 0 ? moves.ArrowUp : moves.ArrowDown)

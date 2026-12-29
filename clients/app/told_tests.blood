@@ -13,7 +13,7 @@ test "what a host says is read as it was meant" {
     assert press == .Skip { by: -10.0 }
     let .Some(.Remote { press: other }) = event_in("{\"Remote\":{\"press\":\"Toggle\"}}") else { assert false; return }
     assert other == .Toggle
-    let .Some(.Follow { trail }) = event_in("{\"Follow\":{\"trail\":[\"library/a\",\"item/b\"]}}") else { assert false; return }
+    let .Some(.Follow { trail, back: 0 }) = event_in("{\"Follow\":{\"trail\":[\"library/a\",\"item/b\"]}}") else { assert false; return }
     assert trail == ["library/a", "item/b"]
     assert event_in("\"Closing\"") is .Some(.Closing)
     for bad in ["", "{}", "7", "{\"Reply\":", "\"Nothing\"", "{\"Media\":{\"now\":\"Gone\",\"at\":1}}", "{\"Remote\":{}}"] { assert event_in(bad) is .None }

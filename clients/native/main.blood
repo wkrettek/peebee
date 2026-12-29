@@ -544,13 +544,16 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             if e.a == ui.engine.HOST_KEY_LEFT && e.mods == ALT { scene.input_with(mut app, .Key { key: .Escape, mods: ui.Mods {} }, peebee.app.draw, peebee.app.on) }
         } else { false }
         if quit { break }
+        if !app.wheel_volume() { wheel = 0 }
         if film.on && !film.hidden {
             // Moving the pointer brings the controls back, but not a hundred times a second.
             let t = std.sys.Clock.now()
             for i in 0..count {
                 let k = events[i].kind
                 if k == ui.engine.EV_SCROLL && app.wheel_volume() {
-                    wheel += events[i].b.to_i64()
+                    let delta = events[i].b.to_i64()
+                    if wheel * delta < 0 { wheel = 0 }
+                    wheel += delta
                     if wheel >= 640 || wheel <= -640 {
                         scene.input_with(mut app, .Key { key: if wheel > 0 { .Up } else { .Down }, mods: ui.Mods {} }, peebee.app.draw, peebee.app.on)
                         wheel = 0
