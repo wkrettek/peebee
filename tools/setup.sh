@@ -132,7 +132,7 @@ linux_packages() {
 }
 clients() {
   fetch https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4 wgpu-29.zip
-  case "${PEEBEE_CI:-}" in clients|player|sound) ;; *) ui_library ;; esac
+  case "${PEEBEE_CI:-}" in clients|player|sound|film|source) ;; *) ui_library ;; esac
   if [ "${PEEBEE_CI:-clients}" = clients ]; then
     command -v google-chrome >/dev/null || [ -d "$tools/node/node_modules/playwright" ] || echo "note: Chrome is missing. If the client tests can't start a browser, run: cd $tools/node && npx playwright install chrome"
     node -e "require('playwright')" 2>/dev/null || [ -d "$(npm root -g)/playwright" ] || [ -d "$tools/node/node_modules/playwright" ] || npm install --silent --prefix "$tools/node" playwright
@@ -187,7 +187,7 @@ else
   linux_packages "$@"
 fi
 command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
-case "${PEEBEE_CI:-}" in peebee|clients|player|sound) ;; *) blood; "$HOME/.blood/bin/blood" --version ;; esac
+case "${PEEBEE_CI:-}" in peebee|clients|player|sound|film|source) ;; *) blood; "$HOME/.blood/bin/blood" --version ;; esac
 for what in "$@"; do
   case "$what" in blood) ;; reference) reference ;; clients) clients ;; firefox) firefox ;; *) echo "setup: unknown part $what" >&2; exit 2 ;; esac
 done

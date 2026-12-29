@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 
-const root = join(import.meta.dirname, '../..'), program = join(root, 'build/peebee-try')
+const root = join(import.meta.dirname, '../..'), program = process.env.PEEBEE_TRY ?? join(root, 'build/peebee-try')
 const REAL = resolve(root, process.env.PEEBEE_DECODER ?? process.env.PEEBEE_FILM ?? 'build/peebee-client')
 const option = (name, usual) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? usual : process.argv[i + 1] }
 const minimumArg = option('min-jumps-per-film', '0'), minimum = +minimumArg
@@ -16,7 +16,7 @@ if (!/^\d+$/.test(minimumArg) || !Number.isSafeInteger(minimum)) throw Error('--
 if ((minimum || process.env.PEEBEE_DECODER !== undefined || process.env.PEEBEE_FILM !== undefined) && !existsSync(REAL)) throw Error(`missing helper ${REAL}`)
 const dir = mkdtempSync(join(tmpdir(), 'film-')), film = join(dir, 'numbers.film'), helper = join(dir, 'numbers')
 const seconds = +option('for', '60'); let seed = +option('seed', `${Date.now() % 1e9}`)
-if (!existsSync(join(root, 'clients/pkg/.commit'))) { console.error('run tools/setup.sh clients first'); process.exit(2) }
+if (!process.env.PEEBEE_TRY && !existsSync(join(root, 'clients/pkg/.commit'))) { console.error('run tools/setup.sh clients first'); process.exit(2) }
 // What went wrong once, and is tried every time.
 const KEPT = [
   // Blocks for later kept out the one that was needed now, and the film stood still.
@@ -93,7 +93,7 @@ const randomFilm = (seed, one, n, file) => {
   }
 }
 try {
-  execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] })
+  if (!process.env.PEEBEE_TRY) execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] })
   execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', helper, join(root, 'clients/film/try/numbers.c')])
   const FRAMES = 345600, b = Buffer.alloc(FRAMES * 64); for (let i = 0; i < FRAMES; i++) { b.fill(i % 251, i * 64, i * 64 + 64); b.writeUInt32LE(i, i * 64) } writeFileSync(film, b)
   if (existsSync(REAL)) {
