@@ -273,6 +273,7 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
             a.ask_ready()
         } else if a.waiting.any({ w => w.want is .Readied { id: item, .. } && item == id }) { a.ask_ready() }
     }
+    if a.host.ios() && key is "latest" | "next" | "resume" { a.fit_home_row(a.across, a.wide) }
     if key == "next" || key == "resume" {
         if a.player.on_card && !a.shows_card(a.player.item) { a.player.on_card = false }
         // Its card may be gone from under the pointer, and nothing says so.
