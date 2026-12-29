@@ -1044,6 +1044,9 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     // It plays from this device, and goes on without the server, or starts without it.
     if status == 0 && w.want is .Stream && a.own_file(a.player.item) is .Some(_) { return a.start_alone() }
+    if status == 0 && w.want is .Stream && !a.player.started && a.host.overlays && a.host.under {
+        return a.cannot_play()
+    }
     // Then the film only starts a little later.
     if w.want is .Readied { .. } && status != 200 && status != 401 {
         // Without a line all the others would fail too.
@@ -1162,6 +1165,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     if w.want is .Added { return a.library_added() }
     let pack_smaller = if w.want is .PacksSmaller { id: item } { item.clone() } else { "" }
+    let stream = w.want is .Stream
     let pack_how = if w.want is .PacksHow { id: item } { item.clone() } else { "" }
     try {
         let v = std.json.Value.parse(body)?
@@ -1257,6 +1261,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         std.json.Bad { .. } | std.NotFound { .. } => {
             if !pack_smaller.is_empty() && a.carrying == pack_smaller { a.carrying = "" }
             if !pack_how.is_empty() { a.leave_behind(pack_how) }
+            if stream && !a.player.started { return a.cannot_play() }
             a.note = "Unexpected server response"
         }
     }

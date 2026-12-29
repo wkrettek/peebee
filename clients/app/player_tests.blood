@@ -96,6 +96,19 @@ test "APP-60 a failed iPhone stream retries once without copying video or audio"
     assert a.player.failed && !a.expects(.Stream)
 }
 
+test "APP-28 losing the server on iOS recovery exposes retry at the current position" {
+    let a = watching(42.0, STREAM)
+    a.host.overlays = true
+    a.host.under = true
+    let _ = a.take()
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 0, body: "" })
+    assert a.player.failed && a.take().any({ d => d is .Stop })
+    press(mut a, .PlayAgain)
+    assert request(mut a).4.contains("\"StartTimeTicks\":420000000")
+}
+
 test "an advancing clock without a picture retries once with decoded video at the resume position" {
     for source in [FILE, STREAM] {
         let a = watching(233.0, source)

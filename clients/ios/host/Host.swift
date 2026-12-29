@@ -124,7 +124,7 @@ final class Host {
         DispatchQueue.main.async { [self] in
             waking = false
             // The Blood surface is suspended while AVKit covers it, including in PiP.
-            if system.controller != nil || surface?.window == nil { jobs() }
+            if system.controller != nil || surface?.window == nil || UIApplication.shared.applicationState != .active { jobs() }
             else { surface?.perform(Selector(("tick:")), with: nil) }
         }
     }
