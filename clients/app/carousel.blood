@@ -17,6 +17,14 @@ fn App.recent_start(a: App, count: u64, across: u64) -> u64 {
     if a.more_latest { 0 } else { std.num.min(a.recent_from, count.saturating_sub(across)) }
 }
 
+/// The panel index counts from the first visible card, which can change on rotation.
+fn Panel.fit_row(mut p: Panel, before: u64, after: u64, across: u64) -> u64 {
+    let selected = before + p.index
+    let start = std.num.clamp(after, (selected + 1).saturating_sub(across), selected)
+    p.index = selected - start
+    start
+}
+
 fn over_row(scene: ui.Scene<Msg>, id: ui.Id, x: f32, y: f32) -> bool {
     scene.rect_of(id) is .Some(rect) && rect.contains(x, y)
 }

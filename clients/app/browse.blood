@@ -97,11 +97,15 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let listed = a.in_list
     let grid = poster_grid(scene.vp().w)
     let wide = wide_across(scene.vp().w).0
-    if !a.more_latest && a.panel.depth > 0 && a.panel.grid == in_rows().child("latest").child("cards") && a.shelf("latest") is .Some(s) {
-        let selected = a.recent_start(s.items.len(), a.across) + a.panel.index
-        a.recent_from = std.num.min(selected, a.recent_start(s.items.len(), grid.columns))
-        a.more_latest = selected >= a.recent_from + grid.columns
-        a.panel.index = if a.more_latest { selected } else { selected - a.recent_from }
+    if a.panel.depth > 0 && grid.columns != a.across && !a.more_latest && a.panel.grid == in_rows().child("latest").child("cards") {
+        if a.host.ios() && a.shelf("latest") is .Some(s) {
+            let count = s.items.len()
+            a.recent_from = a.panel.fit_row(a.recent_start(count, a.across), a.recent_start(count, grid.columns), grid.columns)
+        } else if a.panel.index >= grid.columns { a.more_latest = true }
+    }
+    if a.panel.depth > 0 && wide != a.wide && a.host.ios() && a.panel.grid == in_rows().child("resume") {
+        let count = a.going_on().len()
+        a.resume_from = a.panel.fit_row(a.resume_start(count, a.wide), a.resume_start(count, wide), wide)
     }
     let changed = grid.columns != a.across || grid.w != a.card_w || wide != a.wide
     if a.focus != was || changed {

@@ -546,7 +546,7 @@ fn going_on(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             let row = if a.host.ios() { a.strip(.Continue, start, all.len(), across, room) }
                 else { Strip { first: start, end: a.resume_end(all.len(), across), width: .Fixed(room + part * (w + GAP)) } }
             v.row("line", ui.Box { w: row.width, gap: GAP }) { mut v =>
-                for n in row.first..row.end { going_card(a, all[n], w, t, mut v) }
+                for n in row.first..row.end { going_card(a, all[n], n - row.first, w, t, mut v) }
             }
         }
         // Keep a swipe going across the gaps.
@@ -571,7 +571,7 @@ fn carousel_button(mut v: ui.View<Msg>, key: str, label: str, mark: str, move ac
     }
 }
 
-fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+fn going_card(a: App, i: Item, index: u64, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let h = (w * 9.0 / 16.0).floor()
     let name = i.main_title()
     let target = if is_id(i.show) && !i.series.is_empty() { i.show.clone() } else { i.id.clone() }
@@ -609,7 +609,7 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
         v.stack("name", ui.Box { h: .Fixed(UNDER_H) }) { mut v =>
             // In a browser `ui` shows it here by itself.
             let here = !a.host.overlays && a.focus == v.scope_id().child("open")
-            v.button_box("open", name, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), border: .Some(if here { t.text } else { ui.Color.clear() }), border_w: 2.0, radius: 6.0 }), .Card { id: target, grid: in_rows().child("resume"), index: 0 })
+            v.button_box("open", name, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), border: .Some(if here { t.text } else { ui.Color.clear() }), border_w: 2.0, radius: 6.0 }), .Card { id: target, grid: in_rows().child("resume"), index })
             carousel_wheel(mut v, .Continue)
             v.col("words", ui.Box { h: .Fill, gap: 3.0, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
                 let (big, small) = (ui.Font.sized(15.0, ui.FACE_SEMIBOLD), ui.Font.sized(13.0, ui.FACE_REGULAR))
