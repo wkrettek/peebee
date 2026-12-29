@@ -278,7 +278,23 @@ test "when restoring, connection failures get a grace period" {
     early.hear(.Awake { id: WAKE_START })
     assert early.note.is_empty() && early.signed_in() && early.trusts()
     a.hear(.Awake { id: WAKE_START })
-    assert screen_of(a).contains("button Try again")
+    assert screen_of(a).contains("alert Can't reach the server") && a.reconnecting()
+}
+
+test "APP-1990 leaving a film while its server is away cancels the pending start" {
+    let a = watching(42.0, FILE)
+    a.host.server = ""
+    a.me.id = "aa"
+    a.known = false
+    let _ = a.take()
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    answer(mut a, [])
+    answer(mut a, [])
+    assert a.reconnecting() && screen_of(a).contains("status Reconnecting…")
+    press(mut a, .Back)
+    a.hear(.Awake { id: WAKE_BACK })
+    answer(mut a, [("http://s", "aa", "den")])
+    assert !a.expects(.Stream) && !a.player.open
 }
 
 test "APP-28 iOS can retry after the saved server disappears during playback" {
