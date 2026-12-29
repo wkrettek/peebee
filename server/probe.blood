@@ -12,7 +12,10 @@ priv fn num_at(v: std.json.Value, key: str) -> f64 {
     }
     0.0
 }
-priv fn int_at(v: std.json.Value, key: str) -> i64 { num_at(v, key).to_i64() }
+priv fn int_at(v: std.json.Value, key: str) -> i64 {
+    let n = num_at(v, key)
+    if n > -9.0e18 && n < 9.0e18 { n.to_i64() } else { 0 }
+}
 
 /// `24000/1001` as a number.
 priv fn ratio(s: str) -> f64 {
@@ -20,7 +23,9 @@ priv fn ratio(s: str) -> f64 {
     if parts.len() != 2 { return 0.0 }
     let a = std.num.parse_f64(parts[0]) ?? 0.0
     let b = std.num.parse_f64(parts[1]) ?? 0.0
-    if b == 0.0 { 0.0 } else { a / b }
+    if !(b > 0.0) || !(a > 0.0) { return 0.0 }
+    let r = a / b
+    if r > 0.0 && r < 1_000_000.0 { r } else { 0.0 }
 }
 
 priv fn offer_tags(mut plot: peebee.header.Plot, tags: std.json.Value) {
@@ -39,7 +44,8 @@ priv fn media(v: std.json.Value) -> peebee.Media {
     let out = peebee.Media {}
     let plot = peebee.header.Plot {}
     if v.get_view("format") is .Some(f) {
-        out.ticks = (num_at(f, "duration") * 10000000.0).to_i64()
+        let dur = num_at(f, "duration")
+        out.ticks = if dur > 0.0 && dur < 31_536_000_000.0 { (dur * 10000000.0).to_i64() } else { 0 }
         out.container = text_at(f, "format_name")
         out.bitrate = int_at(f, "bit_rate")
         if f.get_view("tags") is .Some(tags) { offer_tags(mut plot, tags) }
@@ -171,7 +177,10 @@ pub fn output(cmd: std.sys.Command, over: () -> bool) -> std.bytes.Bytes needs {
     loop {
         match (try kid.read_stdout_within(mut out, 1000000000)) {
             .Ok(0) => break
-            .Ok(_) => {}
+            .Ok(_) => if over() || out.len() > 67_108_864 {
+                failed = .Some(std.sys.IoError { kind: .TimedOut, path: cmd.program.clone() })
+                break
+            }
             .Err(e) => {
                 waited += 1
                 if !(e.kind is .TimedOut) || waited >= PATIENCE || over() {

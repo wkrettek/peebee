@@ -90,7 +90,7 @@ priv struct SeenRow { user: str, path: str, played: i64, position: i64, plays: i
 
 /// Reads Jellyfin's folder, all but the database, and puts a copy of that at `copy` for [[tables]]. `dir` is
 /// Jellyfin's data folder, such as `/var/lib/jellyfin`, or the one above it.
-pub fn read(dir: str, copy: str, renamed: Vec<Renamed>, secret: peebee.Secret) -> Old needs { std.sys.Fs, std.os.Libc } fails { Cannot, sql.Error, std.sys.IoError } {
+pub fn read(dir: str, copy: str, renamed: Vec<Renamed>, secret: peebee.Secret) -> Old needs { std.sys.Fs, std.os.Libc } fails { Cannot, std.sys.IoError } {
     let home = dir.clone()
     if !std.sys.Fs.exists("$home/data/jellyfin.db")? { home = "$dir/data" }
     if !std.sys.Fs.exists("$home/data/jellyfin.db")? { fail Cannot { why: "there is no data/jellyfin.db in $dir. Give the folder that Jellyfin calls its data path, such as /var/lib/jellyfin" } }
@@ -280,7 +280,7 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>, data: str) needs { sql.Db, st
             3 => limits[at].devices = list
             10 => limits[at].unrated = list
             12 => limits[at].only = list
-            _ => for one in list { if named.get_cloned(plain(one)) is .Some(name) { for lib in old.libraries { if lib.name == name { if r.kind == 6 { limits[at].deletes_in.push(lib.id.hex()) } else { limits[at].libraries.push(lib.id.hex()) } } } } }
+            _ => for one in list { if named.get_view(plain(one)) is .Some(name) { for lib in old.libraries { if lib.name == name { if r.kind == 6 { limits[at].deletes_in.push(lib.id.hex()) } else { limits[at].libraries.push(lib.id.hex()) } } } } }
         }
     }
     for r in move sql"SELECT UserId AS user, DayOfWeek AS day, StartHour AS start, EndHour AS stop FROM AccessSchedules".query_as<HoursRow>()? { if whose.find_index({ w => w == r.user }) is .Some(at) { limits[at].hours.push(peebee.rights.Hours { day: r.day, from: r.start, to: r.stop }) } }
