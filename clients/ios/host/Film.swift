@@ -103,6 +103,7 @@ final class Film: UIView {
         if hls {
             Task { [weak self] in
                 _ = try? await asset.load(.duration)
+                #if compiler(>=6.2)
                 // Even a remux can process the whole film. Only preload when the server opts in.
                 guard #available(iOS 26, *), let variants = try? await asset.load(.variants),
                       variants.count == 1, let query = URLComponents(url: variants[0].url, resolvingAgainstBaseURL: true)?.queryItems,
@@ -110,6 +111,7 @@ final class Film: UIView {
                       let self, self.prepared?.item === item else { return }
                 self.prepared?.streamAt = at
                 self.updatePreload()
+                #endif
             }
         } else if allowed {
             Task { _ = try? await asset.load(.isPlayable) }
