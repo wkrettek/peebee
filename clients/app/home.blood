@@ -109,7 +109,7 @@ fn App.resume_page(mut a: App, from: u64) {
 }
 
 @derive(Copy, Eq)
-pub enum Carousel { Continue, Season { first: u64, last: u64 } }
+pub enum Carousel { Continue, Recent, Season { first: u64, last: u64 } }
 
 /// A short swipe advances once. A longer gesture travels another card at a time.
 fn swipe_steps(dx: f32) -> u64 { ((dx.abs() + WIDE_MIN - 24.0) / WIDE_MIN).to_u64() }
@@ -439,8 +439,9 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                         shown_button(mut v, "more-latest", "$label recent", label, false, "", .MoreLatest)
                     }
                 }
-                let shown = std.num.min(if a.more_latest { s.items.len() } else { one_row }, s.items.len())
-                cards(a, "cards", s.items.view_of()[0..shown], 0, std.u64.MAX, 0, t, mut v)
+                let start = a.recent_start(s.items.len(), one_row)
+                let row = a.strip(.Recent, start, s.items.len(), if a.more_latest { s.items.len() } else { one_row }, v.width() - 2.0 * EDGE)
+                cards(a, "cards", s.items.view_of()[row.first..row.end], 0, std.u64.MAX, 0, t, mut v, row.width)
             }
         }
         let .Some(s) = a.shelf("all") else { return }
@@ -462,7 +463,8 @@ fn going_on(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     if all.is_empty() { return }
     let (across, w) = wide_across(v.width())
     let start = a.resume_start(all.len(), across)
-    v.col("resume", ui.Box { gap: 12.0 }) { mut v =>
+    let row = a.strip(.Continue, start, all.len(), across, v.width() - 2.0 * EDGE)
+    v.col("resume", ui.Box { gap: 12.0, align: .End }) { mut v =>
         v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             let font = if v.width() < 360.0 { ui.Font.sized(17.0, ui.FACE_BOLD) } else { TITLE_FONT }
             say(mut v, "title", "Continue watching", ui.Style { font, color: .Some(t.text) })
@@ -474,8 +476,8 @@ fn going_on(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 carousel_button(mut v, "next", "Next titles", "›", .ResumePage(std.num.min(last, (start / across + 1) * across)), start < last)
             }
         }
-        v.row("cards", ui.Box { gap: GAP }) { mut v =>
-            for n in start..std.num.min(start + across, all.len()) { going_card(a, all[n], w, t, mut v) }
+        v.row("cards", ui.Box { w: row.width, gap: GAP }) { mut v =>
+            for n in row.first..row.end { going_card(a, all[n], w, t, mut v) }
         }
         if a.inline_open() && a.panel.grid == v.scope_id() { inline_details(a, t, mut v) }
     }
@@ -501,7 +503,7 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let h = (w * 9.0 / 16.0).floor()
     let name = if i.series.is_empty() { i.title.clone() } else { i.series.clone() }
     let target = if is_id(i.show) && !i.series.is_empty() { i.show.clone() } else { i.id.clone() }
-    v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+    v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0, style: v.style(ui.Style { fade_enter: !a.host.ios() }) }) { mut v =>
         v.stack("play", ui.Box { h: .Fixed(h) }) { mut v =>
             let open = v.scope_id().child("open")
             let here = a.focus == open

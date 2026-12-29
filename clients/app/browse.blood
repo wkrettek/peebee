@@ -389,10 +389,11 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
 /// The lines of the [[cards]] drawn at `at`.
 fn App.lines_of(a: App, shelf: str, at: ui.Id, most: u64, mut out: Vec<Vec<ui.Id>>) {
     let .Some(s) = a.shelf(shelf) else { return }
-    for n in 0..std.num.min(s.items.len(), most) {
+    let start = if shelf == "latest" { a.recent_start(s.items.len(), a.across) } else { 0 }
+    for n in 0..std.num.min(s.items.len() - start, most) {
         if n % a.across == 0 { out.push([]) }
         let last = out.len() - 1
-        out[last].push(at.index(n / a.across).child(s.items[n].key()).child("card").child("open"))
+        out[last].push(at.index(n / a.across).child(s.items[start + n].key()).child("card").child("open"))
     }
 }
 
@@ -566,10 +567,13 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
             } else {
                 let all = a.going_on()
                 let start = a.resume_start(all.len(), a.wide)
-                for n in start..std.num.min(all.len(), start + a.wide) { need.push(all[n].glimpse()) }
+                let ahead = if a.host.ios() { a.wide } else { 0 }
+                for n in start.saturating_sub(ahead)..std.num.min(all.len(), start + a.wide + ahead) { need.push(all[n].glimpse()) }
                 if a.shelf("latest") is .Some(s) {
-                    let count = if a.more_latest { s.items.len() } else { std.num.min(across, s.items.len()) }
-                    for n in 0..count { need.push(s.items[n].poster.clone()) }
+                    let recent = a.recent_start(s.items.len(), across)
+                    let ahead = if a.host.ios() { across } else { 0 }
+                    let end = if a.more_latest { s.items.len() } else { std.num.min(recent + across + ahead, s.items.len()) }
+                    for n in recent.saturating_sub(ahead)..end { need.push(s.items[n].poster.clone()) }
                 }
                 if a.shelf("all") is .Some(s) {
                     let end = std.num.min(a.upto * across, s.items.len())
@@ -609,7 +613,10 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
         if a.shelf("show/$id") is .Some(s) {
             for row in a.panel.seasons(s.items, a.panel.room) {
                 if scene.rect_of(a.panel.id().child("season-${row.first}")) is .Some(r) && (r.y + r.h < -200.0 || r.y > scene.vp().h + 200.0) { continue }
-                for n in row.start..row.end {
+                let ahead = if a.host.ios() { row.across } else { 0 }
+                let first = std.num.max(row.first, row.start.saturating_sub(ahead))
+                let end = row.end + std.num.min(ahead, row.last - row.start)
+                for n in first..end {
                     let path = s.items[n].still
                     if !path.is_empty() { need.push("$path${a.wide_size()}") }
                 }
@@ -708,9 +715,9 @@ const FRAME: f32 = 3.0
 
 /// Items side by side, on as many lines as they need. Only the lines `from..upto` are drawn,
 /// and the one with the focus.
-fn cards(a: App, key: str, items: [Item], from: u64, upto: u64, before: u64, t: ui.Theme, mut v: ui.View<Msg>) {
+fn cards(a: App, key: str, items: [Item], from: u64, upto: u64, before: u64, t: ui.Theme, mut v: ui.View<Msg>, row_width: ui.Sizing = .Fill) {
     let grid = poster_grid(v.width())
-    let across = grid.columns
+    let across = if row_width is .Fixed { .. } { std.num.max(items.len(), 1) } else { grid.columns }
     let lines = (items.len() + across - 1) / across
     let last = std.num.min(upto, lines)
     let first = std.num.min(from, last)
@@ -734,12 +741,12 @@ fn cards(a: App, key: str, items: [Item], from: u64, upto: u64, before: u64, t: 
     let group = v.scope_id().child(key)
     let grid_details = a.grid_details()
     let open_id = if expanded && a.screen() is .Page { id } { id } else { "" }
-    v.col(key, ui.Box { gap: GAP }) { mut v =>
+    v.col(key, ui.Box { gap: GAP, align: .End }) { mut v =>
         let next: u64 = 0
         for line in drawn {
             if line > next { v.spacer("above-$line", .Fill, .Fixed((line - next).to_f32() * grid.step - GAP)) }
             next = line + 1
-            v.row_ix(line, ui.Box { h: .Fixed(grid.h), gap: grid.gap }) { mut v =>
+            v.row_ix(line, ui.Box { w: row_width, h: .Fixed(grid.h), gap: grid.gap }) { mut v =>
                 for n in line * across..std.num.min((line + 1) * across, items.len()) {
                     let i = items[n]
                     v.col(i.key(), ui.Box { w: .Fixed(grid.w) }) { mut v =>

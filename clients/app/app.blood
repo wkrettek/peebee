@@ -529,6 +529,7 @@ pub struct App {
     across: u64 = 1, card_w: f32 = CARD_W
     /// The same for the wide pictures on home, and the first one shown.
     wide: u64 = 1, resume_from: u64 = 0
+    recent_from: u64 = 0, pan: Option<Pan> = .None
     swipe_row: Carousel = .Continue, swipe_dx: f32 = 0.0, swipe_at: u64 = 0
     /// Set while the list has to go to its end once all films are in.
     to_end: bool = false
@@ -698,6 +699,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .FullScreen { on } => a.full = on
         .Foreground => a.foreground()
         .Closing => {
+            a.pan = .None
             a.closing()
             // There is no time left to wait for an answer.
             a.todo.append_move(std.mem.take(mut a.turn))
@@ -971,6 +973,8 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.ours = false
     a.panel = Panel {}
     a.resume_from = 0
+    a.recent_from = 0
+    a.pan = .None
     a.to_end = false
     a.first = false
     a.finding = false

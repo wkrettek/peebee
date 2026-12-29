@@ -201,7 +201,8 @@ fn seasons(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
         let row = Carousel.Season { first, last: r.last }
         let season = s.items[first].season
         let name = if season.is_empty() { "Episodes" } else { season }
-        v.col("season-$first", ui.Box { gap: 8.0 }) { mut v =>
+        let strip = a.strip(row, r.start, s.items.len(), r.end - r.start, room)
+        v.col("season-$first", ui.Box { gap: 8.0, align: .End, style: v.style(ui.Style { clip_children: a.host.ios() }) }) { mut v =>
             v.row("head", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
                 season_heading(mut v, "title", name)
                 if first < r.last {
@@ -210,8 +211,8 @@ fn seasons(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
                     carousel_button(mut v, "next", "Next episodes in $name", "›", .Season { first, last: r.last, start: std.num.min(r.last, r.start + r.across) }, r.start < r.last)
                 }
             }
-            v.row("cards", ui.Box { gap: GAP }) { mut v =>
-                for n in r.start..r.end {
+            v.row("cards", ui.Box { w: strip.width, gap: GAP }) { mut v =>
+                for n in strip.first..strip.end {
                     let e = s.items[n]
                     v.col(e.id, ui.Box { w: .Fixed(r.width), gap: 5.0 }) { mut v =>
                         v.col("thumbnail", ui.Box { h: .Fixed(r.width * 9.0 / 16.0 + 5.0) }) { mut v =>

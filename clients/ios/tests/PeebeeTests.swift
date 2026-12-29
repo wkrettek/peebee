@@ -97,6 +97,32 @@ final class PeebeeTests: XCTestCase {
         XCTAssertEqual(heading(), stopped, accuracy: 2)
     }
 
+    // APP-56: the same short drag settles differently after a hold and a flick.
+    private func checkCarousel() {
+        let top = thing("Recently added").frame.maxY
+        let bottom = thing("Everything").frame.minY
+        let cards = app.buttons.allElementsBoundByIndex.filter {
+            let frame = $0.frame
+            return frame.minY > top && frame.maxY <= bottom && frame.height > 100
+        }.sorted { $0.frame.minX < $1.frame.minX }
+        XCTAssertGreaterThanOrEqual(cards.count, 2)
+        let first = cards[0].frame
+        let next = thing(cards[1].label)
+        let second = next.frame
+        let start = next.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = start.withOffset(CGVector(dx: (first.minX - second.minX) * 0.4, dy: 6))
+        for hold in [0.2, 0.0] {
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: hold)
+            let target = hold > 0 ? second : first
+            let aligned = NSPredicate { _, _ in
+                let frame = next.frame
+                return abs(frame.minX - target.minX) < 1 && abs(frame.maxX - target.maxX) < 1
+            }
+            wait(for: [XCTNSPredicateExpectation(predicate: aligned, object: next)], timeout: 3)
+            XCTAssertEqual(next.frame.minY, first.minY, accuracy: 1)
+        }
+    }
+
     // The last keyboard-sized frame can stretch even while UIKit reports normal hit targets.
     private func checkSignInSize() throws {
         let frame = thing("Sign in").frame
@@ -139,6 +165,7 @@ final class PeebeeTests: XCTestCase {
         sleep(2)
         picture("2 home")
 
+        checkCarousel()
         checkScrolling()
 
         tap("Movies")
