@@ -713,10 +713,12 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.subtitle(if index == -1 { .None } else { .Some(index.to_u64()) })
         }
         .Follow { trail, back } => {
-            // Back can close a menu or dialog without leaving its screen.
+            // Settings forms take a whole page. Floating menus and dialogs share the page below.
+            let form = a.password.open || a.preference.is_some() || a.confirming_out
             let depth = a.screens.len() - std.num.min(back, a.screens.len())
             while a.screens.len() > std.num.max(depth, 1) {
                 let _ = on(mut a, .Back, ui.Cmds.new<Msg>())
+                if back == 1 && form { break }
             }
             a.follow_trail(trail)
         }

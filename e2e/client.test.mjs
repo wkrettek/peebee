@@ -2483,6 +2483,11 @@ if (CLIENT === 'web') {
     await back(); await app.see('Movies', { role: 'heading' })
     await app.click('Sort: Name', 'button'); await app.see('Release date', { role: 'button' })
     await back(); await app.see('Home', { role: 'heading' })
+    await settings()
+    for (const name of ['Audio language', 'Change password']) {
+      await app.click(name, 'button'); await app.see(name, { role: 'heading' })
+      await back(); await app.see('Settings', { role: 'heading' })
+    }
   })
   scenario('APP-53 the browser goes back out of the player', async () => {
     const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
