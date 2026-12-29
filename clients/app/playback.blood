@@ -246,6 +246,7 @@ fn menu_panel() -> ui.Id {
 }
 
 fn Player.menu_id(p: Player) -> ui.Id {
+    if p.choosing == .Shortcuts { return screen_key("player").child("over").child("between").child("middle").child("shortcuts") }
     let name = match p.choosing { .Sound => "Audio", .Subtitles => "Subtitles", .Speed => "Speed", .Quality => "choices", _ => return ui.Id.none() }
     menu_panel().child(name)
 }

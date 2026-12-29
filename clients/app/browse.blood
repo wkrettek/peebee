@@ -239,7 +239,10 @@ fn App.list(a: App) -> ui.Id {
 }
 
 /// How far the list on this screen is scrolled, or 0 where there is none.
-pub fn App.scrolled(a: App, scene: ui.Scene<Msg>) -> f32 { if a.list().is_none() { 0.0 } else { scene.scroll_of(a.list()) } }
+pub fn App.scrolled(a: App, scene: ui.Scene<Msg>) -> f32 {
+    let list = if a.report.open { screen_key("dialog").child("report") } else { a.list() }
+    if list.is_none() { 0.0 } else { scene.scroll_of(list) }
+}
 
 /// Moves the list along when the keyboard moves the focus. It leaves the wheel alone.
 fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {

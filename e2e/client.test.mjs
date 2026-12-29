@@ -2177,13 +2177,26 @@ scenario('APP-1220 the keys and the click that people know from other players', 
     }
     assert.ok(all.every(Boolean) && all.includes('Back') && all.includes('Forward 10 seconds'), `${key}: ${all.map(n => n ?? '(nothing)').join(', ')}`)
   }
+  if (CLIENT === 'web') {
+    await app.resize(390, 350); await app.key('?')
+    const title = await app.see('Keyboard shortcuts')
+    const x = title.x + title.w / 2, y = title.y + title.h / 2
+    await app.touch([{ x, y }, { x, y: y - 100 }])
+    await until('the end of the shortcuts', async () => (await app.find('? or Esc    Close shortcuts'))?.y < y + 30, 3000)
+  }
 })
 scenario('APP-1223 the volume stays as it was', async () => {
   const level = async () => (await app.see('Volume', { role: 'slider' })).value, is = want => until(`the volume at ${want}`, async () => await level() === want, 3000)
   // What the browser really plays. The native client's ffmpeg can't be asked.
   const heard = async want => { if (CLIENT === 'web') await until(`${want} to be heard`, async () => Math.abs(await app.page.evaluate(() => document.querySelector('video').volume) - want) < 0.001, 1000) }
   await home(); await play('Long Drift'); await is('100%'); for (let i = 0; i < 6; i++) await app.key('down')
-  await is('70%'); await heard(0.7); await app.key('up'); await is('75%'); await app.key('m'); await is('0%'); await heard(0); await app.click('Unmute', 'button'); await is('75%'); await heard(0.75)
+  await is('70%'); await heard(0.7)
+  if (CLIENT === 'web') {
+    await app.page.mouse.move(640, 300)
+    await app.page.mouse.wheel(0, 28); await app.page.mouse.wheel(0, -46)
+    await is('75%'); await app.key('down'); await is('70%')
+  }
+  await app.key('up'); await is('75%'); await app.key('m'); await is('0%'); await heard(0); await app.click('Unmute', 'button'); await is('75%'); await heard(0.75)
   const c = await app.find('Volume'); await app.clickAt(c.x + c.w / 2, c.y + c.h / 2); await is('50%'); await app.click('Mute', 'button'); await is('0%')
   app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Red Tide'); await is('50%'); await heard(0.5)
 })
@@ -2460,17 +2473,30 @@ if (CLIENT === 'web') {
   const back = () => app.page.goBack(), forward = () => app.page.goForward()
   scenario('APP-53 the browser goes back and forward through the screens', async () => {
     await home(); const start = await app.page.evaluate(() => history.length); await film('Red Tide')
+    await app.key('F8'); await feedbackForm()
+    await app.page.evaluate(() => history.go(-2)); await app.see('Home', { role: 'heading' })
+    assert.equal(await app.page.evaluate(() => history.length), start + 2)
+    await app.page.evaluate(() => history.go(2)); await app.see('Red Tide', { role: 'heading' })
     await back(); await app.see('Deep Trench', { role: 'button' }); await back(); await app.see('Shows', { role: 'button' })
     await forward(); await app.see('Deep Trench', { role: 'button' }); await forward(); await app.see('Red Tide', { role: 'heading' })
     // The app's own Back is the same step, not a new one.
     await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' }); await app.key('escape'); await app.see('Home', { role: 'heading' })
     assert.equal(await app.page.evaluate(() => history.length), start + 2)
     await forward(); await app.see('Movies', { role: 'heading' }); await app.click('Long Drift', 'button'); await app.see('Long Drift', { role: 'heading' })
-    await back(); await app.see('Movies', { role: 'heading' }); await back(); await app.see('Home', { role: 'heading' })
+    await back(); await app.see('Movies', { role: 'heading' })
+    await app.click('Sort: Name', 'button'); await app.see('Release date', { role: 'button' })
+    await back(); await app.see('Home', { role: 'heading' })
+    await settings()
+    for (const name of ['Audio language', 'Change password']) {
+      await app.click(name, 'button'); await app.see(name, { role: 'heading' })
+      await back(); await app.see('Settings', { role: 'heading' })
+    }
   })
   scenario('APP-53 the browser goes back out of the player', async () => {
     const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
-    await skipToForty(); await back()
+    await skipToForty(); await app.key('f'); await until('full screen', () => app.full(), 5000)
+    await app.key('?'); await app.see('Keyboard shortcuts')
+    await back(); await app.gone('Position'); await until('out of full screen', async () => !await app.full(), 5000)
     await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); await until('the place on the server', async () => (await api.state(Id)).PlaybackPositionTicks >= 40e7, 3000)
     await forward(); await app.see('Pause', { role: 'button', ms: 20000 }); assert.ok(await app.position() >= 39)
   })

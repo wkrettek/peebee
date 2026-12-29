@@ -31,7 +31,7 @@ pub fn event_in(said: str) -> Option<Event> {
         "Foreground" => .Some(.Foreground)
         "Copied" => .Some(.Copied { id: text(x, "id"), ok: truth(x, "ok") })
         "Gathered" => .Some(.Gathered { id: text(x, "id"), name: text(x, "name"), system: text(x, "system"), screen: text(x, "screen"), driver: text(x, "driver") })
-        "Follow" => .Some(.Follow { trail: listed(x, "trail") })
+        "Follow" => .Some(.Follow { trail: listed(x, "trail"), back: whole(x, "back") })
         "NextAction" => .Some(.NextAction { play: x.get_view("play")?.as_bool()? })
         "NativeSubtitle" => .Some(.NativeSubtitle)
         "SelectSubtitle" => .Some(.SelectSubtitle { index: x.get_view("index")?.as_i64()? })

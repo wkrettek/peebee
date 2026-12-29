@@ -103,7 +103,7 @@ pub fn app_scrolled(handle: u64) -> f32 {
 @export("app_cursor")
 pub fn app_cursor(handle: u64) -> u32 {
     lend(handle, 0) { mut s =>
-        let list = !s.app.report.open && s.app.player.choosing is .Sound | .Subtitles | .Speed
+        let list = !s.app.report.open && s.app.player.choosing is .Sound | .Subtitles | .Speed | .Shortcuts
         s.app.cursor(s.surface.win) | (if s.app.wheel_volume() { 8u32 } else { 0u32 }) | (if list { 16u32 } else { 0u32 })
     }
 }
