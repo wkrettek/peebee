@@ -1,13 +1,12 @@
 /// Jellyfin playback profiles. Hosts report what their decoders support.
 namespace peebee.app
 
-priv fn stream_profile(container: str, video: str, audio: str) -> str {
-    "{\"Container\":\"$container\",\"Type\":\"Video\",\"Protocol\":\"hls\",\"Context\":\"Streaming\",\"VideoCodec\":${std.json.encode<str>(video)},\"AudioCodec\":${std.json.encode<str>(audio)},\"MaxAudioChannels\":\"2\"}"
+priv fn stream_profile(container: str, video: str, audio: str, channels: u64 = 2) -> str {
+    "{\"Container\":\"$container\",\"Type\":\"Video\",\"Protocol\":\"hls\",\"Context\":\"Streaming\",\"VideoCodec\":${std.json.encode<str>(video)},\"AudioCodec\":${std.json.encode<str>(audio)},\"MaxAudioChannels\":\"$channels\"}"
 }
 
-priv fn profile(name: str, direct: str, rules: str, pieces: Option<bool> = .None, extra: str = "") -> str {
+priv fn profile(name: str, direct: str, rules: str, pieces: Option<bool>, streams: str) -> str {
     let timing = if pieces is .Some(on) { "\"GoesByPieceTimes\":$on," } else { "" }
-    let streams = "$extra${stream_profile("ts", "h264", "aac")}"
     let tracks = r#"[{"Format":"vtt","Method":"External"},{"Format":"ass","Method":"External"},{"Format":"ssa","Method":"External"}]"#
     "{\"Name\":\"$name\",$timing\"DirectPlayProfiles\":$direct,\"TranscodingProfiles\":[$streams],\"CodecProfiles\":[$rules],\"SubtitleProfiles\":$tracks}"
 }
@@ -23,20 +22,25 @@ priv fn video_rule(codec: str, conditions: str) -> str {
 fn capabilities(host: std.json.Value) -> str {
     let .Some(c) = host.get_view("codecs") else { return text(host, "can") }
     let depth = limit("VideoBitDepth", "8")
+    let primary = "{\"Type\":\"VideoAudio\",\"Conditions\":[${limit("IsSecondaryAudio", "false", "Equals")}]}"
     if c.get_view("av1") is .Some(_) {
         let video = if truth(c, "av1") { "h264,hevc,av1" } else { "h264,hevc" }
-        let direct = "[{\"Container\":\"mp4,m4v,mov\",\"Type\":\"Video\",\"VideoCodec\":\"$video\",\"AudioCodec\":\"aac,mp3,ac3,eac3,flac,alac\"}]"
-        return profile("Peebee iOS", direct, video_rule("h264", "${limit("VideoLevel", "52")},$depth"))
+        let audio = "aac,ac3,eac3"
+        let direct = "[{\"Container\":\"mp4,m4v,mov\",\"Type\":\"Video\",\"VideoCodec\":\"$video\",\"AudioCodec\":\"$audio,mp3,flac,alac\"}]"
+        let rules = video_rule("h264", "${limit("VideoLevel", "52")},$depth")
+        // Jellyfin uses the first profile for forced conversion.
+        let streams = "${stream_profile("ts", "h264", audio, 6)},${stream_profile("mp4", video, audio, 6)}"
+        return profile("Peebee iOS", direct, "$rules,$primary", .None, streams)
     }
     let .Some(direct) = c.get_view("direct") else { return "" }
     let rules: Vec<str> = []
     if !truth(c, "hdr") { rules.push("{\"Type\":\"Video\",\"Conditions\":[${limit("VideoRangeType", "SDR", "Equals")}]}") }
     // A browser plays the first audio track and shows both fields of interlaced video at once.
-    rules.push("{\"Type\":\"VideoAudio\",\"Conditions\":[${limit("IsSecondaryAudio", "false", "Equals")}]}")
+    rules.push(primary)
     rules.push(video_rule("h264", "${limit("VideoLevel", text(c, "h264"))},${limit("IsInterlaced", "true", "NotEquals")}"))
     let flat = text(c, "flat")
     if !flat.is_empty() { rules.push(video_rule(flat, depth)) }
     let newer = text(c, "newer")
     let extra = if newer.is_empty() { "" } else { "${stream_profile("mp4", newer, text(c, "sounds"))}," }
-    profile("Peebee Web", std.json.encode<std.json.Value>(direct.to_owned()), std.text.join(rules, ","), .Some(truth(c, "pieces")), extra)
+    profile("Peebee Web", std.json.encode<std.json.Value>(direct.to_owned()), std.text.join(rules, ","), .Some(truth(c, "pieces")), "$extra${stream_profile("ts", "h264", "aac")}")
 }

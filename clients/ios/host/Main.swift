@@ -32,6 +32,11 @@ final class PlayerViewController: BloodViewController {
         fullScreen && traitCollection.userInterfaceIdiom == .phone ? .landscape : super.supportedInterfaceOrientations
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        Host.shared.safeArea(view.safeAreaInsets)
+    }
+
     func setFullScreen(_ on: Bool) {
         guard fullScreen != on, let scene = view.window?.windowScene else { return }
         if on { restorePortrait = scene.effectiveGeometry.interfaceOrientation.isPortrait }

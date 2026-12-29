@@ -9,6 +9,8 @@ final class Host {
     private var handle: UInt64 = 0
     private weak var page: PlayerViewController?
     private weak var surface: UIView?
+    private var embedded: [NSLayoutConstraint] = []
+    private var edgeToEdge: [NSLayoutConstraint] = []
     private let film = Film()
     private var waking = false
     private lazy var web: URLSession = {
@@ -32,8 +34,16 @@ final class Host {
         page.loadViewIfNeeded()
         let surface = page.view.subviews[0]
         self.surface = surface
+        surface.subviews.compactMap { $0 as? UITextField }.first?.addTarget(self, action: #selector(typing), for: .editingDidBegin)
         surface.backgroundColor = .clear
-        // Center the film on the display. Only the controls need the safe area.
+        // The library follows the keyboard. The player lays out its own safe controls.
+        embedded = page.view.constraints.filter { $0.firstItem === surface }
+        edgeToEdge = [
+            surface.topAnchor.constraint(equalTo: page.view.topAnchor),
+            surface.bottomAnchor.constraint(equalTo: page.view.bottomAnchor),
+            surface.leadingAnchor.constraint(equalTo: page.view.leadingAnchor),
+            surface.trailingAnchor.constraint(equalTo: page.view.trailingAnchor),
+        ]
         film.frame = page.view.bounds
         film.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         page.view.insertSubview(film, belowSubview: surface)
@@ -48,9 +58,14 @@ final class Host {
             "server": "", "client": "Peebee iOS", "device": UIDevice.current.name, "device_id": Keep.device(),
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
             "saved": Keep.saved(), "kept": Keep.kept(), "codecs": ["av1": VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)],
-            "overlays": true, "under": true, "windowed": true, "quick": true,
+            "overlays": true, "under": true, "windowed": true, "quick": true, "readies": true, "stages": true,
         ]
         give(app_start, start)
+        if let page { safeArea(page.view.safeAreaInsets) }
+    }
+
+    func safeArea(_ inset: UIEdgeInsets) {
+        hear(["SafeArea": ["side": max(inset.left, inset.right), "top": inset.top, "bottom": inset.bottom]])
     }
 
     private func give(_ call: (UInt64, UnsafePointer<UInt8>?, Int) -> Bool, _ value: Any) {
@@ -79,7 +94,6 @@ final class Host {
         }
     }
 
-    /// Carry out the jobs from this frame.
     private func stepped() {
         for job in take(app_todo) {
             // One of the app's `Do`: {"Fetch":{...}}, or only its name if it carries nothing.
@@ -91,14 +105,20 @@ final class Host {
 
     /// Blood draws the boxes, and the text goes through one hidden `UITextField`. iOS has to know which
     /// box that stands for: VoiceOver reads out what is typed, and the keyboard mustn't learn a password.
-    private func typing() {
+    @objc private func typing() {
         guard let surface, let box = surface.subviews.compactMap({ $0 as? UITextField }).first else { return }
         if box.autocapitalizationType != .none { box.autocapitalizationType = .none }
         let seen = take(app_typing).first as? [String: Any], secret = seen?["secret"] as? Bool ?? false
-        if box.isSecureTextEntry != secret { box.isSecureTextEntry = secret }
+        let name = seen?["name"] as? String
+        let keyboard: UIKeyboardType = name == "Server" ? .URL : .default
+        if box.isSecureTextEntry != secret || box.keyboardType != keyboard {
+            box.isSecureTextEntry = secret
+            box.keyboardType = keyboard
+            if box.isFirstResponder { box.reloadInputViews() }
+        }
         guard let seen, box.isFirstResponder else { return box.isAccessibilityElement = false }
         func n(_ key: String) -> CGFloat { CGFloat((seen[key] as? NSNumber)?.doubleValue ?? 0) }
-        let place = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h")), name = seen["name"] as? String
+        let place = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
         box.isAccessibilityElement = true
         box.accessibilityLabel = name
         box.accessibilityFrame = UIAccessibility.convertToScreenCoordinates(place, in: surface)
@@ -125,6 +145,10 @@ final class Host {
         case "Keep": Keep.keep(d["text"] as? String ?? "")
         case "Picture": picture(url, width: d["width"] as? Int ?? 0, height: d["height"] as? Int ?? 0)
         case "Drop": if let id = d["id"] as? UInt32 { ui_metal_release_image(peebee_renderer(surface), id) }
+        case "Ready": film.prepare(url, at: at, hls: d["hls"] as? Bool ?? false)
+        case "Unready": film.unprepare()
+        case "Stage": film.stage(url)
+        case "Unstage": film.unstage()
         case "Play": film.play(url, at: at, going: d["going"] as? Bool ?? true)
         case "FullScreen": page?.setFullScreen(d["on"] as? Bool ?? false)
         case "Speed": film.setSpeed(d["rate"] as? Float ?? 1)
@@ -211,13 +235,10 @@ final class Host {
     }
 
     private func showFilm(_ showing: Bool) {
-        film.isHidden = !showing
-        // Let the lower shade reach the home indicator when the film fills the height.
-        if let view = page?.view {
-            let inset = !showing || view.bounds.height >= view.bounds.width
-            if view.keyboardLayoutGuide.usesBottomSafeArea != inset {
-                view.keyboardLayoutGuide.usesBottomSafeArea = inset
-            }
+        if film.isHidden == showing {
+            film.isHidden = !showing
+            NSLayoutConstraint.deactivate(showing ? embedded : edgeToEdge)
+            NSLayoutConstraint.activate(showing ? edgeToEdge : embedded)
         }
         // The screen stays on while a film is up.
         UIApplication.shared.isIdleTimerDisabled = showing

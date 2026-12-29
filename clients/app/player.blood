@@ -25,6 +25,7 @@ const NEARLY: f64 = 10.0
 @derive(Copy, Eq, Show)
 pub enum Playback {
     Playing
+    NoPicture
     Paused
     /// It should be playing, but has had nothing to show for half a second or more.
     Waiting
@@ -137,6 +138,7 @@ pub struct Player {
     /// Whether it should be moving. What the button offers is the opposite.
     pub going: bool = true
     waiting: bool = false
+    unseen: f64 = -1.0
     stalls: Stalls = Stalls {}
     pub failed: bool = false
     /// Its file isn't on the server any more, or not now.
@@ -151,6 +153,7 @@ pub struct Player {
     early: bool = false
     /// It plays by the answer from its page, which may be too old.
     prepared: bool = false
+    joining: u64 = 0
     /// Whether the next episode was asked for, to get it ready.
     laid: bool = false
     song: bool = false
@@ -176,9 +179,10 @@ pub struct Player {
     tongues: Vec<Tongue> = [], tongue: i64 = -1, wish: i64 = -1
     /// The picture subtitle that the server was asked to draw, -1 for none, or nothing if it chooses.
     drawn: Option<i64> = .None
-    change: Option<SubtitleChange> = .None
+    subtitle_unavailable: bool = false
+    change: Option<StreamChange> = .None
     pub choosing: Choosing = .Nothing
-    reveal: bool = false
+    focus_choice: bool = false
     menu_view: ui.Rect = ui.Rect.zero()
     quality_rows: Vec<Vec<ui.Id>> = []
     /// How many bits a second the film's file takes.
@@ -262,6 +266,14 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
     // The server's own answer comes behind it. Until then it hears of this without its number, so that the place is never lost.
     if a.start_prepared() { return }
     let early = a.host.readies && a.start_known()
+    if !early && !song && a.host.overlays && a.host.readies {
+        let wanted = Want.Readied { id: i.id.clone(), quality: a.likes.quality, at: ticks(from) }
+        if a.waiting.find({ w => w.want == wanted }) is .Some(w) {
+            a.player.joining = w.id
+            a.todo.push(.Wake { id: WAKE_PREPARE + w.id, after: 100 })
+            return
+        }
+    }
     if !a.expects(.Stream) { a.ask_stream() }
     a.player.early = early
 }
@@ -269,15 +281,20 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
 
 /// Said to a Jellyfin for "Original". Without a limit it takes 8 Mbit/s for one, and converts whatever is above.
 const NO_LIMIT: i64 = 1_000_000_000
+fn App.selected_quality(a: App) -> i64 {
+    if a.player.change is .Some(c) && c.quality >= 0 { c.quality } else { a.likes.quality }
+}
+
 /// The quality that somebody chose, for the server.
 fn App.most(a: App) -> str {
     // A chosen quality is for films only.
-    let chosen = if a.player.song { 0 } else { a.likes.quality }
+    let chosen = if a.player.song { 0 } else { a.selected_quality() }
     if chosen <= 0 && a.ours { return "" }
     ",\"MaxStreamingBitrate\":${if chosen > 0 { chosen } else { NO_LIMIT }}"
 }
 /// Asks the server how to play the film on this device.
 fn App.ask_stream(mut a: App, changing: bool = false) {
+    a.player.joining = 0
     if !changing { a.cancel_change() }
     if !a.player.open { return }
     // An answer that is still on its way is for something else.
@@ -285,12 +302,15 @@ fn App.ask_stream(mut a: App, changing: bool = false) {
     a.waiting.retain { w => !(w.want is .Stream) }
     a.player.stalls = Stalls {}
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
-    let as_it_is = !a.player.converted
-    let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded}${a.most()},\"DeviceProfile\":$can}"
     let drawn: Option<i64> = if a.player.change is .Some(c) { .Some(c.picture) } else { a.player.drawn }
+    let burn = drawn is .Some(index) && index >= 0
+    let as_it_is = !a.player.converted && !burn
+    let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded && !burn}${a.most()},\"DeviceProfile\":$can}"
+    if a.player.encoded && a.host.overlays && a.host.under { body = "{\"AllowAudioStreamCopy\":false,${body[1..body.len()]}" }
     if drawn is .Some(n) { body = "{\"SubtitleStreamIndex\":$n,${body[1..body.len()]}" }
-    if a.player.wish >= 0 { body = "{\"AudioStreamIndex\":${a.player.wish},${body[1..body.len()]}" }
-    if a.player.wish >= 0 || drawn is .Some(_) { body = "{\"MediaSourceId\":\"${a.player.source}\",${body[1..body.len()]}" }
+    let audio = if changing && a.host.overlays { a.player.selected_sound() } else { a.player.wish }
+    if audio >= 0 { body = "{\"AudioStreamIndex\":$audio,${body[1..body.len()]}" }
+    if audio >= 0 || drawn is .Some(_) { body = "{\"MediaSourceId\":\"${a.player.source}\",${body[1..body.len()]}" }
     let path = "/Items/${a.player.item}/PlaybackInfo?userId=${a.me.user}"
     a.ask(.Stream, "POST", path, body)
 }
@@ -338,7 +358,7 @@ fn App.turned_page(mut a: App) -> bool {
     if !a.host.readies || now == a.page { return false }
     a.page = now
     a.pages += 1
-    a.usual = Usual {}
+    if a.usual.item != a.page { a.usual = Usual {} }
     !a.page.is_empty()
 }
 /// The film that the host gets ready isn't wanted once its page is left, except for the film itself.
@@ -356,14 +376,17 @@ fn App.ask_ready(mut a: App) {
     let .Page { id } = a.screen() else { return }
     let .Some(i) = a.item(id) else { return }
     if i.kind == "Series" || i.kind == "Season" || i.kind == "MusicAlbum" || i.ticks == 0 { return }
-    a.ask_how(id)
+    if a.ready == id && a.prepared is .Some(p) && p.quality == a.likes.quality { return }
+    if !a.host.overlays || !a.expects(.Readied { id: id.clone(), quality: a.likes.quality, at: i.position }) { a.ask_how(id) }
 }
 fn App.ask_how(mut a: App, id: str) {
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let sound = if a.usual.item == id { "\"MediaSourceId\":\"${a.usual.source}\",\"AudioStreamIndex\":${a.usual.sound}," } else { "" }
-    a.ask(.Readied { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":${a.screen() is .Page { .. }}${a.most()},\"DeviceProfile\":$can}")
+    let convert = a.screen() is .Page { .. } || a.host.overlays
+    let from = if a.screen() is .Home && a.laying == id { a.laying_at } else if a.screen() is .Page { .. } && a.item(id) is .Some(i) { i.position } else { 0 }
+    a.ask(.Readied { id: id.clone(), quality: a.likes.quality, at: from }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"IsPlayback\":false,\"StartTimeTicks\":$from,\"EnableTranscoding\":$convert${a.most()},\"DeviceProfile\":$can}")
 }
-fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
+fn App.got_ready(mut a: App, item: str, at: i64, v: std.json.Value) {
     // On its page, on Home when it is this one's turn, or behind the episode before it.
     let lays = a.screen() is .Home && a.laying == item
     let follows = a.screen() is .Player && a.player.next == item && a.player.laid
@@ -371,13 +394,17 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     if !lays && !follows && !hovered && !(a.screen() is .Page { id } && id == item) { return }
     let .Some(all) = v.get_view("MediaSources") else { return }
     let .Some(s) = all.at_view(0) else { return }
-    if !truth(s, "SupportsDirectPlay") { return if lays { a.laid_one() } else { a.prepare(item, s, v) } }
+    let direct = truth(s, "SupportsDirectPlay")
+    if !direct && lays && !a.host.overlays { return a.laid_one() }
     let (usual, liked) = (number(s, "DefaultAudioStreamIndex"), a.liked_sound(item, s))
-    if a.usual.item != item && (!a.ours && unsure_of_sound(s) || liked >= 0 && liked != usual) {
+    if a.usual.item != item && (direct && !a.ours && unsure_of_sound(s) || liked >= 0 && liked != usual) {
         a.usual = Usual { item: item.clone(), source: text(s, "Id"), sound: if liked >= 0 { liked } else { usual } }
         return a.ask_how(item)
     }
+    if !direct { return a.prepare(item, at, s, v) }
     a.remember_how(item, s)
+    // Home on a phone learns how to play a direct file without downloading video.
+    if lays && a.host.overlays { return a.laid_one() }
     // The first button goes on from there, if there is such a place.
     let from = if follows { 0.0 } else if lays { a.laying_at.to_f64() / 10000000.0 } else if hovered && a.hover is .Some(h) { h.from.to_f64() / 10000000.0 } else if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
     let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), number(s, "DefaultAudioStreamIndex")) } else { -1 }
@@ -386,24 +413,42 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
 }
 
 /// A film as the server would convert it, at the quality `quality`, and the whole `answer` that said so.
-struct Prepared { item: str, quality: i64, answer: str }
+struct Prepared { item: str, quality: i64, at: i64, answer: str }
 
 /// Has the host fetch the list of the pieces, so that Play only has to wait for the first of them.
-fn App.prepare(mut a: App, item: str, source: view std.json.Value, v: view std.json.Value) {
+fn App.prepare(mut a: App, item: str, at: i64, source: view std.json.Value, v: view std.json.Value) {
     let stream = text(source, "TranscodingUrl")
     if stream.is_empty() { return }
-    a.prepared = .Some(Prepared { item: item.clone(), quality: a.likes.quality, answer: std.json.encode<std.json.Value>(v.to_owned()) })
+    a.prepared = .Some(Prepared { item: item.clone(), quality: a.likes.quality, at, answer: std.json.encode<std.json.Value>(v.to_owned()) })
     a.ready = item.clone()
-    a.todo.push(.Ready { url: "${a.me.server}$stream", at: 0.0, sound: -1, hls: true })
+    a.todo.push(.Ready { url: "${a.me.server}$stream", at: at.to_f64() / 10000000.0, sound: -1, hls: true })
 }
 /// Plays the film that was just opened by the answer from its page. Whether there was one.
 fn App.start_prepared(mut a: App) -> bool {
     let p = std.mem.take(mut a.prepared) ?? return false
-    if a.player.song || p.item != a.player.item || p.quality != a.likes.quality { return false }
+    if a.player.song || p.item != a.player.item || p.quality != a.likes.quality || a.host.overlays && p.at != ticks(a.player.at) { return false }
     let v = std.json.Value.parse(p.answer) catch { std.json.Bad { .. } => return false }
     a.got_stream(v)
     a.player.prepared = a.player.started
     a.player.started
+}
+
+/// A metadata reply without a usable stream still needs the normal playback request.
+fn App.finish_preparation(mut a: App, status: u64, body: str) {
+    if status == 200 && (try std.json.Value.parse(body)).ok() is .Some(v) && v.get_view("MediaSources") is .Some(all) && all.at_view(0) is .Some(s) && (truth(s, "SupportsDirectPlay") || !text(s, "TranscodingUrl").is_empty()) {
+        a.got_stream(v)
+        a.player.prepared = a.player.started
+    } else { a.ask_stream() }
+}
+
+/// A saved picture subtitle must not prevent an otherwise playable film from starting.
+fn App.no_stream(mut a: App) {
+    if a.player.tracks.is_empty() && (a.player.drawn ?? -1) >= 0 {
+        a.player.drawn = .Some(-1)
+        a.player.subtitle_unavailable = true
+        return a.ask_stream()
+    }
+    a.cannot_play()
 }
 
 /// The server's answer about how to play it.
@@ -412,8 +457,8 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     if !a.player.open { return }
     let (early, was, heard) = (std.mem.take(mut a.player.early), a.player.source.clone(), a.player.tongue)
     let list = v.get_view("MediaSources")
-    let .Some(all) = list else { a.cannot_play(); return }
-    let .Some(s) = all.at_view(0) else { a.cannot_play(); return }
+    let .Some(all) = list else { return a.no_stream() }
+    let .Some(s) = all.at_view(0) else { return a.no_stream() }
     a.player.source = text(s, "Id")
     let small = a.own_smaller()
     // It plays already, and the server only says under which number it wants to hear of it.
@@ -433,10 +478,11 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     a.player.session = text(v, "PlaySessionId")
     let run = time_in(s, "RunTimeTicks")
     if run > 0 { a.player.length = run.to_f64() / 10000000.0 }
-    a.player.direct = small || !a.player.converted && truth(s, "SupportsDirectPlay")
     let stream = text(s, "TranscodingUrl")
+    let burn = (a.player.drawn ?? -1) >= 0
+    a.player.direct = small || !a.player.converted && (!burn || stream.is_empty()) && truth(s, "SupportsDirectPlay")
     a.player.repacked = !a.player.direct && text(s, "TranscodingContainer") == "mp4"
-    if !a.player.direct && stream.is_empty() { a.cannot_play(); return }
+    if !a.player.direct && stream.is_empty() { return a.no_stream() }
     let tongue = if small || s.get_view("DefaultAudioStreamIndex") is .None { -1 } else if a.player.wish >= 0 && a.has_every_sound(s) { a.player.wish } else { number(s, "DefaultAudioStreamIndex") }
     // It plays already, just like this.
     if early && a.player.direct && a.player.source == was && a.player.tongue == heard && (tongue < 0 || tongue == heard) { return }
@@ -448,6 +494,11 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
         let tracks = a.tracks_here(s)
         a.player.track = a.wanted_track(tracks, usual)
         a.player.tracks = tracks
+    }
+    if std.mem.take(mut a.player.subtitle_unavailable) || a.player.direct && burn {
+        a.player.drawn = .Some(-1)
+        a.player.track = .None
+        a.note = "Couldn't switch subtitles · no converted stream"
     }
     if a.host.loud { a.todo.push(.Volume { level: a.volume() }) }
     if a.host.quick { a.todo.push(.Speed { rate: if a.player.song { 1.0 } else { a.likes.speed } }) }
@@ -608,18 +659,35 @@ fn App.stalled(mut a: App) {
 fn App.media(mut a: App, now: Playback, at: f64) {
     if !a.player.open { return }
     if !a.player.started || a.player.failed { return }
+    if now is .NoPicture && !a.player.song {
+        if a.player.unseen < 0.0 || at < a.player.unseen { a.player.unseen = at }
+        if at - a.player.unseen < 1.0 { return }
+        a.player.unseen = -1.0
+        a.cancel_change()
+        if a.player.encoded { return a.cannot_play() }
+        a.player.prepared = false
+        a.player.encoded = true
+        a.player.converted = true
+        a.player.started = false
+        a.player.waiting = true
+        a.player.buffered = 0.0
+        a.player.alert = -1.0
+        a.todo.push(.Stop)
+        return a.ask_stream()
+    }
+    a.player.unseen = -1.0
     if now is .Failed | .Ended { a.cancel_change() }
     if now is .Failed {
         a.player.buffered = 0.0
         if std.mem.take(mut a.player.prepared) {
             a.player.started = false
             a.ask_stream()
-        } else if a.player.direct || a.player.repacked && !a.player.encoded {
+        } else if a.player.direct || !a.player.encoded && (a.player.repacked || a.host.overlays && a.host.under) {
             // It said it could play this, and can't. The server has other ways: first a stream with the film's
             // own picture, and then one with a picture that every device can show.
             // Jellyfin's streams with the film's own picture don't begin where their list says, so no jump finds its place.
             if !a.player.direct || !a.ours { a.player.encoded = true }
-            if a.player.direct { a.player.converted = true }
+            a.player.converted = true
             a.player.started = false
             a.ask_stream()
         } else { a.cannot_play() }
@@ -627,10 +695,10 @@ fn App.media(mut a: App, now: Playback, at: f64) {
         return
     }
     if at >= 0.0 { a.player.at = at }
-    if a.note == "Couldn't switch subtitles" && at >= a.player.awake { a.note = "" }
+    if a.note.starts_with("Couldn't switch ") && at >= a.player.awake { a.note = "" }
     a.player.waiting = now is .Waiting
     match now {
-        .Playing => {
+        .Playing | .NoPicture => {
             // A few pictures at startup or while refilling the buffer are still part of the same wait.
             if a.player.stalls.count_from < 0.0 { a.player.stalls.count_from = a.player.at + 1.0 }
             a.player.going = true
@@ -877,6 +945,7 @@ fn App.jump_near(mut a: App, to: f64, loose: f64) {
     if !a.player.open { return }
     if a.player.failed { return }
     a.player.stalls = Stalls {}
+    a.player.unseen = -1.0
     a.player.at = a.player.within(to)
     a.player.buffered = 0.0
     a.player.awake = a.player.at + STAY
@@ -1026,16 +1095,23 @@ fn stream_of(tongues: Vec<Tongue>, index: i64) -> i64 {
 }
 
 /// Opens this list, or closes it.
-fn Player.choose(mut p: Player, what: Choosing) {
+fn Player.choose(mut p: Player, what: Choosing, touch: bool = false) {
     p.stalls = Stalls {}
     p.choosing = if p.choosing == what { .Nothing } else { what }
-    p.reveal = p.choosing is .Subtitles | .Speed | .Sound | .Quality
+    p.menu_view = ui.Rect.zero()
+    p.focus_choice = !touch && (p.choosing is .Subtitles | .Speed | .Sound)
 }
 
 /// Goes on in another quality, from where the film is. The next films have it too.
 fn App.choose_quality(mut a: App, rate: i64) {
     a.player.choosing = .Nothing
-    if !a.player.open || !a.player.started || a.player.failed || rate == a.likes.quality { return }
+    if !a.player.open || !a.player.started || a.player.failed { return }
+    if a.host.stages && a.host.overlays {
+        let c = a.requested()
+        c.quality = if rate == a.likes.quality { -1 } else { rate }
+        return a.switch_to(move c)
+    }
+    if rate == a.likes.quality { return }
     a.likes.quality = rate
     a.keep_likes()
     a.player.awake = a.player.at + STAY
@@ -1047,8 +1123,23 @@ fn App.choose_quality(mut a: App, rate: i64) {
 /// Goes on with another sound, from where the film is.
 fn App.choose_sound(mut a: App, index: i64) {
     a.player.choosing = .Nothing
-    if !a.player.open || !a.player.started || a.player.failed || index == a.player.tongue { return }
+    if !a.player.open || !a.player.started || a.player.failed { return }
+    if a.host.stages && a.host.overlays {
+        let c = a.requested()
+        c.audio = if index == a.player.tongue { -1 } else { index }
+        return a.switch_to(move c)
+    }
+    if index == a.player.tongue { return }
     a.cancel_change()
+    a.apply_sound(index)
+    a.tell_now(.Ignored)
+    if a.host.voices && a.player.direct { return a.todo.push(.Sound { stream: stream_of(a.player.tongues, index) }) }
+    a.player.started = false
+    a.player.waiting = true
+    a.ask_stream()
+}
+
+fn App.apply_sound(mut a: App, index: i64) {
     a.player.tongue = index
     a.player.wish = index
     let chosen = a.show_tracks(a.player.item)
@@ -1057,18 +1148,38 @@ fn App.choose_sound(mut a: App, index: i64) {
         a.keep_likes()
     }
     a.player.awake = a.player.at + STAY
-    a.tell_now(.Ignored)
-    if a.host.voices && a.player.direct { return a.todo.push(.Sound { stream: stream_of(a.player.tongues, index) }) }
-    a.player.started = false
-    a.player.waiting = true
-    a.ask_stream()
 }
 
-struct SubtitleChange {
-    which: Option<u64>, picture: i64, direct: bool = false, session: str = "", repacked: bool = false
+struct StreamChange {
+    which: Option<u64> = .None, picture: i64, audio: i64 = -1, quality: i64 = -1, direct: bool = false, session: str = "", repacked: bool = false
+}
+
+fn Player.selected_sound(p: Player) -> i64 {
+    if p.change is .Some(c) && c.audio >= 0 { c.audio } else { p.tongue }
+}
+
+fn Player.selected_subtitle(p: Player) -> Option<u64> {
+    if p.change is .Some(c) { c.which } else { p.track }
+}
+
+fn App.requested(a: App) -> StreamChange {
+    a.player.change.clone() ?? StreamChange { which: a.player.track, picture: a.picture() }
+}
+
+/// Each menu changes just its own choice. A second tap must not restart the same conversion.
+fn App.switch_to(mut a: App, move c: StreamChange) {
+    if a.player.change is .Some(old) && old.audio == c.audio && old.picture == c.picture && old.quality == c.quality {
+        a.player.change = .Some(move c)
+        return
+    }
+    a.cancel_change()
+    if c.audio < 0 && c.quality < 0 && c.picture == a.picture() { return }
+    a.player.change = .Some(move c)
+    a.ask_stream(true)
 }
 
 fn App.cancel_change(mut a: App) {
+    if a.note.starts_with("Couldn't switch ") { a.note = "" }
     if std.mem.take(mut a.player.change).is_none() { return }
     let retry = a.failed.any({ w => w.want is .Stream })
     a.failed.retain({ w => !(w.want is .Stream) })
@@ -1081,47 +1192,58 @@ fn App.cancel_change(mut a: App) {
 
 /// Keep the old stream and its captions until the replacement is ready.
 fn App.stage(mut a: App, body: str) {
-    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return a.staged(false) }
-    let .Some(all) = v.get_view("MediaSources") else { return a.staged(false) }
-    let .Some(s) = all.at_view(0) else { return a.staged(false) }
+    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return a.staged(false, "no compatible stream") }
+    let .Some(all) = v.get_view("MediaSources") else { return a.staged(false, "no compatible stream") }
+    let .Some(s) = all.at_view(0) else { return a.staged(false, "no compatible stream") }
     let c = a.player.change ?? return
-    let direct = !a.player.converted && truth(s, "SupportsDirectPlay")
+    let direct = c.picture < 0 && !a.player.converted && truth(s, "SupportsDirectPlay")
     let stream = text(s, "TranscodingUrl")
-    if direct && c.picture >= 0 || !direct && stream.is_empty() { return a.staged(false) }
+    if !direct && stream.is_empty() { return a.staged(false, "no converted stream") }
     let url = if direct { a.file_of(a.player.item, text(s, "Id")) } else { "${a.me.server}$stream" }
-    let sound = if direct { stream_of(a.player.tongues, a.player.tongue) } else { -1 }
-    a.player.change = .Some(SubtitleChange { direct, repacked: !direct && text(s, "TranscodingContainer") == "mp4", session: text(v, "PlaySessionId"), ..c })
+    let sound = if direct { stream_of(a.player.tongues, if c.audio >= 0 { c.audio } else { a.player.tongue }) } else { -1 }
+    a.player.change = .Some(StreamChange { direct, repacked: !direct && text(s, "TranscodingContainer") == "mp4", session: text(v, "PlaySessionId"), ..c })
     a.todo.push(.Stage { url, hls: !direct, sound })
 }
 
-fn App.staged(mut a: App, ok: bool) {
+fn App.staged(mut a: App, ok: bool, why: str = "playback failed") {
     // The next episode had to make room.
     a.player.laid = false
     let c = std.mem.take(mut a.player.change) ?? return
     if !ok {
         a.player.awake = a.player.at + STAY
-        a.note = "Couldn't switch subtitles"
+        let what = if c.audio >= 0 { "audio" } else if c.quality >= 0 { "quality" } else { "subtitles" }
+        a.note = "Couldn't switch $what · $why"
         return
     }
     a.player.direct = c.direct
     a.player.repacked = c.repacked
     a.player.session = c.session.clone()
-    a.player.drawn = .Some(c.picture)
     a.player.buffered = 0.0
-    a.apply_subtitle(c.which)
+    a.player.alert = -1.0
+    if c.audio >= 0 { a.apply_sound(c.audio) }
+    if c.quality >= 0 {
+        a.likes.quality = c.quality
+        a.keep_likes()
+    }
+    if c.picture != a.picture() {
+        a.player.drawn = .Some(c.picture)
+        a.apply_subtitle(c.which)
+    } else if c.audio >= 0 { a.tell_now(.Ignored) }
 }
 
 fn App.subtitle(mut a: App, which: Option<u64>) {
     a.player.choosing = .Nothing
-    a.cancel_change()
-    if a.note == "Couldn't switch subtitles" { a.note = "" }
-    if !a.player.open || a.player.track == which || which is .Some(i) && i >= a.player.tracks.len() { return }
+    if !a.player.open || which is .Some(i) && i >= a.player.tracks.len() { return }
     let was = a.picture()
     let picture = if which is .Some(i) && a.player.tracks[i].url.is_empty() { a.player.tracks[i].index } else { -1 }
-    if picture != was && a.host.stages && a.player.started && !a.player.failed {
-        a.player.change = .Some(SubtitleChange { which, picture })
-        return a.ask_stream(true)
+    if a.host.stages && a.player.started && !a.player.failed {
+        let c = a.requested()
+        c.which = which
+        c.picture = picture
+        a.switch_to(move c)
+        if picture != was { return }
     }
+    if which == a.player.track { return }
     a.apply_subtitle(which)
     if picture == was || a.player.failed { return }
     a.player.drawn = .Some(picture)
@@ -1297,13 +1419,13 @@ fn plain(l: str) -> str {
 const SIDE: f32 = 24.0
 
 /// Keep enough space for the transport, speed and quality on a narrow phone.
-fn player_inset(wide: f32) -> f32 {
+fn App.player_inset(a: App, wide: f32) -> f32 {
     let row = HIT * 3.0 + TRANSPORT + PACE + 5.0 * CONTROL_GAP
-    std.num.min(SIDE, std.num.max(0.0, (wide - row) / 2.0))
+    std.num.clamp((wide - row) / 2.0, a.safe.left, a.safe.left + SIDE)
 }
 
 /// Width shared by the bars, the timeline and its preview.
-fn player_room(wide: f32) -> f32 { wide - 2.0 * player_inset(wide) }
+fn App.player_room(a: App, wide: f32) -> f32 { wide - 2.0 * a.player_inset(wide) }
 
 fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
@@ -1363,11 +1485,11 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 })
             } else { v.on_click(.Tap) }
             v.decorative()
-            if !p.failed { v.spacer("footer", .Fill, .Fixed(a.controls_height(v.width()))) }
+            if !p.failed && !(a.host.overlays && a.host.under) { v.spacer("footer", .Fill, .Fixed(a.controls_height(v.width()))) }
         }
-        let floating = !p.offering() && (!shown || !p.failed && p.choosing == .Nothing && p.looked_at().is_none() && a.note.is_empty() && p.change.is_none() && !p.waiting)
+        let floating = !p.offering() && (!shown || !p.failed && p.choosing == .Nothing && p.looked_at().is_none() && a.note.is_empty() && (a.host.overlays || p.change.is_none()) && !p.waiting)
         v.col("over", ui.Box { h: .Fill }) { mut v =>
-            v.col("above", ui.Box { style: bar(opacity, true, mut v) }) { mut v => player_top(a, mut v) }
+            v.col("above", ui.Box { style: bar(a, opacity, true, mut v) }) { mut v => player_top(a, mut v) }
             v.stack("between", ui.Box { h: .Fill }) { mut v =>
                 if opacity > 0.001 {
                     v.col("shades", ui.Box { h: .Fill, style: v.style(ui.Style { opacity }) }) { mut v =>
@@ -1388,15 +1510,15 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            if !p.failed { v.col("below", ui.Box { gap: ROW_GAP, style: bar(opacity, false, mut v) }) { mut v => controls(a, t, mut v) } }
+            if !p.failed { v.col("below", ui.Box { gap: ROW_GAP, style: bar(a, opacity, false, mut v) }) { mut v => controls(a, t, mut v) } }
         }
         if floating && !p.line.is_empty() {
             // Move with the bars as they fade. Keep a five percent margin at rest.
             let edge = std.num.max(12.0, v.height() * 0.05)
-            let side = player_inset(v.width())
+            let side = a.player_inset(v.width())
             let gap = if v.height() < SHORT_PLAYER { 4.0 } else { SIDE }
-            let top = edge + (HIT + 2.0 * BAR_PAD + gap - edge) * opacity
-            let bottom = edge + (a.controls_height(v.width()) + gap - edge) * opacity
+            let top = a.safe.top + edge + (HIT + 2.0 * BAR_PAD + gap - edge) * opacity
+            let bottom = std.num.max(a.safe.bottom, edge + (a.controls_height(v.width()) + gap - edge) * opacity)
             let space = v.height() - top - bottom
             v.col("captions", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side, top, bottom } }) { mut v =>
                 floating_captions(a, space, mut v)
@@ -1411,16 +1533,17 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
     let shown = a.controls_shown()
     let compact = p.offering() && v.height() < SHORT_PLAYER || p.choosing != .Nothing && a.compact_menu(v.width(), v.height())
     let gap = if compact { 4.0 } else { 12.0 }
-    let pad = ui.Insets.xy(player_inset(v.width()), if compact { 0.0 } else { SIDE })
+    let pad = ui.Insets.xy(a.player_inset(v.width()), if compact { 0.0 } else { SIDE })
     v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap, pad }) { mut v =>
         let captions = !floating && !p.line.is_empty() && !a.captions_in_bar(v.width(), v.height())
-        if captions && !compact && p.upper > 0 {
-            caption_group(a, true, false, mut v)
+        let upper = if captions && !compact && p.upper > 0 {
+            let height = caption_group(a, true, false, mut v)
             v.space()
-        }
+            height + 24.0
+        } else { 0.0 }
         if p.song && !p.failed && p.choosing == .Nothing {
             v.space()
-            let side = std.num.min(std.num.min(player_room(v.width()), 360.0), v.height() - a.controls_height(v.width()) - 250.0)
+            let side = std.num.min(std.num.min(a.player_room(v.width()), 360.0), v.height() - a.controls_height(v.width()) - 250.0)
             if side > 48.0 { let _ = poster(a, p.cover, side, side, mut v) }
             if !p.album.is_empty() { heading(mut v, "album", p.album) }
             if !p.artist.is_empty() { quiet(mut v, "artist", p.artist, t) }
@@ -1433,7 +1556,7 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
             v.describe(0, ALERT)
             if p.missing {
                 let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
-                let why = wrap(mut v, "It may have been moved or deleted, or its drive isn't connected.", font, player_room(v.width()), 4)
+                let why = wrap(mut v, "It may have been moved or deleted, or its drive isn't connected.", font, a.player_room(v.width()), 4)
                 v.col("why", ui.Box { w: .Fill, align: .Center }) { mut v => for n in 0..why.len() { say(mut v, "line-$n", why[n], ui.Style { font }) } }
             }
             button(mut v, "once more", "Try again", .PlayAgain)
@@ -1448,8 +1571,8 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
             }
             v.space()
         }
-        if shown && p.change.is_some() && a.note.is_empty() && p.choosing == .Nothing {
-            on_black(mut v, "switching", "Preparing subtitles…", 14.0)
+        if shown && !a.host.overlays && p.change.is_some() && a.note.is_empty() && p.choosing == .Nothing {
+            on_black(a, mut v, "switching", "Preparing subtitles…", 14.0)
         }
         // One way to try again is enough.
         if !p.failed { note(a, t, mut v) }
@@ -1458,9 +1581,9 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
             if p.looked_at() is .Some(at) && shown && !p.failed && p.length > 0.0 && p.choosing == .Nothing { preview(a, at, mut v) }
         }
         if !p.failed && p.choosing is .Sound | .Subtitles | .Speed | .Quality {
-            player_menu(a, captions, mut v)
+            player_menu(a, captions, upper, mut v)
         } else {
-            if captions { caption_group(a, false, compact, mut v) }
+            if captions { let _ = caption_group(a, false, compact, mut v) }
             if !p.failed && p.choosing == .Shortcuts { shortcuts(a, mut v) }
         }
     }
@@ -1475,9 +1598,9 @@ fn Player.caption_opacity(p: Player) -> f32 { if p.overlay.ready { 0.001 } else 
 /// Wrap enlarged text first. Leave the controls clear when the screen is short.
 fn floating_captions(a: App, space: f32, mut v: ui.View<Msg>) {
     let p = a.player
-    let room = player_room(v.width()) - 20.0
+    let room = a.player_room(v.width()) - 20.0
     let lines = p.line.split("\n")
-    let size = p.caption_points(v.width(), v.height())
+    let size = p.caption_points(v.width(), v.height(), if a.host.overlays && a.host.under { 20.0 } else { 24.0 })
     let rows: Vec<str> = []
     let upper = 0u64
     if !p.overlay.ready {
@@ -1487,7 +1610,7 @@ fn floating_captions(a: App, space: f32, mut v: ui.View<Msg>) {
             if i < p.upper { upper = rows.len() }
         }
     }
-    if rows.is_empty() || rows.len().to_f32() * ((size * 1.25).ceil() + 8.0) > space {
+    if rows.is_empty() || !(a.host.overlays && a.host.under) && rows.len().to_f32() * ((size * 1.25).ceil() + 8.0) > space {
         rows = move lines
         upper = p.upper
         size = caption_size(mut v, rows, room, size)
@@ -1498,22 +1621,35 @@ fn floating_captions(a: App, space: f32, mut v: ui.View<Msg>) {
     caption_rows(a, mut v, rows, upper, rows.len(), false, size)
 }
 
-fn caption_group(a: App, top: bool, compact: bool, mut v: ui.View<Msg>) {
+/// Returns the height of the rows actually drawn, including the gaps between them.
+fn caption_group(a: App, top: bool, compact: bool, mut v: ui.View<Msg>) -> f32 {
     let p = a.player
     let lines = p.line.split("\n")
     let first = if top || compact { 0 } else { p.upper }
     let last = if top { p.upper } else { lines.len() }
-    if first >= last { return }
+    if first >= last { return 0.0 }
+    let ios = a.host.overlays && a.host.under
+    let room = a.player_room(v.width()) - 20.0
     let preferred = p.caption_points(v.width(), v.height(), if compact { 18.0 } else { 24.0 })
-    let size = caption_size(mut v, lines, player_room(v.width()) - 20.0, preferred)
-    caption_rows(a, mut v, lines, first, last, top, size)
+    let size = caption_size(mut v, lines, room, preferred)
+    if ios { size = std.num.max(size, std.num.min(preferred, p.caption_points(v.width(), v.height(), 20.0))) }
+    let group = v.open_col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0, style: v.style(ui.Style { opacity: p.caption_opacity() }) })
+    let count = 0u64
+    for i in first..last {
+        if !ios { on_black(a, mut v, "line$i", lines[i], size); count += 1; continue }
+        let rows = wrap(mut v, lines[i], ui.Font.sized(size, ui.FACE_MEDIUM), room - 6.0, std.u64.MAX)
+        for j in 0..rows.len() { on_black(a, mut v, "line$i-$j", rows[j], size, 0.8) }
+        count += rows.len()
+    }
+    v.end(move group)
+    std.num.max(0.0, count.to_f32() * ((size * 1.25).ceil() + 8.0) - 2.0)
 }
 
 fn caption_rows(a: App, mut v: ui.View<Msg>, lines: Vec<str>, first: u64, last: u64, top: bool, size: f32) {
     if first >= last { return }
     let alpha = if a.host.overlays && a.host.under { 0.8f32 } else { 0.9 }
     v.col(if top { "upper" } else { "lower" }, ui.Box { align: .Center, gap: 2.0, style: v.style(ui.Style { opacity: a.player.caption_opacity() }) }) { mut v =>
-        for i in first..last { on_black(mut v, "line$i", lines[i], size, alpha) }
+        for i in first..last { on_black(a, mut v, "line$i", lines[i], size, alpha) }
     }
 }
 
@@ -1557,7 +1693,7 @@ fn App.compact_menu(a: App, w: f32, h: f32) -> bool {
     if h < SHORT_PLAYER { return true }
     if p.line.is_empty() { return false }
     let lines = p.line.split("\n").len().to_f32()
-    h < a.controls_height(w) + 302.0 + lines * p.caption_height(w, h, false)
+    h < a.safe.top + a.controls_height(w) + 302.0 + lines * p.caption_height(w, h, false)
 }
 
 fn App.captions_in_bar(a: App, w: f32, h: f32) -> bool {
@@ -1592,11 +1728,13 @@ fn screen(p: Player, mut v: ui.View<Msg>) {
 
 /// Behind the controls, so they can be read over any picture. Out of the way they are too faint to
 /// see, but not gone: a screen reader and the Tab key still find them.
-fn bar(opacity: f32, above: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+fn bar(a: App, opacity: f32, above: bool, mut v: ui.View<Msg>) -> ui.StyleId {
     let dark = paint(NIGHT_IN_FILM).with_alpha(0.94)
     let light = dark.with_alpha(SHADE)
     let fade = if above { ui.Gradient { from: dark, to: light, vertical: true } } else { ui.Gradient { from: light, to: dark, vertical: true } }
-    v.style(ui.Style { gradient: .Some(fade), opacity, pad: ui.Insets.xy(player_inset(v.width()), BAR_PAD) })
+    let pad = ui.Insets.xy(a.player_inset(v.width()), BAR_PAD)
+    if above { pad.top += a.safe.top } else { pad.bottom += a.safe.bottom }
+    v.style(ui.Style { gradient: .Some(fade), opacity, pad })
 }
 
 const NIGHT_IN_FILM: u32 = 0x020809
@@ -1616,11 +1754,11 @@ fn soft_edge(mut v: ui.View<Msg>, key: str, above: bool) {
 
 /// White words on a dark box, to be read over any picture. The box is one of its own, because `ui` draws none
 /// behind words.
-fn on_black(mut v: ui.View<Msg>, key: str, words: str, size: f32, alpha: f32 = 0.9) {
+fn on_black(a: App, mut v: ui.View<Msg>, key: str, words: str, size: f32, alpha: f32 = 0.9) {
     // Through a window that mixes colours by their light, as on Linux, much more of the film shines through.
     let black = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: alpha }
     v.col(key, ui.Box { w: .Hug, style: v.style(ui.Style { bg: .Some(black), radius: 4.0, pad: ui.Insets.xy(10.0, 3.0) }) }) { mut v =>
-        caption_words(mut v, "words", words, player_room(v.width()) - 20.0, size)
+        caption_words(mut v, "words", words, a.player_room(v.width()) - 20.0, size)
     }
 }
 
@@ -1644,10 +1782,11 @@ fn qualities(a: App, room: f32, mut v: ui.View<Msg>) {
             let upto = from + (rates.len() - from + left - 1) / left
             v.row("from$from", ui.Box { w: .Hug, gap }) { mut v =>
                 for i in from..upto {
-                    let on = rates[i] == a.likes.quality
+                    let on = rates[i] == a.selected_quality()
                     let name = rate_name(rates[i])
                     let tone = if on { ButtonTone.Primary } else { ButtonTone.Quiet }
-                    action_face(mut v, "choice$i", name, name, if on { "On" } else { "" }, .Fixed(wide), height, tone, .Quality(rates[i]))
+                    let state = if !on { "" } else if rates[i] != a.likes.quality { "Switching" } else { "On" }
+                    action_face(mut v, "choice$i", name, name, state, .Fixed(wide), height, tone, .Quality(rates[i]))
                 }
             }
             from = upto
@@ -1695,7 +1834,7 @@ fn App.split_controls(a: App, wide: f32, audio: bool, quality: bool) -> bool {
     let space = HIT + gap
     let main = space * 2.0 + TRANSPORT + gap + (if a.host.quick && !a.player.song { PACE + gap } else { 0.0 }) + (if quality { space } else { 0.0 })
     let rest = (if a.host.loud { space + LOUD_WIDTH + gap } else { 0.0 }) + (if audio { space } else { 0.0 }) + (if a.player.song { 0.0 } else { space }) + (if a.host.windowed { space } else { 0.0 })
-    rest > 0.0 && main + rest > player_room(wide)
+    rest > 0.0 && main + rest > a.player_room(wide)
 }
 
 const BAR_PAD: f32 = 12.0
@@ -1704,7 +1843,7 @@ const ROW_GAP: f32 = 2.0
 /// Time line, transport and, when needed, a separate row of sound controls.
 pub fn App.controls_height(a: App, wide: f32) -> f32 {
     let split = a.split_controls(wide, a.player.tongues.len() > 1, a.rates().len() > 1)
-    2.0 * BAR_PAD + HIT + ROW_GAP + TRANSPORT + (if split { ROW_GAP + HIT } else { 0.0 })
+    a.safe.bottom + 2.0 * BAR_PAD + HIT + ROW_GAP + TRANSPORT + (if split { ROW_GAP + HIT } else { 0.0 })
 }
 
 fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
@@ -1716,7 +1855,7 @@ fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let at = p.drag ?? p.at
     v.row("time", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         time(mut v, "now", clock(ticks(at)), t)
-        slider(p, at, a.likes.skip.to_f64(), t, mut v)
+        slider(a, at, t, mut v)
         time(mut v, "length", clock(ticks(p.length)), t)
     }
     v.row("buttons", ui.Box { gap, align: .Center }) { mut v =>
@@ -1765,7 +1904,7 @@ fn loudness(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let speaker = if a.muted { Sign { mark: MUTED, name: "Unmute" } } else { Sign { mark: SPEAKER, name: "Mute" } }
     player_button(a, mut v, "mute", speaker, .Mute)
     let level = a.volume()
-    let wide = std.num.min(LOUD_WIDTH, std.num.max(58.0, player_room(v.width()) - 4.0 * HIT - 5.0 * CONTROL_GAP))
+    let wide = std.num.min(LOUD_WIDTH, std.num.max(58.0, a.player_room(v.width()) - 4.0 * HIT - 5.0 * CONTROL_GAP))
     v.stack("volume", ui.Box { w: .Fixed(wide), h: .Fixed(HIT) }) { mut v =>
         let owner = v.scope_id().child("level")
         v.button_box("level", VOLUME, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }), .Louder(LOUDER))
@@ -1776,7 +1915,7 @@ fn loudness(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         looks(wide, level.to_f32(), 0.0, owner, t.text, hot, mut v)
         if hot {
             v.col("readout", ui.Box { h: .Fixed(0.0), justify: .End, align: .Center }) { mut v =>
-                on_black(mut v, "percent", amount, 13.0)
+                on_black(a, mut v, "percent", amount, 13.0)
                 v.spacer("under", .Fill, .Fixed(2.0))
             }
         }
@@ -1799,7 +1938,7 @@ const TIME_ROOM: f32 = 120.0
 /// is the time alone.
 fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let p = a.player.previews
-    let room = player_room(v.width())
+    let room = a.player_room(v.width())
     // The middle of the thumb, from where this row starts.
     let from = TIME_WIDTH + 12.0 + THUMB / 2.0
     let part = std.num.min(std.num.max((at / a.player.length).to_f32(), 0.0), 1.0)
@@ -1818,7 +1957,7 @@ fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     v.row("preview", ui.Box { pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("both", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
             if picture is .Some(id) { cell(id, n % each, w, p, a.host.web(), mut v) }
-            on_black(mut v, "time", clock(ticks(at)), 14.0)
+            on_black(a, mut v, "time", clock(ticks(at)), 14.0)
         }
     }
 }
@@ -1856,8 +1995,10 @@ pub const POSITION: str = "Position"
 
 /// Where the film is, which can be dragged. The film jumps when the pointer lets go, not before:
 /// each jump can make the server start converting from somewhere else.
-fn slider(p: Player, at: f64, skip: f64, t: ui.Theme, mut v: ui.View<Msg>) {
-    let room = player_room(v.width()) - 2.0 * (TIME_WIDTH + 12.0)
+fn slider(a: App, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
+    let p = a.player
+    let skip = a.likes.skip.to_f64()
+    let room = a.player_room(v.width()) - 2.0 * (TIME_WIDTH + 12.0)
     let width: f32 = if room > THUMB { room } else { THUMB }
     let part = if p.length > 0.0 { (at / p.length).to_f32() } else { 0.0 }
     let length = p.length

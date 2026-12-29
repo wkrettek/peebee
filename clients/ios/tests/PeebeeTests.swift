@@ -70,9 +70,9 @@ final class PeebeeTests: XCTestCase {
             return title.frame.minY
         }
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.75))
-        func drag(_ dy: CGFloat, hold: Double = 0) {
+        func drag(_ dy: CGFloat, hold: Double = 0, speed: CGFloat = 400) {
             start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: dy)),
-                        withVelocity: XCUIGestureVelocity(rawValue: 400), thenHoldForDuration: hold)
+                        withVelocity: XCUIGestureVelocity(rawValue: speed), thenHoldForDuration: hold)
         }
         let initial = heading()
         drag(-64, hold: 0.2)
@@ -82,11 +82,34 @@ final class PeebeeTests: XCTestCase {
         sleep(2)
         let coasted = heading()
         XCTAssertGreaterThan(held - coasted, 120)
-        drag(64)
+        // Leave room for the reverse flick to keep moving while XCTest schedules the tap.
+        drag(-app.frame.height * 0.5, hold: 0.2)
+        drag(110, speed: 1150)
         start.tap()
         let stopped = heading()
+        XCTAssertLessThan(stopped, initial - 2)
         sleep(1)
         XCTAssertEqual(heading(), stopped, accuracy: 2)
+    }
+
+    // The last keyboard-sized frame can stretch even while UIKit reports normal hit targets.
+    private func checkSignInSize() throws {
+        let frame = thing("Sign in").frame
+        let shot = XCUIScreen.main.screenshot()
+        picture("1 closed", shot)
+        let image = try XCTUnwrap(shot.image.cgImage)
+        let scale = CGFloat(image.width) / app.frame.width
+        let x = (frame.minX + frame.width / 4) * scale
+        let strip = try XCTUnwrap(image.cropping(to: CGRect(x: x.rounded(), y: 0, width: 1, height: CGFloat(image.height))))
+        var pixels = [UInt8](repeating: 0, count: image.height * 4)
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(strip, in: CGRect(x: 0, y: 0, width: 1, height: image.height))
+        }
+        let button = (0..<image.height).filter { pixels[4 * $0] > 200 && pixels[4 * $0 + 2] < 140 }
+        XCTAssertEqual(CGFloat(button.count) / scale, frame.height, accuracy: 2)
+        XCTAssertEqual(CGFloat(try XCTUnwrap(button.first)) / scale, frame.minY, accuracy: 2)
     }
 
     func testSignInBrowseAndPlay() throws {
@@ -100,6 +123,11 @@ final class PeebeeTests: XCTestCase {
         fill("Name", try XCTUnwrap(env["PEEBEE_USER"]))
         fill("Password", try XCTUnwrap(env["PEEBEE_PASS"]))
         picture("1 typed")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.11)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        try checkSignInSize()
+        tap("Password")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         app.typeText("\n")
         see("Movies", 20)
         sleep(2)
@@ -119,17 +147,33 @@ final class PeebeeTests: XCTestCase {
         tap("Play")
         see("Pause", 30)
         try checkSigns()
-        tap("Pause")
+        // Pause is already visible. A second wait can outlast the controls.
+        thing("Pause").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        see("Play")
         see("Speed")
         tap("Full screen")
         see("Leave full screen")
         waitForLandscape(true)
         picture("5 landscape")
+        for edge in [CGVector(dx: 0.5, dy: 0.978), CGVector(dx: 0.02, dy: 0.5)] {
+            tap("Speed")
+            see("1× Normal")
+            app.coordinate(withNormalizedOffset: edge).tap()
+            XCTAssertTrue(thing("1× Normal").waitForNonExistence(timeout: 3))
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
         see("Play")
         tap("Leave full screen")
         see("Full screen")
         waitForLandscape(false)
-        tap("Play")
+
+        // A clock can advance without a picture. Check the pixels after a fresh resume.
+        tap("Position")
+        tap("Back")
+        let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from'")).firstMatch
+        XCTAssertTrue(resume.waitForExistence(timeout: 10))
+        resume.tap()
+        see("Pause", 30)
         sleep(4)
         let shot = XCUIScreen.main.screenshot()
         picture("5 playing", shot)
