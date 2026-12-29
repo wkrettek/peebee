@@ -9,6 +9,8 @@ namespace peebee.app
 pub const FILM: u32 = 2_000_000_000
 /// How long the controls stay after the pointer or a key was last used.
 const STAY: f64 = 3.0
+/// Keep the controls in VoiceOver with positive opacity that rounds to zero in the renderer's f16 colors.
+const FADED: f32 = 1.0e-8
 /// How soon a second press on the film makes it a double click.
 const DOUBLE_MS: i64 = 400
 /// How long a film's page has to be open before the film is got ready. Whoever only looks through the pages is gone by then.
@@ -1508,7 +1510,7 @@ fn App.player_room(a: App, wide: f32) -> f32 { wide - 2.0 * a.player_inset(wide)
 fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
     let shown = a.controls_shown()
-    let opacity = v.spring("controls", if shown { 1.0 } else { 0.001 }, ui.motion.SWIFT)
+    let opacity = v.spring("controls", if shown { 1.0 } else { FADED }, ui.motion.SWIFT)
     let skip = a.likes.skip.to_f64()
     v.key(.Space, ui.Mods {}, .Toggle)
     if p.choosing != .Quality {
@@ -1577,7 +1579,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.col("over", ui.Box { h: .Fill }) { mut v =>
             v.col("above", ui.Box { style: bar(a, opacity, true, mut v) }) { mut v => player_top(a, tight, mut v) }
             v.stack("between", ui.Box { h: .Fill }) { mut v =>
-                if opacity > 0.001 {
+                if opacity > FADED {
                     v.col("shades", ui.Box { h: .Fill, style: v.style(ui.Style { opacity }) }) { mut v =>
                         soft_edge(mut v, "sky", true)
                         v.space()

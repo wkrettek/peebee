@@ -35,6 +35,16 @@ final class PeebeeTests: XCTestCase {
         add(a)
     }
 
+    private func brightness(_ image: CGImage) throws -> [UInt8] {
+        var gray = [UInt8](repeating: 0, count: 44 * 44)
+        try gray.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 44, height: 44, bitsPerComponent: 8,
+                bytesPerRow: 44, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 44, height: 44))
+        }
+        return gray
+    }
+
     // A name in VoiceOver alone does not show a sign on the screen. In particular the
     // two jumps can both read "10" with no arrows around them.
     private func checkSigns() throws {
@@ -45,12 +55,7 @@ final class PeebeeTests: XCTestCase {
         for name in ["Back", "Pause", "Back 10 seconds", "Forward 10 seconds", "Full screen"] {
             let frame = thing(name).frame.applying(CGAffineTransform(scaleX: scale, y: scale))
             let sign = try XCTUnwrap(image.cropping(to: frame), name)
-            var gray = [UInt8](repeating: 0, count: 44 * 44)
-            try gray.withUnsafeMutableBytes { bytes in
-                let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 44, height: 44, bitsPerComponent: 8,
-                    bytesPerRow: 44, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
-                context.draw(sign, in: CGRect(x: 0, y: 0, width: 44, height: 44))
-            }
+            let gray = try brightness(sign)
             // Only the arrow reaches above or below the two digits.
             let end = name.contains("10") ? 16 : 22
             XCTAssertTrue(gray.prefix(44 * end).contains { $0 > 210 } || gray.suffix(44 * end).contains { $0 > 210 }, name)
@@ -184,6 +189,9 @@ final class PeebeeTests: XCTestCase {
             see("1× Normal")
             app.coordinate(withNormalizedOffset: edge).tap()
             XCTAssertTrue(thing("1× Normal").waitForNonExistence(timeout: 3), "Menu stayed open after tapping \(edge)")
+            // Long Drift is solid navy. VoiceOver can still find Play after its icon disappears.
+            let gray = try brightness(XCTUnwrap(thing("Play").screenshot().image.cgImage))
+            XCTAssertLessThanOrEqual(try XCTUnwrap(gray.max()) - XCTUnwrap(gray.min()), 1, "Play is still visible")
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
         see("Play")
