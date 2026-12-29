@@ -73,17 +73,22 @@ static uint64_t load(const uint8_t *source, uint64_t n) {
     track = renderer = library = NULL;
     layers = NULL;
     last_w = last_h = last_size = last_lift = 0;
-    if (!n || n > 16*1024*1024) return 0;
+    if (!source || !n || n > 16*1024*1024) return 0;
     if (!available) available = bind_ass() ? 1 : -1;
     if (available < 0 || !(library = library_init())) return 0;
     set_message_cb(library, quiet, NULL);
     char *script = malloc(n+1);
-    if (!script) return 0;
+    if (!script) { library_done(library); library = NULL; return 0; }
     memcpy(script, source, n);
     script[n] = 0;
     track = read_memory(library, script, n, NULL);
     free(script);
-    if (!track || !(renderer = renderer_init(library))) return 0;
+    if (!track || !(renderer = renderer_init(library))) {
+        if (track) { free_track(track); track = NULL; }
+        library_done(library);
+        library = NULL;
+        return 0;
+    }
     set_cache_limits(renderer, 1000, 32);
     set_fonts(renderer, NULL, "Arial", 1, NULL, 1);
     // ASS_OVERRIDE_BIT_SELECTIVE_FONT_SCALE keeps typeset signs at their authored size.
@@ -92,7 +97,7 @@ static uint64_t load(const uint8_t *source, uint64_t n) {
 }
 
 static uint64_t frame(uint64_t w, uint64_t h, int64_t ms, uint64_t size, uint64_t lift, uint64_t *box, uint64_t count) {
-    if (!renderer || !w || !h || w > 4096 || h > 4096 || count < 4) return 0;
+    if (!renderer || !track || !box || !w || !h || w > 4096 || h > 4096 || count < 4) return 0;
     int changed = 0;
     if (last_w != (int)w || last_h != (int)h) {
         set_frame_size(renderer, w, h);
@@ -109,7 +114,7 @@ static uint64_t frame(uint64_t w, uint64_t h, int64_t ms, uint64_t size, uint64_
     int right = 0, bottom = 0;
     for (Layer *l = layers; l; l = l->next) {
         if (l->w <= 0 || l->h <= 0) continue;
-        if (l->x < 0 || l->y < 0 || l->w > last_w-l->x || l->h > last_h-l->y || l->stride < l->w) {
+        if (!l->bitmap || l->x < 0 || l->y < 0 || l->w > last_w-l->x || l->h > last_h-l->y || l->stride < l->w) {
             layers = NULL;
             right = 0;
             break;
@@ -127,13 +132,13 @@ static uint64_t frame(uint64_t w, uint64_t h, int64_t ms, uint64_t size, uint64_
 
 // Blend the masks in script order into the window's straight-alpha RGBA format.
 static void copy_masks(uint8_t *pixels, uint64_t n) {
-    if (!width || !height || n != (uint64_t)width*height*4) return;
+    if (!pixels || !layers || !width || !height || n != (uint64_t)width*height*4) return;
     for (Layer *l = layers; l; l = l->next) {
-        if (l->w <= 0 || l->h <= 0) continue;
+        if (l->w <= 0 || l->h <= 0 || !l->bitmap) continue;
         unsigned opacity = 255 - (l->color & 255);
         for (int y = 0; y < l->h; y++) {
             const uint8_t *mask = l->bitmap + (size_t)y*l->stride;
-            uint8_t *p = pixels + ((l->y-top+y)*width + l->x-left)*4;
+            uint8_t *p = pixels + ((size_t)(l->y-top+y)*(size_t)width + (size_t)(l->x-left))*4;
             for (int x = 0; x < l->w; x++, p += 4) {
                 unsigned a = (mask[x]*opacity+127)/255;
                 if (!a) continue;

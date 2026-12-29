@@ -299,14 +299,14 @@ fn take(orders: std.sync.Channel<Order>, mut queue: Vec<Order>) -> Option<Order>
 fn pass_kept(orders: std.sync.Channel<Order>, mut queue: Vec<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, mut shelf: Shelf) needs { std.sys.Fs, std.sys.Net, peebee.film.JointMemory } {
     std.sync.Shared.with_mutex(line, { mut l => l.hurry = false })
     while orders.try_recv() is .Ok(o) { queue.push(o) }
-    // Each is looked at once.
-    for _ in 0..queue.len() {
-        let o = queue.remove(0) ?? return
+    let rest: Vec<Order> = Vec.with_capacity(queue.len())
+    for o in std.mem.take(mut queue) {
         if o.from == .File && o.film == shelf.film && shelf.has(o.block) && wants(line, o) && shelf.block(o.block) is .Some(bytes) {
             put_kept(o, bytes, shelf, line, ring)
             if keeps(line, o) { shelf.note(o.block, bytes, false) }
-        } else { queue.push(o) }
+        } else { rest.push(o.clone()) }
     }
+    queue = move rest
 }
 /// Whether the server may be asked now. Not while something is wanted that lies on the disk.
 fn falls_silent(line: std.sync.Shared<std.sync.Mutex<Line>>) -> bool {

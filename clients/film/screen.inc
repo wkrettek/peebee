@@ -326,8 +326,12 @@ static void screen_place(const Screen *s, uint32_t w, uint32_t h, uint32_t at[4]
 static Screen the_screen; // The app has one window.
 
 uint64_t peebee_screen_driver(uint8_t *to, uint64_t room) {
+    if (!to || !room) return 0;
 #ifdef __APPLE__
-    snprintf(the_screen.driver, sizeof the_screen.driver, "Metal, %s", MTLCreateSystemDefaultDevice().name.UTF8String);
+    if (!the_screen.driver[0]) {
+        const char *name = MTLCreateSystemDefaultDevice().name.UTF8String;
+        snprintf(the_screen.driver, sizeof the_screen.driver, "Metal, %s", name ? name : "unknown");
+    }
 #endif
     uint64_t n = strlen(the_screen.driver);
     if (n > room) n = room;
@@ -411,11 +415,15 @@ static void screen_light(uint8_t *restrict o, uint32_t n, const uint64_t *restri
     // For each value of red, green and blue: where its cell starts, and how far it is to the next one, from 0 to 256, above
     // the way there in the table. So the largest of three comes with its way, and nothing has to be guessed.
     static const uint32_t go[3] = { 1u, SCREEN_STEPS, SCREEN_STEPS * SCREEN_STEPS };
-    uint32_t cell[3][256], part[3][256];
-    for (uint32_t v = 0; v < 256u; v++) {
-        uint32_t at = (v * (SCREEN_STEPS - 1u) * 256u + 127u) / 255u, c = at >> 8, p = at & 255u;
-        if (c == SCREEN_STEPS - 1u) { c--; p = 256u; }
-        for (int k = 0; k < 3; k++) { cell[k][v] = c * go[k]; part[k][v] = p << 16 | go[k]; }
+    static uint32_t cell[3][256], part[3][256];
+    static bool ready;
+    if (!ready) {
+        for (uint32_t v = 0; v < 256u; v++) {
+            uint32_t at = (v * (SCREEN_STEPS - 1u) * 256u + 127u) / 255u, c = at >> 8, p = at & 255u;
+            if (c == SCREEN_STEPS - 1u) { c--; p = 256u; }
+            for (int k = 0; k < 3; k++) { cell[k][v] = c * go[k]; part[k][v] = p << 16 | go[k]; }
+        }
+        ready = true;
     }
     uint32_t red = rgb ? 0u : 2u, blue = 2u - red;
     for (uint32_t i = 0; i < n; i++, o += 4) {
@@ -430,6 +438,7 @@ static void screen_light(uint8_t *restrict o, uint32_t n, const uint64_t *restri
 
 /// The whole window as it goes out, the black around the film too.
 static bool screen_make(Screen *s, uint32_t w, uint32_t h, bool rgb) {
+    if (w == 0u || h == 0u) return false;
     if (s->made && s->out_w == w && s->out_h == h) return true;
     size_t need = (size_t)w * h * 4u, lines = (size_t)(w > s->w ? w : s->w) + 16u;
     if (s->out_cap < need) {
@@ -612,7 +621,7 @@ static void screen_forget(void) {
 }
 
 static bool screen_pipeline(UiGpu *g, Screen *s) {
-    if (s->pso) return true;
+    if (s->pso && s->sampler && s->uni && s->table_view) return true;
     WGPUShaderSourceWGSL src = WGPU_SHADER_SOURCE_WGSL_INIT;
     src.code = sv(screen_wgsl);
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
@@ -634,7 +643,7 @@ static bool screen_pipeline(UiGpu *g, Screen *s) {
     s->bgl = wgpuDeviceCreateBindGroupLayout(g->device, &ld);
     WGPUPipelineLayoutDescriptor pd = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
     pd.bindGroupLayoutCount = 1; pd.bindGroupLayouts = &s->bgl;
-    WGPUPipelineLayout pl = wgpuDeviceCreatePipelineLayout(g->device, &pd);
+    WGPUPipelineLayout pl = s->bgl ? wgpuDeviceCreatePipelineLayout(g->device, &pd) : NULL;
     WGPUColorTargetState t = WGPU_COLOR_TARGET_STATE_INIT;
     t.format = g->headless ? g->view_fmt : screen_plain(g->surface_fmt);
     t.writeMask = WGPUColorWriteMask_All;
@@ -646,9 +655,9 @@ static bool screen_pipeline(UiGpu *g, Screen *s) {
     d.primitive.cullMode = WGPUCullMode_None;
     d.multisample.count = 1; d.multisample.mask = 0xFFFFFFFFu;
     d.fragment = &f;
-    s->pso = wgpuDeviceCreateRenderPipeline(g->device, &d);
-    wgpuPipelineLayoutRelease(pl);
-    wgpuShaderModuleRelease(m);
+    if (m && pl) s->pso = wgpuDeviceCreateRenderPipeline(g->device, &d);
+    if (pl) wgpuPipelineLayoutRelease(pl);
+    if (m) wgpuShaderModuleRelease(m);
     WGPUSamplerDescriptor sd = WGPU_SAMPLER_DESCRIPTOR_INIT;
     sd.magFilter = sd.minFilter = WGPUFilterMode_Linear;
     s->sampler = wgpuDeviceCreateSampler(g->device, &sd);
@@ -662,7 +671,14 @@ static bool screen_pipeline(UiGpu *g, Screen *s) {
     td.size = (WGPUExtent3D){ SCREEN_STEPS, SCREEN_STEPS, SCREEN_STEPS };
     s->table_tex = wgpuDeviceCreateTexture(g->device, &td);
     if (s->table_tex) s->table_view = wgpuTextureCreateView(s->table_tex, NULL);
-    return s->pso && s->sampler && s->uni && s->table_view;
+    if (s->pso && s->sampler && s->uni && s->table_view) return true;
+    if (s->pso) { wgpuRenderPipelineRelease(s->pso); s->pso = NULL; }
+    if (s->bgl) { wgpuBindGroupLayoutRelease(s->bgl); s->bgl = NULL; }
+    if (s->sampler) { wgpuSamplerRelease(s->sampler); s->sampler = NULL; }
+    if (s->uni) { wgpuBufferRelease(s->uni); s->uni = NULL; }
+    if (s->table_view) { wgpuTextureViewRelease(s->table_view); s->table_view = NULL; }
+    if (s->table_tex) { wgpuTextureRelease(s->table_tex); s->table_tex = NULL; }
+    return false;
 }
 
 /// The table for this film, if the chip has another one.
@@ -694,14 +710,21 @@ static bool screen_ensure_textures(UiGpu *g, Screen *s, uint32_t w0, uint32_t h0
     for (int k = 0; k < 3; k++) {
         WGPUBindGroupEntry e[6];
         memset(e, 0, sizeof e);
+        bool ok = true;
         for (int i = 0; i < planes; i++) {
             WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
             td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
             td.format = fmts[i];
             td.size = (WGPUExtent3D){ w[i], h[i], 1 };
             s->tex[k][i] = wgpuDeviceCreateTexture(g->device, &td);
-            if (!s->tex[k][i]) return false;
+            if (!s->tex[k][i]) { ok = false; break; }
             e[i].textureView = wgpuTextureCreateView(s->tex[k][i], NULL);
+            if (!e[i].textureView) { ok = false; break; }
+        }
+        if (!ok) {
+            for (int i = 0; i < planes; i++) if (e[i].textureView) wgpuTextureViewRelease(e[i].textureView);
+            screen_drop_textures(s);
+            return false;
         }
         // Packed UV uses only two textures; reuse plane 1's view on binding 2 so one layout serves both.
         if (packed) e[2].textureView = e[1].textureView;
@@ -713,7 +736,10 @@ static bool screen_ensure_textures(UiGpu *g, Screen *s, uint32_t w0, uint32_t h0
         bd.layout = s->bgl; bd.entryCount = 6; bd.entries = e;
         s->group[k] = wgpuDeviceCreateBindGroup(g->device, &bd);
         for (int i = 0; i < planes; i++) wgpuTextureViewRelease(e[i].textureView);
-        if (!s->group[k]) return false;
+        if (!s->group[k]) {
+            screen_drop_textures(s);
+            return false;
+        }
     }
     s->tex_w = w0; s->tex_h = h0; s->tex_cw = cw; s->tex_ch = ch;
     s->tex_fmt0 = fmt0; s->tex_fmt1 = fmt1; s->tex_packed = packed;
@@ -757,7 +783,7 @@ static bool screen_alone(const QuadInst *quads, uint32_t qn, const TextRun *runs
 /// Puts the film into the frame, with black around it. True if it did, and then nothing may clear the frame.
 static bool screen_draw(UiGpu *g, WGPUCommandEncoder enc, WGPUTexture frame) {
     Screen *s = &the_screen;
-    if (!s->here || !frame) return false;
+    if (!s->here || !frame || g->px_w == 0u || g->px_h == 0u) return false;
     if (s->no_chip && s->may_copy) {
         if (!screen_make(s, g->px_w, g->px_h, screen_plain(g->surface_fmt) == WGPUTextureFormat_RGBA8Unorm)) return false;
         WGPUTexelCopyTextureInfo to = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;

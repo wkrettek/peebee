@@ -94,9 +94,15 @@ static void listen_to(void *from, int level, const char *format, va_list args) {
 static _Noreturn void finish(int how, const char *why) {
     went.how = how;
     if (why) snprintf(went.why, sizeof went.why, "%s%s%.80s", why, said[0] ? ": " : "", said);
-    ssize_t n = write(report_to, &went, sizeof went);
+    size_t off = 0;
+    while (off < sizeof went) {
+        ssize_t n = write(report_to, (const char *)&went + off, sizeof went - off);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        off += (size_t)n;
+    }
     /* A broken driver shouldn't get another chance to hang while it is taken down. */
-    _exit(n == sizeof went ? 0 : 1);
+    _exit(off == sizeof went ? 0 : 1);
 }
 
 static int read_file(void *from, uint8_t *to, int size) {
@@ -124,13 +130,16 @@ static enum AVPixelFormat only_chip(AVCodecContext *c, const enum AVPixelFormat 
 static void open_film(Player *p, const char *path) {
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     struct stat s;
-    if (fd < 0 || fstat(fd, &s) || s.st_size <= 0) finish(FAILED, "a film is missing");
+    if (fd < 0 || fstat(fd, &s) || s.st_size <= 0) { if (fd >= 0) close(fd); finish(FAILED, "a film is missing"); }
     p->file = (File){ mmap(NULL, s.st_size, PROT_READ, MAP_PRIVATE | MAP_POPULATE, fd, 0), s.st_size, 0 };
+    close(fd);
     if (p->file.bytes == MAP_FAILED) finish(FAILED, "a film can't be read");
     p->format = avformat_alloc_context();
-    if (!p->format) finish(FAILED, "no memory");
-    p->format->pb = avio_alloc_context(av_malloc(65536), 65536, 0, &p->file, read_file, NULL, seek_file);
-    if (!p->format->pb || avformat_open_input(&p->format, NULL, NULL, NULL) < 0 || avformat_find_stream_info(p->format, NULL) < 0)
+    uint8_t *buf = av_malloc(65536);
+    if (!p->format || !buf) { av_free(buf); finish(FAILED, "no memory"); }
+    p->format->pb = avio_alloc_context(buf, 65536, 0, &p->file, read_file, NULL, seek_file);
+    if (!p->format->pb) { av_free(buf); finish(FAILED, "no memory"); }
+    if (avformat_open_input(&p->format, NULL, NULL, NULL) < 0 || avformat_find_stream_info(p->format, NULL) < 0 || p->format->nb_streams < 1)
         finish(FAILED, "a film can't be opened");
     p->video = p->format->streams[0];
     p->packet = av_packet_alloc();
@@ -306,7 +315,7 @@ static Went run(const Film *film, const char *folder, const char *node, int thre
         report_to = ends[1];
         /* Drivers like to talk. */
         int quiet = open("/dev/null", O_RDWR);
-        if (quiet >= 0) { dup2(quiet, 0); dup2(quiet, 1); dup2(quiet, 2); }
+        if (quiet >= 0) { dup2(quiet, 0); dup2(quiet, 1); dup2(quiet, 2); if (quiet > 2) close(quiet); }
         struct rlimit none = {0};
         setrlimit(RLIMIT_CORE, &none);
         if (film) try(film, folder, node, threads); else ask_name(node);
@@ -323,6 +332,7 @@ static Went run(const Film *film, const char *folder, const char *node, int thre
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) break;
         ssize_t n = read(ends[0], (char *)&in + got, sizeof in - got);
+        if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
         got += n;
     }
@@ -397,11 +407,12 @@ int main(int argc, char **argv) {
     if (f) fclose(f);
     printf("Peebee's check of the graphics chip, edition %d. It takes about a minute.\nEverything it says is safe to share.\n\n", EDITION);
     printf("Processor: %s, %d threads\nSystem: Linux %s, %s, FFmpeg %s\n", model, cores, system.release, system.machine, av_version_info());
-    char nodes[8][32];
+    char nodes[8][256];
     int chips = 0;
     for (int i = 128; i < 136; ++i) {
         if (argc == 3 && i > 128) break;
-        if (argc == 3) snprintf(nodes[chips], sizeof nodes[0], "%s", argv[2]); else snprintf(nodes[chips], sizeof nodes[0], "/dev/dri/renderD%d", i);
+        int len = argc == 3 ? snprintf(nodes[chips], sizeof nodes[0], "%s", argv[2]) : snprintf(nodes[chips], sizeof nodes[0], "/dev/dri/renderD%d", i);
+        if (len < 0 || (size_t)len >= sizeof nodes[0]) continue;
         if (access(nodes[chips], F_OK)) continue;
         if (access(nodes[chips], R_OK | W_OK)) { printf("Chip %d: this user may not use it. On most systems the group `render` may\n", chips + 1); continue; }
         Went w = run(NULL, NULL, nodes[chips], 1);

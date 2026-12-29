@@ -24,6 +24,7 @@ static bool screen_start(id<MTLDevice> device) {
 
 static bool screen_draw(id<MTLRenderCommandEncoder> enc, id<MTLTexture> target, uint32_t slot) {
     Screen *s = &the_screen;
+    if (!s->here || !s->yuv || target.width == 0 || target.height == 0) return false;
     id<MTLDevice> device = target.device;
     if (!screen_pipeline && !screen_start(device)) return false;
     if (!colour_table || table_light != s->light) {
@@ -41,7 +42,7 @@ static bool screen_draw(id<MTLRenderCommandEncoder> enc, id<MTLTexture> target, 
         }
         table_light = s->light;
     }
-    if (uploaded[slot] != s->id) {
+    if (!planes[slot][0] || uploaded[slot] != s->id) {
         const uint8_t *from = s->yuv;
         for (int i = 0; i < 3; i++) {
             uint32_t w = i ? s->cw : s->w, h = i ? s->ch : s->h;

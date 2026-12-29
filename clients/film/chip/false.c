@@ -201,8 +201,9 @@ static VAStatus create_buffer(CTX, VAContextID ctx, VABufferType type, unsigned 
     int i = 1;
     while (i < MOST && buffers[i].used) ++i;
     if (i == MOST) return VA_STATUS_ERROR_ALLOCATION_FAILED;
-    buffers[i] = (Buffer){ 1, type, size, n, calloc(n ? n : 1, size) };
-    if (!buffers[i].data) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    void *mem = calloc(n ? n : 1, size);
+    if (!mem) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    buffers[i] = (Buffer){ 1, type, size, n, mem };
     if (data) memcpy(buffers[i].data, data, (size_t)size * n);
     *out = i;
     return OK;
@@ -256,6 +257,7 @@ static VAStatus palette(CTX, VAImageID id, unsigned char *p) { (void)c; (void)id
 
 static VAStatus get_image(CTX, VASurfaceID s, int x, int y, unsigned w, unsigned h, VAImageID id) {
     (void)c; (void)x; (void)y;
+    if (s >= MOST || !surfaces[s].used || !id || id > 64 || !images[id - 1].image_id) return VA_STATUS_ERROR_INVALID_PARAMETER;
     if (is("unfetched", fetched)) return VA_STATUS_ERROR_OPERATION_FAILED;
     int n = -1;
     for (int i = 0; i < known_n; ++i) if (known[i].seen == surfaces[s].seen) n = known[i].is;
@@ -264,6 +266,7 @@ static VAStatus get_image(CTX, VASurfaceID s, int x, int y, unsigned w, unsigned
         if (known_out) { fwrite(&known[known_n], sizeof *known, 1, known_out); fflush(known_out); }
         ++known_n;
     }
+    if (n < 0) return VA_STATUS_ERROR_OPERATION_FAILED;
     VAImage *m = &images[id - 1];
     uint8_t *to = buffers[m->buf].data;
     int wide = m->format.fourcc == VA_FOURCC_P010;
@@ -272,12 +275,20 @@ static VAStatus get_image(CTX, VASurfaceID s, int x, int y, unsigned w, unsigned
     int rfd = -1;
     for (int i = 0; i < raw_file_n; ++i) if (!strcmp(raw_files[i].name, want)) { rfd = raw_files[i].fd; break; }
     size_t line = (size_t)w << wide, high = (h + 15) & ~15u, size = line * high * 3 / 2;
-    if (!last) last = calloc(1, size);
+    static size_t last_cap;
+    if (size > last_cap) {
+        uint8_t *grown = calloc(1, size);
+        if (!grown) return VA_STATUS_ERROR_OPERATION_FAILED;
+        free(last);
+        last = grown;
+        last_cap = size;
+    }
     if (is("swap", n) && n) --n;
     if (rfd < 0 || !last) return VA_STATUS_ERROR_OPERATION_FAILED;
     size_t got = 0;
     while (got < size) {
         ssize_t r = pread(rfd, last + got, size - got, (off_t)(size * (size_t)n + got));
+        if (r < 0 && errno == EINTR) continue;
         if (r <= 0) return VA_STATUS_ERROR_OPERATION_FAILED;
         got += (size_t)r;
     }
