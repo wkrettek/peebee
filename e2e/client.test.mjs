@@ -903,11 +903,11 @@ scenario('APP-12 APP-14 a film keeps its title and actions in view', async () =>
   await home(); await film('Red Tide')
   await app.see('Red Tide', { role: 'heading' }); const all = (await app.text()).join('\n')
   assert.ok(!all.includes('(2019)'), all); assert.match(all, /\b2019\b/)
-  for (const width of [480, 800]) {
+  for (const width of [480, 800, 1280, 800]) {
     await app.resize(width, 720)
     await until('Play stays in view after resizing', async () => {
       const play = await app.find('Play', 'button')
-      return play && play.y >= 0 && play.y + play.h <= 720
+      return play && play.h >= 44 && play.y >= 0 && play.y + play.h <= 720
     }, 3000)
   }
 })

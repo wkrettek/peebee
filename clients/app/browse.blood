@@ -95,7 +95,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     }
     let grid = poster_grid(scene.vp().w)
     if a.inline_open() {
-        if a.across != grid.columns { a.start_reveal() }
+        if a.across != grid.columns { a.panel.last = .None; a.start_reveal() }
         a.panel.room = panel_room(scene.vp().w)
     }
     let coasting = a.coast(mut scene)
