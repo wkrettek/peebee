@@ -212,17 +212,28 @@ jobs:
         run: |
           . ~/.peebee/env
           export E2E_SHOTS=$PWD/shots PEEBEE_TRY=$PWD/build/peebee-try
-          pair() {
-            e2e/run.sh "$1" > "$1.log" 2>&1 &
-            background=$!
+          clients() {
+            e2e/fixtures.sh "$MEDIA"
+            # Each runner takes one of each client. Split the third slot evenly.
+            i=${E2E_SHARD%/*} n=${E2E_SHARD#*/}
+            (( n % 2 == 0 ))
+            half=$((n / 2)) total=$((n + n / 2))
+            extra=web
+            if (( i > half )); then extra=native; fi
+            E2E_SHARD="$i/$total"
+            E2E_SHARD="$((n + (i - 1) % half + 1))/$total" E2E_DISPLAY=180 e2e/run.sh "$extra" > extra.log 2>&1 &
+            third=$!
+            e2e/run.sh web > web.log 2>&1 &
+            web=$!
             result=0
-            e2e/run.sh "$2" || result=1
-            wait "$background" || result=1
-            cat "$1.log"
+            e2e/run.sh native || result=1
+            wait "$web" || result=1
+            wait "$third" || result=1
+            cat web.log extra.log
             return "$result"
           }
           case "$SUITE" in
-            clients) e2e/fixtures.sh "$MEDIA" && pair web native ;;
+            clients) clients ;;
             film) e2e/run.sh loans && e2e/run.sh film --for 60 ;;
             *) e2e/run.sh "$SUITE" ;;
           esac
