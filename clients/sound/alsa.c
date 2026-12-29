@@ -4,12 +4,8 @@
 // where it can still be changed. `pulse.c` says what each call does.
 #define _GNU_SOURCE
 #include <dlfcn.h>
-#include <errno.h>
-#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
-#include <unistd.h>
 #include "way.h"
 
 // Only what is used is declared here. ALSA's interface has stayed the same since 2002.
@@ -37,7 +33,14 @@ typedef struct {
 #undef X
 } Ear;
 
-static int64_t now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
+// Waits for the bell, but not for longer than `ms`.
+static int rings(int bell, int ms) {
+    struct pollfd f = { .fd = bell, .events = POLLIN };
+    int r;
+    do { r = poll(&f, 1, ms); } while (r < 0 && errno == EINTR);
+    if (r > 0) hush(bell);
+    return r > 0;
+}
 static int64_t least_of(int64_t a, int64_t b) { return a < b ? a : b; }
 // It would write to the terminal of whoever started the app.
 static void quiet(const char *file, int line, const char *function, int err, const char *what, ...) { (void)file; (void)line; (void)function; (void)err; (void)what; }
@@ -95,17 +98,7 @@ static int32_t step(void *ear, int64_t wait_us, int64_t least, int64_t *out, siz
         if (rung || (!e->held && ROOM - (e->written - e->given) >= least) || (wait_us >= 0 && left <= 0)) break;
         // A quarter of what the card has, so that it never runs dry. One that rests waits for the bell alone.
         int ms = e->held ? (wait_us < 0 ? -1 : (int)(least_of(left, 1000000000) / 1000000) + 1) : 10;
-        struct pollfd f = { .fd = e->bell, .events = POLLIN };
-        char some[64];
-        int pr;
-        do { pr = poll(&f, 1, ms); } while (pr < 0 && errno == EINTR);
-        if ((rung = pr > 0)) {
-            for (;;) {
-                ssize_t got = read(e->bell, some, sizeof some);
-                if (got < 0 && errno == EINTR) continue;
-                if (got < (ssize_t)sizeof some) break;
-            }
-        }
+        rung = rings(e->bell, ms);
     }
     out[0] = ROOM - (e->written - e->given);
     out[1] = e->written;
@@ -172,23 +165,23 @@ void *peebee_ear_card(int32_t bell) {
     e->bell = bell;
     e->lib = dlopen("libasound.so.2", RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
     if (!e->lib) { free(e); return 0; }
-#define X(r, name, args) if (!(e->name = (r (*) args)dlsym(e->lib, "snd_" #name))) { dlclose(e->lib); free(e); return 0; }
+#define X(r, name, args) if (!(e->name = (r (*) args)dlsym(e->lib, "snd_" #name))) goto fail;
     CALLS(X)
 #undef X
     e->lib_error_set_handler(quiet);
-    if (e->pcm_open(&e->pcm, "default", 0, NONBLOCK) < 0) { dlclose(e->lib); free(e); return 0; }
+    if (e->pcm_open(&e->pcm, "default", 0, NONBLOCK) < 0) goto fail;
     // A direct card may reject float samples. Ask ALSA to convert them
     // only when the default PCM can't take our format as it is.
     if (e->pcm_set_params(e->pcm, FLOAT32LE, INTERLEAVED, 2, RATE, 1, 100000) < 0) {
         e->pcm_close(e->pcm);
-        if (e->pcm_open(&e->pcm, "plug:default", 0, NONBLOCK) < 0) {
-            dlclose(e->lib);
-            free(e);
-            return 0;
-        }
+        if (e->pcm_open(&e->pcm, "plug:default", 0, NONBLOCK) < 0) goto fail;
         if (e->pcm_set_params(e->pcm, FLOAT32LE, INTERLEAVED, 2, RATE, 1, 100000) < 0) { end(e); return 0; }
     }
     return e;
+fail:
+    dlclose(e->lib);
+    free(e);
+    return 0;
 }
 
 // From here on for both ways.
@@ -201,16 +194,4 @@ void peebee_ear_hold(void *ear, int32_t on) { WAY(ear)->hold(ear, on); }
 void peebee_ear_close(void *ear) { WAY(ear)->close(ear); }
 
 // Without any sound: waits for our own bell, but not for longer than `ms`.
-void peebee_ear_nap(int32_t bell, int32_t ms) {
-    struct pollfd f = { .fd = bell, .events = POLLIN };
-    char rung[64];
-    int pr;
-    do { pr = poll(&f, 1, ms); } while (pr < 0 && errno == EINTR);
-    if (pr > 0) {
-        for (;;) {
-            ssize_t got = read(bell, rung, sizeof rung);
-            if (got < 0 && errno == EINTR) continue;
-            if (got < (ssize_t)sizeof rung) break;
-        }
-    }
-}
+void peebee_ear_nap(int32_t bell, int32_t ms) { rings(bell, ms); }

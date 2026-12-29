@@ -28,7 +28,7 @@ pub struct Rate {
 
 /// So many bytes came in so many nanoseconds.
 fn Rate.came(mut r: Rate, bytes: u64, ns: u64) {
-    if r.speeds.len() == KEPT { let _ = try r.speeds.remove(0) }
+    if r.speeds.len() == KEPT { r.speeds.drop_front(1) }
     r.speeds.push(bytes.to_f64() * 8e9 / std.num.max(ns, 1000).to_f64())
 }
 /// For the next piece, with `have` microseconds of film in hand, and never more than `most`, which the list says.

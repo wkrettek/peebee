@@ -79,6 +79,22 @@ pub fn J.all(mut j: J, names: [str], on: bool) { for name in names { j.b(name, o
 pub fn J.lists(mut j: J, names: [str]) { for name in names { j.raw(name, "[]") } }
 
 pub fn J.new() -> J { J {} }
+/// Begins a page of a list, whose items go between this and [[J.end_items]].
+pub fn J.items() -> J {
+    let j = J.new()
+    j.open("{")
+    j.key("Items")
+    j.open("[")
+    j
+}
+pub fn J.end_items(move j: J, total: u64, start: u64 = 0) -> Answer {
+    j.close("]")
+    j.n("TotalRecordCount", total.to_i64())
+    j.n("StartIndex", start.to_i64())
+    j.close("}")
+    j.reply()
+}
+
 /// Makes room for `size` more bytes, so that a long answer isn't moved as it grows.
 pub fn J.reserve(mut j: J, size: u64) { j.out.reserve(size) }
 

@@ -2,7 +2,7 @@
 namespace peebee.native
 
 /// One picture among the bytes that hold it. The C side checks that it lies inside them.
-@repr(C) @derive(Copy)
+@repr(C)
 struct ScreenPicture {
     /// Where each plane starts, and how many bytes one of its rows takes. NV12 has two planes.
     offset: [u32; 3], stride: [u32; 3]

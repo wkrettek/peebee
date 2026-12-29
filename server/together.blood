@@ -16,7 +16,6 @@ priv const NEAR: i64 = SECOND / 2
 priv const NEAR_PLAYING: i64 = 30 * SECOND
 priv const MOST_NAME: u64 = 200
 priv const MOST_FILMS: u64 = 10000
-priv const NOTHING: str = "00000000000000000000000000000000"
 
 @derive(Copy, Eq)
 priv enum Phase { Idle, Waiting, Paused, Playing }
@@ -93,7 +92,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     if what == "join" {
         let there = st.groups.find_index({ g => Option.Some(g.id) == w.id })
         let .Some(n) = there else {
-            update(mut st, [me.token], NOTHING, "GroupDoesNotExist", "\"\"")
+            update(mut st, [me.token], peebee.NO_ID, "GroupDoesNotExist", "\"\"")
             return .Some(peebee.status(204))
         }
         if !st.groups[n].seen(me.id, st) {
@@ -110,7 +109,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         return .Some(peebee.status(204))
     }
     let .Some(n) = mine else {
-        update(mut st, [me.token], NOTHING, "NotInGroup", "\"\"")
+        update(mut st, [me.token], peebee.NO_ID, "NotInGroup", "\"\"")
         return .Some(peebee.status(204))
     }
     if what == "leave" { leave(mut st, me.token, now) } else {
@@ -192,7 +191,7 @@ priv fn Group.about(g: Group, mut j: peebee.J, now: i64) {
     j.close("}")
 }
 
-priv fn date(ns: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: ns - ns % TICK_NS }) }
+priv fn date(ns: i64) -> str { peebee.date(ns - ns % TICK_NS) }
 
 pub fn Group.tokens(g: Group) -> Vec<peebee.Id> { g.members.map({ m => m.token }) }
 priv fn Group.others(g: Group, but: peebee.Id) -> Vec<peebee.Id> { g.members.map({ m => m.token }).filter({ t => t != but }) }
@@ -220,7 +219,7 @@ priv fn Group.order(g: Group, mut st: peebee.State, to: Vec<peebee.Id>, command:
     peebee.live.begin(mut j, "SyncPlayCommand", mut st)
     j.open("{")
     j.id("GroupId", g.id)
-    j.s("PlaylistItemId", if g.current() is .Some(e) { e.id.hex() } else { NOTHING })
+    j.s("PlaylistItemId", if g.current() is .Some(e) { e.id.hex() } else { peebee.NO_ID })
     j.s("When", date(when))
     j.n("PositionTicks", g.position)
     j.s("Command", command)

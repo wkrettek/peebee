@@ -52,7 +52,7 @@ fn Server.answer(mut s: Server, method: str, url: str, body: str) -> str {
     if url.contains("/System/Info/Public") { return "{\"Id\":\"aa\",\"ProductName\":\"Jellyfin Server\",\"ServerName\":\"Peebee\",\"Version\":\"12.0.0\",\"StartupWizardCompleted\":true}" }
     if url.contains("/UserViews") { return "{\"Items\":[{\"Id\":\"m\",\"Name\":\"Movies\",\"CollectionType\":\"movies\"},{\"Id\":\"t\",\"Name\":\"Shows\",\"CollectionType\":\"tvshows\"}]}" }
     if url.contains("/UserItems/") && url.contains("/UserData") {
-        let v = std.json.Value.parse(body) catch { _ => return "{}" }
+        let v = std.json.Value.parse(body) ?? return "{}"
         let id = part_after(url, "/UserItems/")
         for k in mut s.all { if k.id == id {
             k.played = v.get_view("Played") is .Some(.Bool(true))
@@ -75,7 +75,7 @@ fn Server.answer(mut s: Server, method: str, url: str, body: str) -> str {
         return s.seen(id)
     }
     if url.contains("/Sessions/Playing") {
-        let v = std.json.Value.parse(body) catch { _ => return "" }
+        let v = std.json.Value.parse(body) ?? return ""
         let id = if v.get_view("ItemId") is .Some(x) { x.as_str() ?? "" } else { "" }
         let at = if v.get_view("PositionTicks") is .Some(x) { (x.as_f64() ?? 0.0).to_i64() } else { 0 }
         for k in mut s.all { if k.id == id {

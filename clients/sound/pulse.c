@@ -6,14 +6,9 @@
 // stayed the same since 2007.
 #define _GNU_SOURCE
 #include <dlfcn.h>
-#include <errno.h>
-#include <poll.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
-#include <time.h>
-#include <unistd.h>
 #include "way.h"
 
 typedef struct { int format; uint32_t rate; uint8_t channels; } Spec;
@@ -67,8 +62,6 @@ typedef struct {
 #undef X
 } Ear;
 
-static int64_t now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
-
 // Waits for the sound server or for our own bell, whichever comes first.
 static int listen_too(struct pollfd *f, unsigned long n, int ms, void *us) {
     Ear *e = us;
@@ -80,12 +73,7 @@ static int listen_too(struct pollfd *f, unsigned long n, int ms, void *us) {
     if (r <= 0) return r;
     for (unsigned long i = 0; i < n; i++) f[i].revents = all[i].revents;
     if (!all[n].revents) return r;
-    char rung[64];
-    for (;;) {
-        ssize_t got = read(e->bell, rung, sizeof rung);
-        if (got < 0 && errno == EINTR) continue;
-        if (got < (ssize_t)sizeof rung) break;
-    }
+    hush(e->bell);
     return r - 1;
 }
 

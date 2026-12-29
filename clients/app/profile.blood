@@ -44,5 +44,5 @@ fn capabilities(host: std.json.Value) -> str {
     if !flat.is_empty() { rules.push(video_rule(flat, depth)) }
     let newer = text(c, "newer")
     let extra = if newer.is_empty() { "" } else { "${stream_profile("mp4", newer, text(c, "sounds"))}," }
-    profile("Peebee Web", std.json.encode<std.json.Value>(direct.to_owned()), std.text.join(rules, ","), .Some(truth(c, "pieces")), "$extra${stream_profile("ts", "h264", "aac")}")
+    profile("Peebee Web", direct.encode(), std.text.join(rules, ","), .Some(truth(c, "pieces")), "$extra${stream_profile("ts", "h264", "aac")}")
 }

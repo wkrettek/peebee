@@ -1,5 +1,5 @@
 // Sends a short signal through the default ALSA PCM without using a sound server.
-#include "../way.h"
+#include <stdint.h>
 #include <stdio.h>
 
 void *peebee_ear_card(int32_t bell);

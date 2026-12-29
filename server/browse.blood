@@ -53,31 +53,21 @@ pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs
 
 priv fn views(user: peebee.Id, st: peebee.State) -> peebee.Answer {
     let mine = st.views_of(user)
-    listed(user, mine, st, 0, mine.len(), 0)
+    listed(user, mine, st, peebee.Page { start: 0, from: 0, to: mine.len() }, mine.len())
 }
 
 /// The libraries as a list like any other. Nothing that narrows a list fits one, but a name.
 priv fn page_of_views(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
-    let limit = a.q_int("limit")? ?? -1
     let narrow = Narrow.of(a, st.secret)?
     let user = a.user()?.id
     let mine = st.views_of(user)
     let total = if narrow.none || narrow.credits() { 0 } else { mine.len() }
-    let from = std.num.min(start, total)
-    listed(user, mine, st, from, if limit < 0 { total } else { from + std.num.min(limit.to_u64(), total - from) }, start, .Some(total))
+    listed(user, mine, st, a.page(total)?, total)
 }
-priv fn listed(user: peebee.Id, mine: Vec<peebee.Library>, st: peebee.State, from: u64, to: u64, start: u64, total: Option<u64> = .None) -> peebee.Answer {
-    let j = peebee.J.new()
-    j.open("{")
-    j.key("Items")
-    j.open("[")
-    for l in mine.view_of()[from..to] { peebee.dto.view(mut j, l, user, st) }
-    j.close("]")
-    j.n("TotalRecordCount", (total ?? mine.len()).to_i64())
-    j.n("StartIndex", start.to_i64())
-    j.close("}")
-    j.reply()
+priv fn listed(user: peebee.Id, mine: Vec<peebee.Library>, st: peebee.State, page: peebee.Page, total: u64) -> peebee.Answer {
+    let j = peebee.J.items()
+    for l in mine.view_of()[page.from..page.to] { peebee.dto.view(mut j, l, user, st) }
+    j.end_items(total, page.start)
 }
 
 priv fn one(id: peebee.Id, user: peebee.Id, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
@@ -106,16 +96,9 @@ priv fn one(id: peebee.Id, user: peebee.Id, mut st: peebee.State) -> peebee.Answ
 
 /// The parts of a film behind the first, with all there is to say of them.
 priv fn parts(all: Vec<u64>, user: peebee.Id, mut st: peebee.State) -> peebee.Answer {
-    let j = peebee.J.new()
-    j.open("{")
-    j.key("Items")
-    j.open("[")
+    let j = peebee.J.items()
     items(mut j, all, user, mut st, peebee.dto.Detail { full: true, stay: stays(user, st), clears: clears(user, st) })
-    j.close("]")
-    j.n("TotalRecordCount", all.len().to_i64())
-    j.n("StartIndex", 0)
-    j.close("}")
-    j.reply()
+    j.end_items(all.len())
 }
 
 /// Playlists or collections themselves, if that is what is asked for: by kind, or by what holds them all.
@@ -144,19 +127,10 @@ priv fn shelf(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { 
     .Some(page_of_lists(a, found, user, st)?)
 }
 priv fn page_of_lists(a: peebee.Ask, found: Vec<peebee.lists.List>, user: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
-    let from = std.num.min(start, found.len())
-    let limit = a.q_int("limit")? ?? -1
-    let j = peebee.J.new()
-    j.open("{")
-    j.key("Items")
-    j.open("[")
-    for l in found.view_of()[from..if limit < 0 { found.len() } else { from + std.num.min(limit.to_u64(), found.len() - from) }] { peebee.dto.list(mut j, l, user, st) }
-    j.close("]")
-    j.n("TotalRecordCount", found.len().to_i64())
-    j.n("StartIndex", start.to_i64())
-    j.close("}")
-    j.reply()
+    let page = a.page(found.len())?
+    let j = peebee.J.items()
+    for l in found.view_of()[page.from..page.to] { peebee.dto.list(mut j, l, user, st) }
+    j.end_items(found.len(), page.start)
 }
 
 /// What an item is in, from the nearest out: its season, its show and its library.
@@ -199,22 +173,11 @@ priv fn stays(user: peebee.Id, st: peebee.State) -> bool { if st.user(user) is .
 pub fn window(a: peebee.Ask, move found: Vec<u64>, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let user = a.user()?.id
     st.leave_seen(user, mut found)
-    let total = found.len()
-    let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
-    let limit = a.q_int("limit")? ?? -1
-    let from = std.num.min(start, total)
-    let to = if limit < 0 { total } else { from + std.num.min(limit.to_u64(), total - from) }
+    let page = a.page(found.len())?
     let d = wanted(a, user, st)
-    let j = peebee.J.new()
-    j.open("{")
-    j.key("Items")
-    j.open("[")
-    items(mut j, found.view_of()[from..to], user, mut st, d)
-    j.close("]")
-    j.n("TotalRecordCount", total.to_i64())
-    j.n("StartIndex", start.to_i64())
-    j.close("}")
-    j.reply()
+    let j = peebee.J.items()
+    items(mut j, found.view_of()[page.from..page.to], user, mut st, d)
+    j.end_items(found.len(), page.start)
 }
 
 /// What is being searched for, as names are searched.
@@ -261,10 +224,6 @@ priv struct Narrow {
 priv const UNKNOWN: [str; 5] = ["artists", "artistids", "albumartistids", "contributingartistids", "albumids"]
 /// The same for questions with yes or no: nothing is, so "no" is everything.
 priv const NEVER: [str; 16] = ["hasthemesong", "hasthemevideo", "hasspecialfeature", "hastrailer", "hasimdbid", "hastmdbid", "hastvdbid", "isseries", "isnews", "iskids", "issports", "islocked", "isplaceholder", "is3d", "ismissing", "isunaired"]
-priv fn listed_in(names: [str], name: str) -> bool {
-    for n in names { if n == name { return true } }
-    false
-}
 priv fn number(v: str) -> i64 fails { peebee.Refuse } { std.num.parse_i64(v) catch { _ => fail peebee.Refuse { status: 400 } } }
 
 /// Reads them all in one pass, because most lists have none.
@@ -344,7 +303,7 @@ priv fn Narrow.of(a: peebee.Ask, secret: peebee.Secret) -> Narrow fails { peebee
             "locationtypes" => if !a.q_all(k).any({ x => x.eq_ignore_ascii_case("FileSystem") }) { w.none = true }
             "videotypes" => if !a.q_all(k).any({ x => x.eq_ignore_ascii_case("VideoFile") }) { w.none = true }
             "mindatelastsaved" | "mindatelastsavedforuser" => w.since = peebee.moment(v)?
-            low => if listed_in(UNKNOWN, low) { w.none = true } else if listed_in(NEVER, low) { if v.eq_ignore_ascii_case("true") { w.none = true } } else { known = false }
+            low => if peebee.listed(UNKNOWN, low) { w.none = true } else if peebee.listed(NEVER, low) { if v.eq_ignore_ascii_case("true") { w.none = true } } else { known = false }
         }
         w.any = w.any || known
     }
@@ -695,14 +654,12 @@ priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
 priv fn hints(a: peebee.Ask, st: peebee.State) -> peebee.Answer needs { std.sys.Clock } fails { peebee.Refuse } {
     if term(a).is_empty() { fail peebee.Refuse { status: 400 } }
     let found = if a.q_is("includeMedia", "false") { [] } else { select(a, st)? }
-    let from = std.num.min(std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64(), found.len())
-    let limit = a.q_int("limit")? ?? -1
-    let to = if limit < 0 { found.len() } else { from + std.num.min(limit.to_u64(), found.len() - from) }
+    let page = a.page(found.len())?
     let j = peebee.J.new()
     j.open("{")
     j.key("SearchHints")
     j.open("[")
-    for n in found.view_of()[from..to] { peebee.dto.hint(mut j, st.items[n], st) }
+    for n in found.view_of()[page.from..page.to] { peebee.dto.hint(mut j, st.items[n], st) }
     j.close("]")
     j.n("TotalRecordCount", found.len().to_i64())
     j.close("}")
@@ -782,7 +739,7 @@ priv fn picture(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee
 }
 
 /// How long an app may keep a picture whose tag is this one.
-priv fn keeping(a: peebee.Ask, tag: str) -> str { if (a.q("tag") ?? "") == tag { "Cache-Control: private, max-age=31536000, immutable\r\n" } else { "Cache-Control: private, no-cache\r\n" } }
+pub fn keeping(a: peebee.Ask, tag: str) -> str { if (a.q("tag") ?? "") == tag { "Cache-Control: private, max-age=31536000, immutable\r\n" } else { "Cache-Control: private, no-cache\r\n" } }
 
 priv const KINDS: [peebee.Shows; 6] = [.Backdrop, .Logo, .Thumb, .Banner, .Art, .Disc]
 

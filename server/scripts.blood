@@ -6,8 +6,6 @@ pub struct Key { pub app: str, pub made: i64 }
 
 /// In the table `settings`, a key comes after this.
 priv const KEPT: str = "key/"
-/// Whoever asks with a key.
-priv const NOBODY: str = "00000000000000000000000000000000"
 
 /// What makes sense without a user. Everything else needs one, so that a new call can't write down what nobody did.
 priv const GENERAL: [str; 22] = ["sessions/*/", "system/", "auth/", "devices", "library/", "libraries/", "scheduledtasks", "plugins", "packages", "repositories", "web/", "localization/", "environment/", "branding/", "collections", "playback/bitratetest", "items", "videos/", "shows/*/", "genres", "persons", "studios"]
@@ -21,7 +19,7 @@ pub fn who(a: peebee.Ask, token: peebee.Id, account: bool) -> peebee.Me fails { 
     let call: str = a.route[at + 1..].clone()
     let whole = account || ["users", "users/new", "sessions"].any({ x => call == x }) || GENERAL.any({ x => call.starts_with(x) }) && !PERSONAL.any({ x => call == x })
     if !whole { fail peebee.Refuse { status: 400 } }
-    peebee.Me { id: peebee.Id.parse(NOBODY) ?? token, admin: true, token }
+    peebee.Me { id: peebee.Id.parse(peebee.NO_ID) ?? token, admin: true, token }
 }
 
 pub fn load() -> Map<peebee.Id, Key> needs { sql.Db } fails { sql.Error } {
@@ -43,27 +41,20 @@ pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs
             let all: Vec<(peebee.Id, Key)> = []
             for t in st.scripts.keys() { if st.scripts.get_cloned(t) is .Some(k) { all.push((t, k)) } }
             all.sort_by { x, y => x.1.made.cmp(y.1.made) }
-            let j = peebee.J.new()
-            j.open("{")
-            j.key("Items")
-            j.open("[")
+            let j = peebee.J.items()
             for (token, k) in all {
                 j.open("{")
                 j.n("Id", 0)
                 j.id("AccessToken", token)
                 for name in ["DeviceId", "AppVersion", "DeviceName"] { j.s(name, "") }
                 j.s("AppName", k.app)
-                j.s("UserId", NOBODY)
+                j.s("UserId", peebee.NO_ID)
                 j.b("IsActive", false)
-                j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: k.made }))
+                j.s("DateCreated", peebee.date(k.made))
                 j.s("DateLastActivity", "0001-01-01T00:00:00.0000000Z")
                 j.close("}")
             }
-            j.close("]")
-            j.n("TotalRecordCount", all.len().to_i64())
-            j.n("StartIndex", 0)
-            j.close("}")
-            .Some(j.reply())
+            .Some(j.end_items(all.len()))
         }
         "POST auth/keys" => {
             let _ = a.admin()?

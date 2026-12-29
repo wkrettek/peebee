@@ -29,7 +29,7 @@ priv const MOST: u64 = 100
 /// The names that administrators give to devices are in the table `settings`, after this.
 priv const NAMED: str = "device/"
 
-priv fn date(ns: i64) -> str { if ns == 0 { NEVER.clone() } else { std.time.format_rfc3339(std.time.Timestamp { ns }) } }
+priv fn date(ns: i64) -> str { if ns == 0 { NEVER.clone() } else { peebee.date(ns) } }
 
 /// Whether a sign-in was not heard from in the last second, so that it is worth writing down.
 pub fn quiet(st: peebee.State, token: peebee.Id) -> bool needs { std.sys.Clock } {
@@ -77,13 +77,11 @@ pub fn report(mut st: peebee.State, token: peebee.Id, item: peebee.Id, body: std
     let was: Option<i64> = if st.lives[n].playing is .Some(p) && p.item == item { p.paused } else { .None }
     let old: i64 = if st.lives[n].playing is .Some(p) && p.item == item { p.position } else { 0 }
     st.lives[n].playing = .Some(Playing {
-        item, at: now, position: number(body, "PositionTicks") ?? old, source: peebee.field(body, "MediaSourceId"), method: peebee.field(body, "PlayMethod")
-        seeks: on(body, "CanSeek"), muted: on(body, "IsMuted"), volume: number(body, "VolumeLevel"), sound: number(body, "AudioStreamIndex"), subtitle: number(body, "SubtitleStreamIndex")
-        paused: if on(body, "IsPaused") { .Some(was ?? now) } else { .None }
+        item, at: now, position: peebee.number(body, "PositionTicks") ?? old, source: peebee.field(body, "MediaSourceId"), method: peebee.field(body, "PlayMethod")
+        seeks: peebee.flag(body, "CanSeek"), muted: peebee.flag(body, "IsMuted"), volume: peebee.number(body, "VolumeLevel"), sound: peebee.number(body, "AudioStreamIndex"), subtitle: peebee.number(body, "SubtitleStreamIndex")
+        paused: if peebee.flag(body, "IsPaused") { .Some(was ?? now) } else { .None }
     })
 }
-priv fn on(v: std.json.Value, name: str) -> bool { if v.get_view(name) is .Some(b) { b.as_bool() ?? false } else { false } }
-priv fn number(v: std.json.Value, name: str) -> Option<i64> { if v.get_view(name) is .Some(n) { n.as_i64() } else { .None } }
 
 pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
     match a.route {
@@ -94,7 +92,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
                 (a.q_all("playableMediaTypes"), a.q_all("supportedCommands"), a.q_is("supportsMediaControl", "true"))
             } else {
                 let body = peebee.body_of(req)?
-                (words(body, "PlayableMediaTypes"), words(body, "SupportedCommands"), on(body, "SupportsMediaControl"))
+                (words(body, "PlayableMediaTypes"), words(body, "SupportedCommands"), peebee.flag(body, "SupportsMediaControl"))
             }
             if media.len() > MOST || commands.len() > MOST || media.any({ w => w.len() > MOST }) || commands.any({ w => w.len() > MOST }) { fail peebee.Refuse { status: 400 } }
             let n = place(mut st, token)
@@ -112,16 +110,9 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         "GET devices" => {
             let _ = a.admin()?
             let all = known(st)
-            let j = peebee.J.new()
-            j.open("{")
-            j.key("Items")
-            j.open("[")
+            let j = peebee.J.items()
             for s in all { device(mut j, s, st) }
-            j.close("]")
-            j.n("TotalRecordCount", all.len().to_i64())
-            j.n("StartIndex", 0)
-            j.close("}")
-            .Some(j.reply())
+            .Some(j.end_items(all.len()))
         }
         "GET devices/info" => {
             let id = named(a)?
@@ -148,7 +139,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             if name.len() > 200 || id.len() > 200 { fail peebee.Refuse { status: 400 } }
             let has = for s in st.sessions.values_view() { if s.device_id == id { break true } } else { false }
             if !has { fail peebee.Refuse { status: 404 } }
-            let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES(${"$NAMED$id"}, $name)".exec()?
+            peebee.save_setting("$NAMED$id", name)?
             st.names.insert(id, name)
             .Some(peebee.status(204))
         }

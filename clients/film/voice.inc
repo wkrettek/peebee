@@ -261,10 +261,7 @@ static int play_voice(Voice *v, int64_t late) {
 static void *sing(void *unused) {
     (void)unused;
     static Voice v = { .reader.cursor = FILM_AUDIO };
-    pthread_mutex_lock(&lock);
-    ++workers_ready;
-    pthread_cond_broadcast(&changed);
-    while (!confined) pthread_cond_wait(&changed, &lock);
+    wait_confined();
     for (;;) {
         while (!ring || !sounds || !playing || settled != goal.run || tune.run != goal.run || tune.voice == v.reader.voice)
             pthread_cond_wait(&changed, &lock);

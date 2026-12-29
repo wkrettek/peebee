@@ -309,6 +309,19 @@ priv fn Stream.open(move plan: Plan, dir: str, now: u64) -> Stream needs { std.s
 /// `count` usual pieces, in pieces of this stream.
 priv fn Stream.pieces(s: Stream, count: u64) -> u64 { if s.copy { count } else { count * THRICE } }
 
+/// Where piece `n` ends.
+priv fn Stream.until(s: Stream, n: u64) -> i64 { if n + 1 < s.cuts.len() { s.cuts[n + 1] } else { s.end } }
+
+/// Ends its ffmpeg, if it has one.
+priv fn Stream.halt(mut s: Stream) needs { std.sys.Process } {
+    if s.run is .Some(r) { kill(r.pid) }
+    s.run = .None
+}
+priv fn Stream.drop_piece(mut s: Stream, n: u64) needs { std.sys.Fs } {
+    std.sys.Fs.remove("${s.dir}/$n.${s.ending()}") ?? ()
+    s.made[n] = false
+}
+
 /// Whether it is in pieces of MP4. A picture that has to be encoded after all goes into MPEG-TS, like any other.
 priv fn Stream.mp4(s: Stream) -> bool { s.plan.recipe.mp4 && s.copy }
 priv fn Stream.ending(s: Stream) -> str { if s.mp4() { "mp4" } else { "ts" } }
@@ -322,17 +335,13 @@ priv fn Stream.resume_piece(s: Stream) -> u64 {
 /// Every line repeats the query, so for a long film this is 2 MB, or a hundredth of that when it is `small`.
 priv fn Stream.playlist(s: Stream, small: bool) -> http.Response {
     let longest: i64 = 0
-    for i in 0..s.cuts.len() {
-        let lasts = (if i + 1 < s.cuts.len() { s.cuts[i + 1] } else { s.end }) - s.cuts[i]
-        longest = std.num.max(longest, lasts)
-    }
+    for i in 0..s.cuts.len() { longest = std.num.max(longest, s.until(i) - s.cuts[i]) }
     let ending = s.ending()
     let out = std.bytes.Bytes.with_capacity(256 + s.cuts.len() * (40 + ending.len() + s.plan.query.len()))
     out.push_str("#EXTM3U\n#EXT-X-VERSION:${if s.mp4() { "7" } else { "3" }}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:${(longest + 999999) / 1000000}\n#EXT-X-MEDIA-SEQUENCE:0\n")
     if s.mp4() { out.push_str("#EXT-X-MAP:URI=\"hls1/main/-1.mp4?${s.plan.playlist_query()}\"\n") }
     for i in 0..s.cuts.len() {
-        let lasts = (if i + 1 < s.cuts.len() { s.cuts[i + 1] } else { s.end }) - s.cuts[i]
-        out.push_str("#EXTINF:${seconds(lasts)},\nhls1/main/$i.$ending?${s.plan.query}\n")
+        out.push_str("#EXTINF:${seconds(s.until(i) - s.cuts[i])},\nhls1/main/$i.$ending?${s.plan.query}\n")
     }
     out.push_str("#EXT-X-ENDLIST\n")
     let r = if small { http.Response.bytes(200, std.compress.gzip.compress_level(out.view_of(), 1)).with_header("Content-Encoding", "gzip") } else { http.Response.bytes(200, out.into_vec()) }
@@ -341,7 +350,7 @@ priv fn Stream.playlist(s: Stream, small: bool) -> http.Response {
 
 /// The keyframe that piece `n` of a copied recording begins with, if there is one before the next piece.
 priv fn Stream.key_after(s: Stream, n: u64) -> Option<i64> needs { std.sys.Fs, std.sys.Clock } {
-    if s.found is .Some(r) && n < s.cuts.len() && r.next(s.plan.path, s.cuts[n]) is .Some(at) && at < (if n + 1 < s.cuts.len() { s.cuts[n + 1] } else { s.end }) { .Some(at) } else { .None }
+    if s.found is .Some(r) && n < s.cuts.len() && r.next(s.plan.path, s.cuts[n]) is .Some(at) && at < s.until(n) { .Some(at) } else { .None }
 }
 
 /// How long before a piece ffmpeg starts to read a file without an index, in microseconds. It lands anywhere
@@ -637,8 +646,7 @@ priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Laun
             m.pace(i)
             return .Now
         }
-        kill(r.pid)
-        m.streams[i].run = .None
+        m.streams[i].halt()
     }
     if !m.make_room(m.streams[i].left(n, m.now)) { return .Later }
     m.last_run += 1
@@ -752,8 +760,7 @@ priv fn Media.spare(m: Media, need: i64) -> Option<u64> {
 priv fn Media.make_room(mut m: Media, need: i64) -> bool needs { std.sys.Process } {
     if m.running < RUNS { return true }
     let .Some(i) = m.spare(need) else { return false }
-    if m.streams[i].run is .Some(r) { kill(r.pid) }
-    m.streams[i].run = .None
+    m.streams[i].halt()
     true
 }
 
@@ -772,8 +779,7 @@ priv fn Media.trim(mut m: Media, i: u64) needs { std.sys.Fs } {
     let at = m.streams[i].asked ?? 0
     for n in 0..m.streams[i].made.len() {
         if !m.streams[i].made[n] || (n + m.streams[i].pieces(BEHIND) >= at && n <= at + m.streams[i].pieces(AHEAD) * 2) { continue }
-        std.sys.Fs.remove("${m.streams[i].dir}/$n.${m.streams[i].ending()}") ?? ()
-        m.streams[i].made[n] = false
+        m.streams[i].drop_piece(n)
     }
 }
 
@@ -813,10 +819,7 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, killed: bool, launches: st
         m.streams[i].run = .None
         if killed { complain(m.streams[i].plan.path) }
         // The last piece of an ffmpeg that failed may be cut short, so it isn't kept.
-        if !ok && r.next > r.from && r.next <= m.streams[i].made.len() && m.streams[i].made[r.next - 1] {
-            std.sys.Fs.remove("${m.streams[i].dir}/${r.next - 1}.${m.streams[i].ending()}") ?? ()
-            m.streams[i].made[r.next - 1] = false
-        }
+        if !ok && r.next > r.from && r.next <= m.streams[i].made.len() && m.streams[i].made[r.next - 1] { m.streams[i].drop_piece(r.next - 1) }
         if !ok && !m.streams[i].chip.is_empty() {
             if m.streams[i].leave_chip() { m.vulkan_hdr_failed = m.streams[i].chip.clone() }
             if !m.streams[i].waiting.is_empty() && !(m.want(i, m.streams[i].waiting[0].n, launches) is .Never) { return }
@@ -958,12 +961,10 @@ priv fn Media.give_up(mut m: Media, i: u64, code: u16) {
 /// Forgets what stream `i` made from piece `n` on when it was watched before. The ffmpeg that goes on after the last of it
 /// would begin without the sound that has to overlap.
 priv fn Media.begin_anew(mut m: Media, i: u64, n: u64) needs { std.sys.Fs, std.sys.Process } {
-    if m.streams[i].run is .Some(r) { kill(r.pid) }
-    m.streams[i].run = .None
+    m.streams[i].halt()
     for k in n..m.streams[i].made.len() {
         if !m.streams[i].made[k] { continue }
-        std.sys.Fs.remove("${m.streams[i].dir}/$k.${m.streams[i].ending()}") ?? ()
-        m.streams[i].made[k] = false
+        m.streams[i].drop_piece(k)
     }
 }
 
@@ -972,16 +973,15 @@ priv fn Media.begin_anew(mut m: Media, i: u64, n: u64) needs { std.sys.Fs, std.s
 priv fn Media.leave_others(mut m: Media, i: u64) needs { std.sys.Process } {
     for k in 0..m.streams.len() {
         if k == i || m.streams[k].plan.user != m.streams[i].plan.user || m.streams[k].plan.session != m.streams[i].plan.session || m.streams[k].plan.path != m.streams[i].plan.path || !m.streams[k].waiting.is_empty() { continue }
-        if m.streams[k].run is .Some(r) { kill(r.pid) }
-        m.streams[k].run = .None
+        m.streams[k].halt()
     }
 }
 
 priv fn Media.close(mut m: Media, i: u64) needs { std.sys.Fs, std.sys.Process } {
-    if m.streams[i].run is .Some(r) { kill(r.pid) }
+    m.streams[i].halt()
     m.give_up(i, 404)
     std.sys.Fs.remove_tree(m.streams[i].dir) ?? ()
-    let _ = try m.streams.swap_remove(i)
+    let _ = m.streams.swap_remove(i) ?? return
 }
 
 /// When something has to be thrown away, if nothing else happens first.
@@ -1018,8 +1018,7 @@ priv fn Media.sweep(mut m: Media) needs { std.sys.Fs, std.sys.Process, std.sys.S
     while i < m.streams.len() {
         let idle = if m.streams[i].asked is .None { IDLE_UNASKED } else { IDLE }
         if m.now >= m.streams[i].chip_due() {
-            if m.streams[i].run is .Some(r) { kill(r.pid) }
-            m.streams[i].run = .None
+            m.streams[i].halt()
             if m.streams[i].leave_chip() { m.vulkan_hdr_failed = m.streams[i].chip.clone() }
         }
         if m.streams[i].waiting.is_empty() {
@@ -1045,8 +1044,7 @@ priv fn Media.sweep(mut m: Media) needs { std.sys.Fs, std.sys.Process, std.sys.S
                 m.streams[i].waiting = move keep
                 continue
             }
-            if m.streams[i].run is .Some(r) { kill(r.pid) }
-            m.streams[i].run = .None
+            m.streams[i].halt()
             m.give_up(i, 504)
         }
         i += 1

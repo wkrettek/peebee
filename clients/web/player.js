@@ -32,12 +32,15 @@ export function player(v, hear) {
   let on = false, hls = null, over = false, turn = 0, late = 0, alarm = 0, patience = 0, times = 0, alert = -1, start = 0
   // Until the film is open the element says 0, whatever was asked of it.
   const at = () => v.readyState ? v.currentTime : start
+  // Where the loaded stretch around `t` ends, or 0. It may begin `late` after it, and has to go on for longer than `more`.
+  const loaded = (t, late = 0, more = 0) => {
+    const b = v.buffered
+    for (let i = 0; i < b.length; i++) if (t >= b.start(i) - late && t < b.end(i) - more) return b.end(i)
+    return 0
+  }
   const buffered = () => {
     if (!on) return
-    const ranges = v.buffered, t = at()
-    let end = 0
-    for (let i = 0; i < ranges.length; i++) if (ranges.start(i) <= t && t < ranges.end(i)) end = ranges.end(i)
-    hear({ Buffered: { end } })
+    hear({ Buffered: { end: loaded(at()) } })
   }
   for (const event of ['progress', 'seeked', 'playing']) v.addEventListener(event, buffered)
   const say = now => { if (on) hear({ Media: { now, at: at() } }) }
@@ -54,9 +57,8 @@ export function player(v, hear) {
     stallTimer = setTimeout(() => {
       stallTimer = 0
       if (late || !running()) return
-      const t = v.currentTime, b = v.buffered
-      for (let i = 0; i < b.length; i++) if (b.start(i) <= t && b.end(i) > t + 0.25) return
-      waitingAt = t; late = -1; say('Waiting')
+      if (loaded(v.currentTime, 0, 0.25)) return
+      waitingAt = v.currentTime; late = -1; say('Waiting')
     }, 1000)
   }
   // A short gap, as after a jump, isn't worth a word on the screen.
@@ -108,7 +110,7 @@ export function player(v, hear) {
         const Hls = await import('./hls.js').then(m => m.default, () => null)
         if (mine !== turn) return
         if (!Hls?.isSupported()) return say('Failed')
-        const follow = rate(), have = () => { for (let i = 0; i < v.buffered.length; i++) if (v.currentTime >= v.buffered.start(i) - 0.1 && v.currentTime < v.buffered.end(i)) return v.buffered.end(i) - v.currentTime; return 0 }
+        const follow = rate(), have = () => { const t = v.currentTime; return Math.max(loaded(t, 0.1) - t, 0) }
         // With minutes of film in hand, a better quality would be seen only after all of that.
         hls = new Hls({ startPosition: start, ...(/&Follows=1\b/.test(url) && { maxMaxBufferLength: 30, xhrSetup: (x, piece) => { const other = follow.address(piece, have()); if (other !== piece) x.open('GET', other, true) } }) })
         // A server that can't convert the film says 500 each time, and 404 if its file is gone. By itself this would
@@ -143,8 +145,7 @@ export function player(v, hear) {
     Seek({ at }) {
       start = at; alert = -1; clearTimeout(alarm); clearTimeout(patience); times = 0
       // Nobody needs the piece that is on its way any more. While the place is loaded already, there is nothing to hurry.
-      const held = Array.from({ length: v.buffered.length }, (_, i) => i).some(i => at >= v.buffered.start(i) && at < v.buffered.end(i) - 0.1)
-      const again = hls?.levels.length && (!held || over); over = false
+      const again = hls?.levels.length && (!loaded(at, 0, 0.1) || over); over = false
       // Until the list is here there is nothing else to stop, and it wouldn't be asked for again.
       if (again) hls.stopLoad(); else if (hls) hls.config.startPosition = at
       v.currentTime = at

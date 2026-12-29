@@ -89,83 +89,72 @@ static int write_all(int fd, const unsigned char *data, size_t len) {
   return 0;
 }
 
+static int holds_blob(int fd, const unsigned char *data, size_t len) {
+  struct stat st;
+  if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != getuid() ||
+      (st.st_mode & 0022) != 0 || (st.st_mode & 0100) == 0 || (size_t)st.st_size != len) return 0;
+  unsigned char buf[65536];
+  for (size_t off = 0; off < len;) {
+    ssize_t n = read(fd, buf, len - off < sizeof buf ? len - off : sizeof buf);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0 || memcmp(buf, data + off, (size_t)n) != 0) return 0;
+    off += (size_t)n;
+  }
+  return 1;
+}
+
 static int file_matches_blob(const char *path, const unsigned char *data, size_t len) {
   int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
   if (fd < 0) return 0;
-  struct stat st;
-  if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_uid != getuid() ||
-      (st.st_mode & 0022) != 0 || (st.st_mode & 0100) == 0 || (size_t)st.st_size != len) {
-    close(fd);
-    return 0;
-  }
-  unsigned char buf[65536];
-  size_t off = 0;
-  while (off < len) {
-    size_t want = len - off < sizeof buf ? len - off : sizeof buf;
-    ssize_t n = read(fd, buf, want);
-    if (n < 0) {
-      if (errno == EINTR) continue;
-      close(fd);
-      return 0;
-    }
-    if (n == 0 || memcmp(buf, data + off, (size_t)n) != 0) {
-      close(fd);
-      return 0;
-    }
-    off += (size_t)n;
-  }
+  int same = holds_blob(fd, data, len);
   close(fd);
-  return 1;
+  return same;
+}
+
+/* The decoder in a sealed memfd, or -1. The caller holds `embed_lock`. */
+static int seal_decoder(void) {
+  /* Test hook to exercise the cache-file fallback without root sysctl vm.memfd_noexec=2. */
+  const char *no_memfd = getenv("PEEBEE_DECODER_NO_MEMFD");
+  if (no_memfd && no_memfd[0] == '1') {
+    embed_memfd_blocked = 1;
+    return -1;
+  }
+  const unsigned char *data = NULL;
+  size_t len = embedded_blob(&data);
+  if (!len) return -1;
+  int fd = memfd_create("peebee-decode", MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_EXEC);
+  if (fd < 0 && errno == EINVAL) fd = memfd_create("peebee-decode", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  if (fd < 0) {
+    if (errno == EACCES || errno == EPERM || errno == ENOSYS) embed_memfd_blocked = 1;
+    return -1;
+  }
+  if (write_all(fd, data, len) < 0) goto fail;
+  if (fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW) < 0) goto fail;
+  /* Best-effort F_SEAL_EXEC on Linux 6.3+, then lock all seals permanently. */
+  (void)fcntl(fd, F_ADD_SEALS, F_SEAL_EXEC);
+  if (fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL) < 0) goto fail;
+  /* Reopen O_RDONLY|O_CLOEXEC to avoid ETXTBSY across kernel versions. */
+  char proc[64];
+  snprintf(proc, sizeof proc, "/proc/self/fd/%d", fd);
+  int ro = open(proc, O_RDONLY | O_CLOEXEC);
+  if (ro < 0) return fd;
+  close(fd);
+  return ro;
+fail:
+  close(fd);
+  return -1;
 }
 
 /* Returns a caller-owned O_CLOEXEC dup of the sealed memfd, or -1 if unavailable/blocked. */
 static int prepare_memfd_dup(void) {
   pthread_mutex_lock(&embed_lock);
-  if (embed_memfd_blocked) {
-    pthread_mutex_unlock(&embed_lock);
-    return -1;
-  }
-  if (embed_memfd < 0) {
-    /* Test hook to exercise the cache-file fallback without root sysctl vm.memfd_noexec=2. */
-    const char *no_memfd = getenv("PEEBEE_DECODER_NO_MEMFD");
-    if (no_memfd && no_memfd[0] == '1') {
-      embed_memfd_blocked = 1;
-      pthread_mutex_unlock(&embed_lock);
-      return -1;
-    }
-    const unsigned char *data = NULL;
-    size_t len = embedded_blob(&data);
-    if (!len) {
-      pthread_mutex_unlock(&embed_lock);
-      return -1;
-    }
-    int fd = memfd_create("peebee-decode", MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_EXEC);
-    if (fd < 0 && errno == EINVAL) fd = memfd_create("peebee-decode", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-    if (fd < 0) {
-      if (errno == EACCES || errno == EPERM || errno == ENOSYS) embed_memfd_blocked = 1;
-      pthread_mutex_unlock(&embed_lock);
-      return -1;
-    }
-    if (write_all(fd, data, len) < 0) { close(fd); pthread_mutex_unlock(&embed_lock); return -1; }
-    unsigned int base_seals = F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW;
-    if (fcntl(fd, F_ADD_SEALS, base_seals) < 0) { close(fd); pthread_mutex_unlock(&embed_lock); return -1; }
-    /* Best-effort F_SEAL_EXEC on Linux 6.3+, then lock all seals permanently. */
-    (void)fcntl(fd, F_ADD_SEALS, F_SEAL_EXEC);
-    if (fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL) < 0) { close(fd); pthread_mutex_unlock(&embed_lock); return -1; }
-    /* Reopen O_RDONLY|O_CLOEXEC to avoid ETXTBSY across kernel versions. */
-    char proc[64];
-    snprintf(proc, sizeof proc, "/proc/self/fd/%d", fd);
-    int ro = open(proc, O_RDONLY | O_CLOEXEC);
-    if (ro >= 0) {
-      close(fd);
-      fd = ro;
-    }
-    embed_memfd = fd;
-  }
-  int dup_fd = fcntl(embed_memfd, F_DUPFD_CLOEXEC, 16);
+  if (embed_memfd < 0 && !embed_memfd_blocked) embed_memfd = seal_decoder();
+  int fd = embed_memfd < 0 ? -1 : fcntl(embed_memfd, F_DUPFD_CLOEXEC, 16);
   pthread_mutex_unlock(&embed_lock);
-  return dup_fd;
+  return fd;
 }
+
+static int memfd_refused(int err) { return err == EACCES || err == EPERM || err == ENOSYS || err == EINVAL; }
 
 static void mark_memfd_blocked(void) {
   pthread_mutex_lock(&embed_lock);
@@ -357,6 +346,12 @@ static int spawn_path_with_fds(Joint *j, const char *path, char *const args[], i
 }
 
 #ifdef __linux__
+static _Noreturn void child_failed(int to) {
+  int e = errno;
+  if (write(to, &e, sizeof e) < 0) {}
+  _exit(127);
+}
+
 /* Fallback memfd spawn via fork+execveat when /proc/<pid>/fd is unavailable (e.g. hidepid or no /proc). */
 static int spawn_memfd_execveat(Joint *j, int exec_fd, char *const args[], int both1, int *exec_err) {
   int give[4] = {-1, -1, -1, -1}, errpipe[2] = {-1, -1};
@@ -389,23 +384,8 @@ static int spawn_memfd_execveat(Joint *j, int exec_fd, char *const args[], int b
 
     int devnull_r = open("/dev/null", O_RDONLY);
     int devnull_w = open("/dev/null", O_WRONLY);
-    if (devnull_r < 0 || devnull_w < 0) {
-      int e = errno;
-      if (write(child_err, &e, sizeof e) < 0) {}
-      _exit(127);
-    }
-    if (dup2(devnull_r, 0) < 0 || dup2(devnull_w, 1) < 0 || dup2(devnull_w, 2) < 0) {
-      int e = errno;
-      if (write(child_err, &e, sizeof e) < 0) {}
-      _exit(127);
-    }
-    for (int i = 0; i < 4; i++) {
-      if (dup2(give[i], 3 + i) < 0) {
-        int e = errno;
-        if (write(child_err, &e, sizeof e) < 0) {}
-        _exit(127);
-      }
-    }
+    if (devnull_r < 0 || devnull_w < 0 || dup2(devnull_r, 0) < 0 || dup2(devnull_w, 1) < 0 || dup2(devnull_w, 2) < 0) child_failed(child_err);
+    for (int i = 0; i < 4; i++) if (dup2(give[i], 3 + i) < 0) child_failed(child_err);
     /* Mark every fd >= 7 O_CLOEXEC so execveat atomically closes child_exec, child_err, and all others. */
     if (syscall(SYS_close_range, 7U, ~0U, CLOSE_RANGE_CLOEXEC) < 0) {
       for (long fd = 7; fd < max_fd; fd++) {
@@ -414,9 +394,7 @@ static int spawn_memfd_execveat(Joint *j, int exec_fd, char *const args[], int b
     }
     char *none[] = {0};
     syscall(SYS_execveat, child_exec, "", args, none, AT_EMPTY_PATH);
-    int e = errno;
-    if (write(child_err, &e, sizeof e) < 0) {}
-    _exit(127);
+    child_failed(child_err);
   }
 
   for (int i = 0; i < 4; i++) close(give[i]);
@@ -444,20 +422,27 @@ fail:
   return -1;
 }
 
+/* Starts the decoder at `path`. Without a joint it replaces this process. */
+static int run_path(Joint *j, const char *path, char *const args[], int both1) {
+  if (j) return spawn_path_with_fds(j, path, args, both1, NULL);
+  execv(path, args);
+  return -1;
+}
+
 static int spawn_from_cache(Joint *j, char *const args[], int both1) {
   const unsigned char *data = NULL;
   size_t len = embedded_blob(&data);
   if (!len) return -1;
 
   /* Fast path: reuse cached path if it still matches our embedded blob. */
-  char cached[4096] = {0};
+  char path[4096];
   pthread_mutex_lock(&embed_lock);
-  if (embed_cache_path[0]) memcpy(cached, embed_cache_path, sizeof cached);
+  memcpy(path, embed_cache_path, sizeof path);
   pthread_mutex_unlock(&embed_lock);
-  if (cached[0]) {
-    if (file_matches_blob(cached, data, len) && spawn_path_with_fds(j, cached, args, both1, NULL) == 0) return 0;
+  if (path[0]) {
+    if (file_matches_blob(path, data, len) && run_path(j, path, args, both1) == 0) return 0;
     pthread_mutex_lock(&embed_lock);
-    if (strcmp(embed_cache_path, cached) == 0) embed_cache_path[0] = 0;
+    if (strcmp(embed_cache_path, path) == 0) embed_cache_path[0] = 0;
     pthread_mutex_unlock(&embed_lock);
   }
 
@@ -468,38 +453,23 @@ static int spawn_from_cache(Joint *j, char *const args[], int both1) {
   char dirs[4][4096];
   int ndirs = cache_candidate_dirs(dirs);
   for (int i = 0; i < ndirs; i++) {
-    char candidate[4096];
     pthread_mutex_lock(&embed_lock);
-    int ok = prepare_in_dir(dirs[i], data, len, tag, candidate);
+    int ok = prepare_in_dir(dirs[i], data, len, tag, path);
     pthread_mutex_unlock(&embed_lock);
-    if (ok != 0) continue;
-    if (spawn_path_with_fds(j, candidate, args, both1, NULL) == 0) {
-      pthread_mutex_lock(&embed_lock);
-      memcpy(embed_cache_path, candidate, sizeof embed_cache_path);
-      pthread_mutex_unlock(&embed_lock);
-      return 0;
-    }
+    if (ok != 0 || run_path(j, path, args, both1) < 0) continue;
+    pthread_mutex_lock(&embed_lock);
+    memcpy(embed_cache_path, path, sizeof embed_cache_path);
+    pthread_mutex_unlock(&embed_lock);
+    return 0;
   }
   return -1;
 }
 #endif
 
-// Starts an external helper path with new memory for pictures and sound. The film's stays. 0, or -1.
-int64_t peebee_joint_start(uint64_t h, const uint8_t *path, size_t n, uint64_t room, uint64_t frames) {
-  char name[4096], *args[] = {name, 0};
+// New memory for pictures and sound, and a new socket. Gives the helper's end of it, or -1.
+static int open_ends(uint64_t h, uint64_t room, uint64_t frames) {
   int both[2];
-  if (n < 1 || n >= sizeof name || room < 1 || room > 1u << 30 || frames < 1 || frames > 48000 * 60) return -1;
-  memcpy(name, path, n);
-  name[n] = 0;
-#ifdef __APPLE__
-  if (!strcmp(name, "peebee-film")) {
-    char executable[4096];
-    uint32_t length = sizeof executable;
-    if (_NSGetExecutablePath(executable, &length) || !realpath(executable, name)) return -1;
-    strrchr(name, '/')[1] = 0;
-    if (strlcat(name, "peebee-film", sizeof name) >= sizeof name) return -1;
-  }
-#endif
+  if (room < 1 || room > 1u << 30 || frames < 1 || frames > 48000 * 60) return -1;
   peebee_joint_stop(h);
   if (make(&J->pictures, "peebee-pictures", room, 0) < 0 || make(&J->sound, "peebee-sound", frames * 8, 0) < 0) return peebee_joint_stop(h), -1;
 #ifdef __APPLE__
@@ -519,22 +489,38 @@ int64_t peebee_joint_start(uint64_t h, const uint8_t *path, size_t n, uint64_t r
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, both) < 0) return peebee_joint_stop(h), -1;
 #endif
   J->sock = both[0];
-  int rc = spawn_path_with_fds(J, name, args, both[1], NULL);
-  close(both[1]);
+  return both[1];
+}
+static int64_t started(uint64_t h, int theirs, int rc) {
+  close(theirs);
   if (rc < 0) return peebee_joint_stop(h), -1;
   return 0;
+}
+
+// Starts an external helper path with new memory for pictures and sound. The film's stays. 0, or -1.
+int64_t peebee_joint_start(uint64_t h, const uint8_t *path, size_t n, uint64_t room, uint64_t frames) {
+  char name[4096], *args[] = {name, 0};
+  if (n < 1 || n >= sizeof name) return -1;
+  memcpy(name, path, n);
+  name[n] = 0;
+#ifdef __APPLE__
+  if (!strcmp(name, "peebee-film")) {
+    char executable[4096];
+    uint32_t length = sizeof executable;
+    if (_NSGetExecutablePath(executable, &length) || !realpath(executable, name)) return -1;
+    strrchr(name, '/')[1] = 0;
+    if (strlcat(name, "peebee-film", sizeof name) >= sizeof name) return -1;
+  }
+#endif
+  int theirs = open_ends(h, room, frames);
+  return theirs < 0 ? -1 : started(h, theirs, spawn_path_with_fds(J, name, args, theirs, NULL));
 }
 
 #ifdef __linux__
 // Starts the embedded sandboxed decoder (chip == 0: CPU-only strict seccomp; chip != 0: VA-API + CPU fallback).
 int64_t peebee_joint_start_embedded(uint64_t h, int64_t chip, uint64_t room, uint64_t frames) {
-  int both[2];
-  if (room < 1 || room > 1u << 30 || frames < 1 || frames > 48000 * 60) return -1;
-  peebee_joint_stop(h);
-  if (make(&J->pictures, "peebee-pictures", room, 0) < 0 || make(&J->sound, "peebee-sound", frames * 8, 0) < 0) return peebee_joint_stop(h), -1;
-  if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, both) < 0) return peebee_joint_stop(h), -1;
-  J->sock = both[0];
-
+  int theirs = open_ends(h, room, frames);
+  if (theirs < 0) return -1;
   char *args[3] = {"peebee-decode", chip ? "--chip" : NULL, NULL};
   int fd = prepare_memfd_dup();
   int rc = -1, exec_err = 0;
@@ -542,22 +528,17 @@ int64_t peebee_joint_start_embedded(uint64_t h, int64_t chip, uint64_t room, uin
     /* Primary: posix_spawn on /proc/<parent pid>/fd/<fd> avoids copying GPU page tables via vfork. */
     char proc_fd[64];
     snprintf(proc_fd, sizeof proc_fd, "/proc/%ld/fd/%d", (long)getpid(), fd);
-    rc = spawn_path_with_fds(J, proc_fd, args, both[1], &exec_err);
+    rc = spawn_path_with_fds(J, proc_fd, args, theirs, &exec_err);
     /* If /proc is unavailable or restricted, retry directly via execveat(AT_EMPTY_PATH). */
     if (rc < 0 && exec_err != EACCES && exec_err != EPERM) {
       exec_err = 0;
-      rc = spawn_memfd_execveat(J, fd, args, both[1], &exec_err);
+      rc = spawn_memfd_execveat(J, fd, args, theirs, &exec_err);
     }
     close(fd);
-    if (rc < 0 && (exec_err == EACCES || exec_err == EPERM || exec_err == ENOSYS || exec_err == EINVAL))
-      mark_memfd_blocked();
+    if (rc < 0 && memfd_refused(exec_err)) mark_memfd_blocked();
   }
-  if (rc < 0 && (fd < 0 || exec_err == EACCES || exec_err == EPERM || exec_err == ENOSYS || exec_err == EINVAL)) {
-    rc = spawn_from_cache(J, args, both[1]);
-  }
-  close(both[1]);
-  if (rc < 0) return peebee_joint_stop(h), -1;
-  return 0;
+  if (rc < 0 && (fd < 0 || memfd_refused(exec_err))) rc = spawn_from_cache(J, args, theirs);
+  return started(h, theirs, rc);
 }
 
 // Replaces the current process with the embedded decoder ELF (used for --decode, --kinds, --check-chip).
@@ -587,28 +568,10 @@ int64_t peebee_joint_exec_embedded(int64_t mode, const uint8_t *arg1, size_t n1,
     syscall(SYS_execveat, fd, "", args, environ, AT_EMPTY_PATH);
     int e = errno;
     close(fd);
-    if (e != EACCES && e != EPERM && e != ENOSYS && e != EINVAL) return -1;
+    if (!memfd_refused(e)) return -1;
     mark_memfd_blocked();
   }
-
-  const unsigned char *data = NULL;
-  size_t len = embedded_blob(&data);
-  if (!len) return -1;
-  char tag[33];
-  snprintf(tag, sizeof tag, "%016llx%016llx",
-           (unsigned long long)fnv64(data, len, 14695981039346656037ULL),
-           (unsigned long long)fnv64(data, len, 7809847782465536322ULL));
-  char dirs[4][4096];
-  int ndirs = cache_candidate_dirs(dirs);
-  for (int i = 0; i < ndirs; i++) {
-    char candidate[4096];
-    pthread_mutex_lock(&embed_lock);
-    int ok = prepare_in_dir(dirs[i], data, len, tag, candidate);
-    pthread_mutex_unlock(&embed_lock);
-    if (ok != 0) continue;
-    execv(candidate, args);
-  }
-  return -1;
+  return spawn_from_cache(NULL, args, -1);
 }
 
 // Returns 1 if descriptors 3..6 match the inherited decoder socket + shared memory contract.
@@ -619,9 +582,7 @@ int64_t peebee_joint_is_decoder_fds(void) {
   len = sizeof domain;
   if (getsockopt(FILM_SOCKET_FD, SOL_SOCKET, SO_DOMAIN, &domain, &len) < 0 || domain != AF_UNIX) return 0;
   struct stat st;
-  if (fstat(FILM_BLOCKS_FD, &st) < 0 || !S_ISREG(st.st_mode)) return 0;
-  if (fstat(FILM_PICTURES_FD, &st) < 0 || !S_ISREG(st.st_mode)) return 0;
-  if (fstat(FILM_SOUND_FD, &st) < 0 || !S_ISREG(st.st_mode)) return 0;
+  for (int fd = FILM_BLOCKS_FD; fd <= FILM_SOUND_FD; fd++) if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode)) return 0;
   return 1;
 }
 #endif

@@ -97,7 +97,7 @@ struct Sign {
     on: bool = false, disabled: bool = false
 }
 
-fn draw_mark(mut v: ui.View<Msg>, icon: u32, size: f32, ink: ui.Color, web: bool, disabled: bool) {
+priv fn draw_mark(mut v: ui.View<Msg>, icon: u32, size: f32, ink: ui.Color, web: bool, disabled: bool) {
     if web {
         v.surface("sign", (if disabled { DIM_MARK } else { MARK }) + icon, .Fill, .Fill)
     } else {
@@ -138,7 +138,7 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
         v.button_box("open", sign.name, .Fill, .Fill, style, move msg)
         v.describe(if sign.disabled { ui.DISABLED } else { 0 }, if pending { "Switching" } else { sign.value })
         if a.host.web() && !a.controls_shown() { return }
-        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("face", CENTERED) { mut v =>
             if icon == RATE {
                 say(mut v, "pace", sign.value, ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(white) })
                 v.decorative()
@@ -148,7 +148,7 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
             v.stack("picture", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
                 draw_mark(mut v, icon, size, if primary { paint(0x000000) } else { white }, a.host.web(), sign.disabled)
                 if icon == REWIND || icon == FORWARD {
-                    v.col("by", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.col("by", CENTERED) { mut v =>
                         say(mut v, "seconds", "${a.likes.skip}", ui.Style { font: ui.Font.sized(10.0, ui.FACE_BOLD), color: .Some(white) })
                         v.decorative()
                     }
@@ -174,7 +174,7 @@ fn player_hint(a: App, sign: Sign, mut v: ui.View<Msg>) {
     let top = icon == RETURN || icon == REPORT || icon == NEXT && !a.player.song
     let full = icon == EXPAND || icon == SHRINK
     let sound = icon == SPEAKER || icon == MUTED || icon == CAPTIONS || icon == TRACKS || full
-    let below = sound && a.split_controls(v.width(), a.player.tongues.len() > 1, a.rates().len() > 1)
+    let below = sound && a.split_controls(v.width(), a.rates().len() > 1)
     let left = icon == REWIND || icon == PREVIOUS || icon == RETURN || (below && (icon == SPEAKER || icon == MUTED))
     let right = (top && icon != RETURN) || icon == CAPTIONS || icon == QUALITY || icon == TRACKS || full
     let align: ui.Align = if left { .Start } else if right { .End } else { .Center }
@@ -186,10 +186,7 @@ fn player_hint(a: App, sign: Sign, mut v: ui.View<Msg>) {
         if top { v.spacer("above", .Fill, .Fixed(HIT + 6.0)) }
         v.col("tip", ui.Box { w: .Fixed(wide), align: .Center, style }) { mut v =>
             let lines = wrap(mut v, hint, font, wide - 18.0, 2)
-            for i in 0..lines.len() {
-                say(mut v, "line$i", lines[i], ui.Style { font, color: .Some(paint(0xffffff)) })
-                v.decorative()
-            }
+            say_lines(mut v, "line", lines, ui.Style { font, color: .Some(paint(0xffffff)) }, true)
         }
         if !top { v.spacer("below", .Fill, .Fixed(if below { 94.0 } else { 44.0 })) }
     }
@@ -214,8 +211,7 @@ fn player_top(a: App, status: bool, mut v: ui.View<Msg>) {
         player_button(a, mut v, "back", Sign { name: "Back", mark: RETURN }, .Back)
         v.col("title", ui.Box { w: .Fill, align: if offer || captions { .Center } else { .Start } }) { mut v =>
             if status || offer || captions || lines.len() > 1 {
-                v.text_box("whole", p.title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
-                v.describe(0, HEADING)
+                tell_whole(mut v, "whole", p.title, HEADING)
             }
             if offer { offer_quality(p, mut v) }
             if captions {

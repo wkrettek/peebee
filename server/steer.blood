@@ -27,7 +27,8 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             let text = plain(v, "Text") ?? fail peebee.Refuse { status: 400 }
             let said: Vec<(str, str)> = [("Header", plain(v, "Header") ?? "Message from Server"), ("Text", text)]
             if plain(v, "TimeoutMs") is .Some(ms) { said.push(("TimeoutMs", ms)) }
-            general(NOBODY, to, "DisplayMessage", said, mut st)
+            // Jellyfin doesn't say who a message or a page is from.
+            general(peebee.NO_ID, to, "DisplayMessage", said, mut st)
         }
         "POST sessions/*/viewing" => {
             let to = target(a, st)?
@@ -37,7 +38,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
                 if value.is_empty() { fail peebee.Refuse { status: 400 } }
                 said.push((name.clone(), value))
             }
-            general(NOBODY, to, "DisplayContent", said, mut st)
+            general(peebee.NO_ID, to, "DisplayContent", said, mut st)
         }
         _ => {
             if command.is_empty() { return .None }
@@ -53,9 +54,6 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     }
     .Some(peebee.status(204))
 }
-
-/// Who is told by a message, and by a page: Jellyfin doesn't say.
-priv const NOBODY: str = "00000000000000000000000000000000"
 
 /// The sign-in that is meant, if whoever asks may tell it something and it can hear that.
 priv fn target(a: peebee.Ask, st: peebee.State) -> peebee.Session fails { peebee.Refuse } {

@@ -10,6 +10,7 @@ shareable extern service Typesetter {
 struct Canvas { w: u64 = 0, h: u64 = 0, size: u64 = 0, lift: u64 = 0 }
 struct Render { serial: u64, script: Option<str> = .None, canvas: Canvas = Canvas {}, ms: i64 = 0 }
 struct Rendered { serial: u64, canvas: Canvas, bounds: [u64; 4], pixels: Vec<u8> }
+@derive(Copy)
 struct Subtitles { serial: u64 = 0, image: u32 = 0, canvas: Canvas = Canvas {} }
 
 /// A font search or a complicated sign must never hold up the video. Skip superseded frames.

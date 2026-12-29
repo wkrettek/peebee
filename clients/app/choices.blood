@@ -75,17 +75,15 @@ fn App.open_choices(mut a: App, which: Choices) {
 
 fn App.got_genres(mut a: App, library: str, v: std.json.Value) {
     if !(a.sorted() is .Some(id) && id == library) { return }
-    let names: Vec<str> = []
-    if v.get_view("Genres") is .Some(all) { for n in 0..all.len() { if all.at_view(n) is .Some(g) && g.as_str() is .Some(name) { names.push(name.clone()) } } }
     a.genres_of = library.clone()
-    a.genres = names
+    a.genres = listed(v, "Genres")
 }
 
 fn App.sort_by(mut a: App, by: By, down: bool) {
     let .Some(id) = a.sorted() else { return }
     a.likes.orders.retain { o => o.library != id }
     if by != .Name || down { a.likes.orders.push(Order { library: id.clone(), by: by.asked(), down }) }
-    if a.likes.orders.len() > ORDERS { let _ = try a.likes.orders.remove(0) }
+    if a.likes.orders.len() > ORDERS { a.likes.orders.drop_front(1) }
     a.keep_likes()
     a.list_anew()
 }
@@ -131,10 +129,9 @@ fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     let rows = action_rows(mut v, labels, room - arrow, narrow)
     labels[0] = "Sort: ${by.label()}"
     labels[1] = if n == 0 { "Filter" } else { "Filter ($n)" }
-    let below = false
-    for row in rows {
+    let below = for row in rows {
         // A new line for Show all goes below the open choices, so they stay under the finger.
-        if row.first == 2 { below = true; break }
+        if row.first == 2 { break true }
         // Home's arrow keys know the first row as "choose".
         v.row(if row.first == 0 { "choose" } else { "choose-${row.first}" }, ui.Box { gap: row.gap }) { mut v =>
             for i in 0..row.widths.len() {
@@ -146,11 +143,11 @@ fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
                 let on = open || b == 1 && n > 0
                 let w = if b == 0 { row.widths[i] + arrow } else { row.widths[i] }
                 let mark = if b == 0 { if open { CHEVRON_UP } else { CHEVRON_DOWN } } else { 0u32 }
-                action_face(mut v, key, labels[b], labels[b], if open { "open" } else { "" }, .Fixed(std.num.min(w, room)),
-                    if narrow { 44.0 } else { TALL }, if on { .Chosen } else { .Quiet }, move click, mark, a.host.web())
+                action_button(mut v, key, labels[b], .Fixed(std.num.min(w, room)), if narrow { 44.0 } else { TALL },
+                    if on { .Chosen } else { .Quiet }, move click, if open { "open" } else { "" }, "", mark, a.host.web())
             }
         }
-    }
+    } else { false }
     if a.choices != .Closed { v.col("choices", ui.Box { gap: 8.0 }) { mut v =>
         if a.choices == .Sorting {
             let all: Vec<Chip> = []

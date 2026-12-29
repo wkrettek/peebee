@@ -61,10 +61,9 @@ fn fetch_ahead(want: std.sync.Shared<std.sync.Mutex<Ahead>>, nudges: std.sync.Ch
             while (try nudges.recv()).is_ok() {
                 let (url, n) = std.sync.Shared.with_mutex(want, { mut w => w.busy = if w.url.is_empty() { 0 } else { w.n }; (w.url.clone(), w.n) })
                 if url.is_empty() { continue }
-                let p = picture(url, (0, 0), "") catch { _ => Poster { url: url.clone() } }
+                let p = picture(url, (0, 0), "") ?? Poster { url: url.clone() }
                 if !std.sync.Shared.with_mutex(want, { mut w => w.busy = 0; w.n == n }) { continue }
-                std.sync.Shared.with_mutex(desk, { mut k => k.posters.push(std.mem.replace(mut p, Poster { url: "" })) })
-                let _ = try std.sys.Net.send(ring, b"!")
+                hang(desk, ring, move p)
             }
             ends.close()
             std.tasks.Task.join_ok(move ending)

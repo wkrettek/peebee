@@ -14,6 +14,19 @@ struct State {
     out: str
 }
 
+/// Does `f` with the state at `handle`, or gives `none` if it is closed.
+priv fn lend<R>(handle: u64, move none: R, f: |mut State| -> R) -> R {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return none }
+    defer { std.hot.box_put<State>(handle, move s) }
+    f(mut s)
+}
+
+/// Keeps `text` for `app_read`, and gives its length.
+priv fn State.ready(mut s: State, move text: str) -> u32 {
+    s.out = move text
+    s.out.len().to_u32()
+}
+
 @export("open_surface")
 pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
     std.hot.box_new<State>(State {
@@ -28,222 +41,169 @@ pub fn close_surface(handle: u64) -> bool { std.hot.try_box_drop<State>(handle) 
 
 @export("step_surface")
 pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let h = s.surface.step_with(mut s.app, now_ns, kind, mods, a, b, peebee.app.draw, peebee.app.on)
-    if s.app.follow(mut s.surface.win) {
-        s.surface.win.invalidate()
-        h = s.surface.step_with(mut s.app, now_ns, ui.engine.EV_TICK, 0, 0, 0, peebee.app.draw, peebee.app.on)
+    lend(handle, 0) { mut s =>
+        let h = s.surface.step_with(mut s.app, now_ns, kind, mods, a, b, peebee.app.draw, peebee.app.on)
+        if s.app.follow(mut s.surface.win) {
+            s.surface.win.invalidate()
+            h = s.surface.step_with(mut s.app, now_ns, ui.engine.EV_TICK, 0, 0, 0, peebee.app.draw, peebee.app.on)
+        }
+        ui.web.write_header(h, mut header)
     }
-    ui.web.write_header(h, mut header)
 }
 
 @export("edit_surface")
 pub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32, anchor: u32, caret: u32, data: [u8]) -> bool {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
-    defer { std.hot.box_put<State>(handle, move s) }
-    s.surface.edit_with(mut s.app, id, time_ns, basis, command, anchor, caret, data, peebee.app.draw, peebee.app.on)
+    lend(handle, false) { mut s =>
+        s.surface.edit_with(mut s.app, id, time_ns, basis, command, anchor, caret, data, peebee.app.draw, peebee.app.on)
+    }
 }
 
 /// Starts the app over with what the page knows, as JSON for [[peebee.app.Host]].
 @export("app_start")
 pub fn app_start(handle: u64, data: [u8]) -> bool {
-    std.hot.try_with_box_mut<State, bool>(handle, { mut s =>
+    lend(handle, false) { mut s =>
         s.app = peebee.app.App.start_bytes(data) ?? return false
         s.surface.win.invalidate()
         true
-    }) ?? false
+    }
 }
 
 /// Tells the app that something happened, as JSON for [[peebee.app.Event]].
 @export("app_hear")
-pub fn app_hear(handle: u64, data: [u8]) -> bool { std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.hear_bytes(mut s.surface.win, data) }) ?? false }
+pub fn app_hear(handle: u64, data: [u8]) -> bool { lend(handle, false) { mut s => s.app.hear_bytes(mut s.surface.win, data) } }
 
 /// Takes an HTTP reply without wrapping the body in JSON.
 @export("app_reply")
 pub fn app_reply(handle: u64, id: u64, status: u64, data: [u8]) -> bool {
-    std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.hear_bytes(mut s.surface.win, data, .Some((id, status))) }) ?? false
+    lend(handle, false) { mut s => s.app.hear_bytes(mut s.surface.win, data, .Some((id, status))) }
 }
 
 /// Readies what the app wants done, as a JSON list, and gives its length. Empty lists give 0.
 @export("app_todo")
-pub fn app_todo(handle: u64) -> u32 { std.hot.try_with_box_mut<State, u32>(handle, { mut s => peebee.app.todo_json(s.app.take(), mut s.out) }) ?? 0 }
+pub fn app_todo(handle: u64) -> u32 { lend(handle, 0) { mut s => peebee.app.todo_json(s.app.take(), mut s.out) } }
 
 /// Readies what is on the screen, as a JSON list, and gives its length.
 @export("app_seen")
 pub fn app_seen(handle: u64) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    s.out = std.json.encode<Vec<peebee.app.Seen>>(peebee.app.seen(s.surface.win))
-    s.out.len().to_u32()
+    lend(handle, 0) { mut s => s.ready(std.json.encode<Vec<peebee.app.Seen>>(peebee.app.seen(s.surface.win))) }
 }
 
 @export("app_on_scrollbar")
 pub fn app_on_scrollbar(handle: u64, x: f32, y: f32) -> bool {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
-    defer { std.hot.box_put<State>(handle, move s) }
-    s.surface.win.rect_of(peebee.app.scroll_handle()) is .Some(rect) && rect.contains(x, y)
+    lend(handle, false) { mut s => s.surface.win.rect_of(peebee.app.scroll_handle()) is .Some(rect) && rect.contains(x, y) }
 }
 
 /// How far the list on the screen is scrolled.
 @export("app_scrolled")
 pub fn app_scrolled(handle: u64) -> f32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    s.app.scrolled(s.surface.win)
+    lend(handle, 0.0) { mut s => s.app.scrolled(s.surface.win) }
 }
 
 /// The pointer shape, volume wheel and player list navigation.
 @export("app_cursor")
 pub fn app_cursor(handle: u64) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let list = !s.app.report.open && s.app.player.choosing is .Sound | .Subtitles | .Speed
-    s.app.cursor(s.surface.win) | (if s.app.wheel_volume() { 8u32 } else { 0u32 }) | (if list { 16u32 } else { 0u32 })
+    lend(handle, 0) { mut s =>
+        let list = !s.app.report.open && s.app.player.choosing is .Sound | .Subtitles | .Speed
+        s.app.cursor(s.surface.win) | (if s.app.wheel_volume() { 8u32 } else { 0u32 }) | (if list { 16u32 } else { 0u32 })
+    }
 }
 
 /// Readies the screens from home to this one, as a JSON list, and gives its length, or 0 if it is still the same.
 @export("app_trail")
 pub fn app_trail(handle: u64) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let now = std.json.encode<Vec<str>>(s.app.trail())
-    if now == s.trail { return 0 }
-    s.trail = now.clone()
-    s.out = now
-    s.out.len().to_u32()
+    lend(handle, 0) { mut s =>
+        let now = std.json.encode<Vec<str>>(s.app.trail())
+        if now == s.trail { return 0 }
+        s.trail = now.clone()
+        s.ready(now)
+    }
 }
 
 /// Readies what plays, as JSON, or `false` for nothing, and gives its length, or 0 if it is still the same. The browser
 /// knows best where the film is, so that doesn't count.
 @export("app_playing")
 pub fn app_playing(handle: u64) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let now = "false"
-    if s.app.playing() is .Some(p) {
-        p.at = 0.0
-        p.level = 0.0
-        now = std.json.encode<peebee.app.Playing>(p)
+    lend(handle, 0) { mut s =>
+        let now = "false"
+        if s.app.playing() is .Some(p) {
+            p.at = 0.0
+            p.level = 0.0
+            now = std.json.encode<peebee.app.Playing>(p)
+        }
+        if now == s.playing { return 0 }
+        s.playing = now.clone()
+        s.ready(now)
     }
-    if now == s.playing { return 0 }
-    s.playing = now.clone()
-    s.out = now
-    s.out.len().to_u32()
 }
 
 /// The lines of one player symbol. The page asks once for each one it needs.
 @export("app_mark")
 pub fn app_mark(handle: u64, number: u32) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    s.out = std.json.encode<Vec<Vec<f32>>>(peebee.app.player_mark(number))
-    s.out.len().to_u32()
+    lend(handle, 0) { mut s => s.ready(std.json.encode<Vec<Vec<f32>>>(peebee.app.player_mark(number))) }
 }
 
 /// Copies out what the last of the calls above readied.
 @export("app_read")
 pub fn app_read(handle: u64, mut out: [u8]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    peebee.app.read_bytes(mut s.out, mut out[0u64..len])
+    lend(handle, 0) { mut s => peebee.app.read_bytes(mut s.out, mut out) }
 }
 
-// Reborrow `out` as `out[0u64..len]` so its scope ends before `defer` restores `s`
-// (all `Surface.copy_*` planes hold plain `Copy` values, never views into `s`).
 @export("read_surface_text")
 pub fn read_surface_text(handle: u64, mut out: [u8]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_text(mut out[0u64..len])
+    lend(handle, 0) { mut s => s.surface.copy_text(mut out) }
 }
 
 @export("read_surface_quads")
 pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_quads(mut out[0u64..len])
+    lend(handle, 0) { mut s => s.surface.copy_quads(mut out) }
 }
 
 @export("read_surface_tris")
 pub fn read_surface_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_tris(mut out[0u64..len])
+    lend(handle, 0) { mut s => s.surface.copy_tris(mut out) }
 }
 
 @export("read_surface_icons")
 pub fn read_surface_icons(handle: u64, mut out: [ui.engine.IconRun]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_icons(mut out[0u64..len])
+    lend(handle, 0) { mut s => s.surface.copy_icons(mut out) }
 }
 
 @export("read_surface_runs")
 pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_runs(mut out[0u64..len])
+    lend(handle, 0) { mut s => s.surface.copy_runs(mut out) }
 }
 
 @export("read_surface_glyphs")
 pub fn read_surface_glyphs(handle: u64, mut out: [ui.engine.GlyphInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_glyphs(mut out[0u64..len])
+    lend(handle, 0) { mut s => s.surface.copy_glyphs(mut out) }
 }
 
 @export("read_surface_strokes")
 pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_strokes(mut out[0u64..len])
+    lend(handle, 0) { mut s => s.surface.copy_strokes(mut out) }
 }
 
 @export("read_surface_images")
 pub fn read_surface_images(handle: u64, mut out: [ui.engine.ImageInst]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_images(mut out[0u64..len])
+    lend(handle, 0) { mut s => s.surface.copy_images(mut out) }
 }
 
 @export("read_surface_clips")
 pub fn read_surface_clips(handle: u64, mut out: [ui.engine.ClipRect]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_clips(mut out[0u64..len])
+    lend(handle, 0) { mut s => s.surface.copy_clips(mut out) }
 }
 
 @export("read_surface_controls")
 pub fn read_surface_controls(handle: u64, mut out: [ui.engine.A11yNode]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_controls(mut out[0u64..len])
+    lend(handle, 0) { mut s => s.surface.copy_controls(mut out) }
 }
 
 @export("read_surface_names")
 pub fn read_surface_names(handle: u64, mut out: [u8]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_names(mut out[0u64..len])
+    lend(handle, 0) { mut s => s.surface.copy_names(mut out) }
 }
 
 @export("read_surface_surfaces")
 pub fn read_surface_surfaces(handle: u64, mut out: [ui.web.SurfaceWire]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let len = out.len()
-    s.surface.copy_surfaces(mut out[0u64..len])
+    lend(handle, 0) { mut s => s.surface.copy_surfaces(mut out) }
 }

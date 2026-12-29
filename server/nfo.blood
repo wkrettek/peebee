@@ -36,7 +36,7 @@ priv fn add_people(mut people: Vec<Person>, value: str, kind: str) {
 /// Like subtitles, reuse a file until its size or date changes. Never read an unbounded file.
 pub fn read(path: str, known: Map<str, File>) -> Option<File> needs { std.sys.Fs } {
     try {
-        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        let st = peebee.stat(path)?
         if !(st.kind is .File) || st.len > 1048576 { return .None }
         if known.get_view(path) is .Some(old) && old.size == st.len && old.modified == st.modified.ns && old.credits.is_some() { return .Some(old.to_owned()) }
         let fd = std.sys.Fs.open(path, .ReadNonBlock)?

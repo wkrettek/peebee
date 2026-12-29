@@ -53,6 +53,7 @@ pub struct Guard {
 
 pub fn Guard.new(proxies: Vec<u32>) -> Guard { Guard { proxies: proxies.clone() } }
 
+@derive(Copy)
 pub enum Verdict { Come, Wait(u64), Full }
 
 /// The counts that `w` is held to, with what each gives for free and its longest wait.
@@ -127,7 +128,7 @@ pub fn Guard.right(mut g: Guard, w: Visitor) {
     let slips = if g.tallies.remove("p/${w.address}/${w.name}") is .Some(t) { t.wrong } else { 0 }
     if g.tallies.get_cloned("a/${w.address}") is .Some(t) { g.tallies.insert("a/${w.address}", Tally { wrong: t.wrong - std.num.min(slips, t.wrong), ..t }) }
     if !g.friends.any({ f => f.0 == w.address && f.1 == w.name }) {
-        if g.friends.len() >= MOST_FRIENDS { let _ = try g.friends.remove(0) }
+        if g.friends.len() >= MOST_FRIENDS { g.friends.drop_front(1) }
         g.friends.push((w.address.clone(), w.name.clone()))
     }
 }

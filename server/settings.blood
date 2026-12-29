@@ -47,8 +47,8 @@ pub fn Settings.usual() -> Settings { Settings {} }
 pub fn load() -> Settings needs { sql.Db } fails { sql.Error } {
     let s = Settings {}
     for r in move sql"SELECT name, value FROM settings WHERE name LIKE 'saved/%'".query_as<Row>()? { s.saved.insert(r.name[KEPT.len()..r.name.len()].clone(), r.value) }
-    s.reports = sql"SELECT value FROM settings WHERE name = 'reports'".scalar_opt<str>()? != .Some("off")
-    s.talks = sql"SELECT value FROM settings WHERE name = 'protocol'".scalar_opt<str>()? == .Some("on")
+    s.reports = peebee.setting("reports")? != .Some("off")
+    s.talks = peebee.setting("protocol")? == .Some("on")
     s.apply()
     s
 }
@@ -61,18 +61,17 @@ priv fn Settings.apply(mut s: Settings) {
         // It becomes part of what ffmpeg is told, where a comma would start something else.
         if device.starts_with("/") && !device.contains(",") { s.chip = device.clone() }
     }
-    s.splash = peebee.pick.flag(std.json.Value.parse(s.text("branding") ?? "") ?? std.json.Value.Null, "SplashscreenEnabled", false)
+    s.splash = peebee.flag(std.json.Value.parse(s.text("branding") ?? "") ?? std.json.Value.Null, "SplashscreenEnabled")
     let v = std.json.Value.parse(s.text("") ?? "") ?? return
     let name = peebee.field(v, "ServerName").trim()
     s.name = if name.is_empty() { peebee.system.NAME.clone() } else { name }
-    s.from = number(v, "MinResumePct")
-    s.to = number(v, "MaxResumePct")
-    s.short = number(v, "MinResumeDurationSeconds")
-    s.days = number(v, "ActivityLogRetentionDays")
-    s.quick = peebee.pick.flag(v, "QuickConnectAvailable", true)
-    s.sends = peebee.pick.flag(v, "AllowClientLogUpload", true)
+    s.from = peebee.number(v, "MinResumePct") ?? 0
+    s.to = peebee.number(v, "MaxResumePct") ?? 0
+    s.short = peebee.number(v, "MinResumeDurationSeconds") ?? 0
+    s.days = peebee.number(v, "ActivityLogRetentionDays") ?? 0
+    s.quick = peebee.flag(v, "QuickConnectAvailable", true)
+    s.sends = peebee.flag(v, "AllowClientLogUpload", true)
 }
-priv fn number(v: std.json.Value, name: str) -> i64 { if v.get_view(name) is .Some(n) { n.as_i64() ?? 0 } else { 0 } }
 
 priv fn usual(group: str) -> Option<str> {
     for (name, text) in USUAL { if name == group { return .Some(text.clone()) } }
@@ -118,7 +117,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     // None of these do anything here, and somebody who shuts out strange addresses must not believe that they are.
     if group == "network" { fail peebee.Refuse { status: 400 } }
     let new = merged(was, peebee.body_of(req)?)?
-    let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES(${"$KEPT$group"}, $new)".exec()?
+    peebee.save_setting("$KEPT$group", new)?
     st.settings.saved.insert(group, new)
     st.settings.apply()
     .Some(peebee.status(204))

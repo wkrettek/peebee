@@ -283,7 +283,7 @@ priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: s
     loaded.tries = tell.Tries.begin()
     loaded.data = o.data.clone()
     loaded.task.recall(o.data)
-    let program = if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("/proc/self/exe"))) is .Ok(me) { "${me.len} ${me.modified.ns}" } else { "" }
+    let program = if (try stat("/proc/self/exe")) is .Ok(me) { "${me.len} ${me.modified.ns}" } else { "" }
     loaded.stumble = stumble.begin(o.data, program)
     let stumble_fd = loaded.stumble.fd
     errdefer if stumble_fd >= 0 { std.sys.Fs.close_quiet(std.os.from_raw(stumble_fd)) }

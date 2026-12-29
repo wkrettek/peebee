@@ -56,7 +56,6 @@ priv fn one_sample(from: [u8], at: u64, x: u64, y: u32, bits: u32) -> u8 {
 priv const NONE: u8 = 255
 
 /// Rounds 16 samples at once.
-@derive(Copy)
 priv struct Rounder { most: simd<u16, 16>, add: simd<u16, 16>, down: simd<u16, 16>, high: simd<u16, 16> }
 priv fn Rounder.of(add: [u16; 16], bits: u32) -> Rounder {
     Rounder { most: std.simd.u16x16.splat(((1u32 << bits) - 1).to_u16()), add: std.simd.u16x16.from_array(add), down: std.simd.u16x16.splat((bits - 8).to_u16()), high: std.simd.u16x16.splat(255) }

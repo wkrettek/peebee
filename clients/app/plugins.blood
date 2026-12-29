@@ -49,7 +49,7 @@ fn App.change_plugin(mut a: App, id: str, enable: bool) {
 
 /// The change may have reached the server even if the answer was lost. Ask again instead of sending it twice.
 fn App.changed_plugin(mut a: App, status: u64) {
-    if status >= 200 && status <= 299 || !(a.screen() is .Plugins) { a.plugin_change = .None }
+    if worked(status) || !(a.screen() is .Plugins) { a.plugin_change = .None }
     if a.screen() is .Plugins { a.ask_plugins() }
 }
 
@@ -77,7 +77,7 @@ fn plugins(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
                     let words = wrap(mut v, p.about, font, room - 34.0, p.about.len() + 1)
                     v.col("about", ui.Box {}) { mut v =>
-                        for i in 0..words.len() { say(mut v, "line-$i", words[i], ui.Style { font }) }
+                        say_lines(mut v, "line", words, ui.Style { font })
                     }
                     let action = p.action()
                     if !action.is_empty() {

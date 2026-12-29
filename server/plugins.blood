@@ -305,7 +305,7 @@ pub fn tell(mut st: peebee.State, event: str, who: Option<peebee.Id>, what: Vec<
         for id in what { if items.len() < 100 && st.item(id) is .Some(i) { items.push(about(i, st)) } }
         e.push(entry("new", list_of(move items)))
     } else if !what.is_empty() && st.item(what[0]) is .Some(i) { e.push(entry("item", about(i, st))) }
-    if st.plugs.queue.len() >= WAITING { let _ = try st.plugs.queue.remove(0) }
+    if st.plugs.queue.len() >= WAITING { st.plugs.queue.drop_front(1) }
     st.plugs.queue.push(Told { event: event.clone(), about: move e })
 }
 

@@ -6,7 +6,7 @@ namespace peebee.rights
 
 /// Part of a day on which someone may use the server. `day` is 0 to 6 from Sunday on, 7 for every day, 8 for
 /// Monday to Friday, and 9 for the weekend. The hours are the server's own.
-@derive(std.Json, Eq)
+@derive(std.Json, Eq, Copy)
 pub struct Hours { pub day: i64, pub from: f64, pub to: f64 }
 
 @derive(std.Json, Eq)
@@ -175,7 +175,7 @@ pub fn write(mut j: peebee.J, r: Rights, admin: bool) {
     j.close("]")
 }
 
-priv fn film(r: Rights, f: Option<Fact>) -> bool { r.item("Movie", f.clone(), .None) }
+priv fn film(r: Rights, f: Option<Fact>) -> bool { r.item("Movie", f, .None) }
 test "ages, ratings and tags" {
     let (grown, kids, none) = (Fact { age: .Some(17), tags: ["Scary"] }, Fact { age: .Some(0), tags: ["kids"] }, Fact {})
     assert film(Rights {}, .None) && film(Rights {}, .Some(grown.clone()))

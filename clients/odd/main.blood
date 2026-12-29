@@ -25,7 +25,7 @@ fn Round.pick(mut r: Round, all: [str]) -> str { all[r.rng.below(all.len())].clo
 fn Round.tell(mut r: Round, what: str) needs { std.sys.Stdio } {
     let line = if what.len() > 700 { "${what[0..what.floor_char_boundary(700)]}…" } else { what.clone() }
     if r.say { std.sys.Stdio.eprintln(line) }
-    if r.story.len() > 25 { let _ = try r.story.remove(0) }
+    if r.story.len() > 25 { r.story.drop_front(1) }
     r.story.push(line)
 }
 

@@ -7,7 +7,7 @@ namespace peebee.app
 
 /// What a host says as one [[Event]], or nothing if it isn't one.
 pub fn event_in(said: str) -> Option<Event> {
-    let v = std.json.Value.parse(said) catch { std.json.Bad { .. } => return .None }
+    let v = std.json.Value.parse(said) ?? return .None
     let kind = variant(v)?
     let nothing = std.json.Value.Null
     let x = v.get_view(kind) ?? nothing
@@ -43,13 +43,13 @@ pub fn event_in(said: str) -> Option<Event> {
 
 /// What a host says about itself, or nothing if it can't be read.
 pub fn host_in(said: str) -> Option<Host> {
-    let v = std.json.Value.parse(said) catch { std.json.Bad { .. } => return .None }
+    let v = std.json.Value.parse(said) ?? return .None
     .Some(Host {
         server: text(v, "server"), client: text(v, "client"), device: text(v, "device"), device_id: text(v, "device_id"), version: text(v, "version")
         saved: text(v, "saved"), kept: text(v, "kept"), can: capabilities(v), trail: listed(v, "trail")
         loud: truth(v, "loud"), quick: truth(v, "quick"), overlays: truth(v, "overlays"), under: truth(v, "under"), windowed: truth(v, "windowed"), scout: truth(v, "scout"), listens: truth(v, "listens"), reports: truth(v, "reports")
         readies: truth(v, "readies"), stages: truth(v, "stages")
-        sharpness: if v.get_view("sharpness") is .Some(x) { x.as_f64() ?? 2.0 } else { 2.0 }
+        sharpness: real(v, "sharpness", 2.0)
     })
 }
 
@@ -84,7 +84,7 @@ pub fn read_bytes(mut from: str, mut out: [u8]) -> u32 {
 }
 
 fn saved_in(kept: str) -> Option<Saved> {
-    let v = std.json.Value.parse(kept) catch { std.json.Bad { .. } => return .None }
+    let v = std.json.Value.parse(kept) ?? return .None
     .Some(saved_value(v))
 }
 
@@ -93,15 +93,15 @@ fn saved_value(v: std.json.Value) -> Saved {
 }
 
 fn likes_in(kept: str) -> Likes {
-    let v = std.json.Value.parse(kept) catch { std.json.Bad { .. } => return Likes {} }
+    let v = std.json.Value.parse(kept) ?? return Likes {}
     let orders: Vec<Order> = []
-    if v.get_view("orders") is .Some(list) { for n in 0..list.len() { if list.at_view(n) is .Some(x) { orders.push(Order { library: text(x, "library"), by: text(x, "by"), down: truth(x, "down") }) } } }
+    for x in list_in(v, "orders") ?? [] { orders.push(Order { library: text(x, "library"), by: text(x, "by"), down: truth(x, "down") }) }
     let shows: Vec<ShowTracks> = []
-    if v.get_view("shows") is .Some(list) { for n in 0..list.len() { if list.at_view(n) is .Some(x) { shows.push(ShowTracks { show: text(x, "show"), audio: text(x, "audio"), audio_name: text(x, "audio_name"), subtitles: text(x, "subtitles"), subtitles_name: text(x, "subtitles_name") }) } } }
+    for x in list_in(v, "shows") ?? [] { shows.push(ShowTracks { show: text(x, "show"), audio: text(x, "audio"), audio_name: text(x, "audio_name"), subtitles: text(x, "subtitles"), subtitles_name: text(x, "subtitles_name") }) }
     let skip = number(v, "skip")
     let size = number(v, "caption_size")
     Likes {
-        orders, shows, volume: if v.get_view("volume") is .Some(x) { x.as_f64() ?? 1.0 } else { 1.0 }
+        orders, shows, volume: real(v, "volume", 1.0)
         speed: sound_speed(real(v, "speed")), audio: text(v, "audio"), subtitles: text(v, "subtitles")
         caption_size: SIZES[size_index(size)]
         skip: if skip == 15 || skip == 30 { skip } else { 10 }

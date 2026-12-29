@@ -83,10 +83,7 @@ pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> needs { s
         let order = a.q_all("sortOrder")
         if order.is_empty() || !order[0].eq_ignore_ascii_case("Ascending") { rows.reverse() }
     }
-    let j = peebee.J.new()
-    j.open("{")
-    j.key("Items")
-    j.open("[")
+    let j = peebee.J.items()
     for n in start.to_u64()..std.num.max(rows.len(), start.to_u64()) {
         if n.to_i64() - start >= limit { break }
         let r = rows[n]
@@ -96,16 +93,12 @@ pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> needs { s
         if !r.origin.is_empty() { j.s("ShortOverview", r.origin) }
         j.s("Type", r.kind)
         if !r.item.is_empty() { j.s("ItemId", r.item) }
-        j.s("Date", std.time.format_rfc3339(std.time.Timestamp { ns: r.at }))
-        j.s("UserId", if r.user.is_empty() { "00000000000000000000000000000000" } else { r.user })
+        j.s("Date", peebee.date(r.at))
+        j.s("UserId", if r.user.is_empty() { peebee.NO_ID } else { r.user })
         j.s("Severity", severity(r))
         j.close("}")
     }
-    j.close("]")
-    j.n("TotalRecordCount", rows.len().to_i64())
-    j.n("StartIndex", start)
-    j.close("}")
-    .Some(j.reply())
+    .Some(j.end_items(rows.len(), start.to_u64()))
 }
 priv fn severity(r: Row) -> str { if r.kind == "AuthenticationFailed" { "Error" } else { "Information" } }
 priv fn called(r: Row, st: peebee.State) -> str { if peebee.Id.parse(r.user) is .Some(id) && st.user(id) is .Some(u) { u.name.clone() } else { "" } }

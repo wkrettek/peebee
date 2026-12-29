@@ -41,13 +41,13 @@ pub fn inside(files: Vec<std.sys.DirEntry>, name: str) -> Option<str> {
 }
 
 /// The poster of what is called one of `names`, in lower case, and when it was changed. If the folder is all
-/// its `own`, general names count as well. With `thumb`, so does one called `NAME-thumb`.
-pub fn poster(f: Folder, names: Vec<str>, own: bool, thumb: bool, known: Known) -> (str, i64) needs { std.sys.Fs } {
+/// its `own`, general names count as well. Episodes use `NAME-thumb` instead of `NAME-poster`.
+pub fn poster(f: Folder, names: Vec<str>, own: bool, known: Known, suffix: str = "poster") -> (str, i64) needs { std.sys.Fs } {
     if f.files.is_empty() { return ("", 0) }
     let stems: Vec<str> = []
     for n in names {
         stems.push(n.clone())
-        stems.push("$n-${if thumb { "thumb" } else { "poster" }}")
+        stems.push("$n-$suffix")
     }
     if own { for n in ["poster", "folder", "cover", "default", "movie"] { stems.push(n.clone()) } }
     if first(f, stems, known) is .Some(p) { p } else { ("", 0) }
@@ -105,7 +105,7 @@ priv fn first(f: Folder, stems: Vec<str>, known: Known) -> Option<(str, i64)> ne
 }
 /// Where the file is and when it was changed, if it is a picture. An earlier scan may have looked already.
 priv fn look(path: str, known: Known) -> Option<(str, i64)> needs { std.sys.Fs } {
-    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => return .None }
+    let st = peebee.stat(path) catch { std.sys.IoError { .. } => return .None }
     if known.seen.get_cloned(path) == .Some(st.modified.ns) || is_picture(path) { .Some((path.clone(), st.modified.ns)) } else { .None }
 }
 

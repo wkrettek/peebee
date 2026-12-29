@@ -66,6 +66,19 @@ static unsigned returning, queued;
 
 static pthread_mutex_t send_lock = PTHREAD_MUTEX_INITIALIZER;
 
+static int wanted(uint64_t run) {
+    pthread_mutex_lock(&lock);
+    int is = goal.run == run;
+    pthread_mutex_unlock(&lock);
+    return is;
+}
+
+static void free_slot(unsigned slot) {
+    pthread_mutex_lock(&lock);
+    outstanding[slot] = 0;
+    pthread_mutex_unlock(&lock);
+}
+
 static int send_record(FilmMessage m, int optional) {
     m.version = FILM_VERSION;
     int flags = MSG_NOSIGNAL | (optional ? MSG_DONTWAIT : 0);
@@ -461,7 +474,9 @@ static int open_film(AVFormatContext **format, Reader *reader) {
     *format = NULL;
     AVFormatContext *s = avformat_alloc_context();
     uint8_t *buffer = av_malloc(FILM_BLOCK_BYTES);
-    if (!s || !buffer) {
+    AVIOContext *pb = s && buffer ?
+        avio_alloc_context(buffer, FILM_BLOCK_BYTES, 0, reader, read_block, NULL, seek_byte) : NULL;
+    if (!pb) {
         av_free(buffer);
         avformat_free_context(s);
         return 0;
@@ -474,12 +489,6 @@ static int open_film(AVFormatContext **format, Reader *reader) {
     /* Nor does the end of such a film say how long it is, and the sound never
      * asks. */
     s->skip_estimate_duration_from_pts = limits.open.start_known || reader->cursor == FILM_AUDIO;
-    AVIOContext *pb = avio_alloc_context(buffer, FILM_BLOCK_BYTES, 0, reader, read_block, NULL, seek_byte);
-    if (!pb) {
-        av_free(buffer);
-        avformat_free_context(s);
-        return 0;
-    }
     s->pb = pb;
     *format = s;
     if (avformat_open_input(format, NULL, NULL, NULL) < 0) {
@@ -516,6 +525,21 @@ static unsigned announce_sound(const AVFormatContext *s) {
     return n;
 }
 
+/* Tells the app of the pictures, then of the sounds, and that all is ready. */
+static int introduce(Film *f, FilmMessage kind) {
+    pthread_mutex_lock(&lock);
+    expecting_room = !limits.open.pictures;
+    origin = f->origin;
+    pthread_mutex_unlock(&lock);
+    put(kind);
+    unsigned n = announce_sound(f->format);
+    pthread_mutex_lock(&lock);
+    sounds = n;
+    pthread_mutex_unlock(&lock);
+    put((FilmMessage){ .kind = FILM_READY, .ready = {1 + n, 1} });
+    return 1;
+}
+
 static int only_sound(const AVFormatContext *s);
 static int announce_song(Film *f);
 static _Noreturn void play_song(Film *f);
@@ -549,20 +573,10 @@ static int discover(Film *f, int announce, int threads) {
     for (unsigned i = 0; i < f->format->nb_streams; ++i)
         if (f->format->streams[i] != f->video) f->format->streams[i]->discard = AVDISCARD_ALL;
     if (!announce) return 1;
-    pthread_mutex_lock(&lock);
-    expecting_room = !limits.open.pictures;
-    origin = f->origin;
-    pthread_mutex_unlock(&lock);
-    put((FilmMessage){ .kind = FILM_KIND, .track_info = {
+    return introduce(f, (FilmMessage){ .kind = FILM_KIND, .track_info = {
         .stream = index, .type = FILM_VIDEO, .width = p->width, .height = p->height,
         .codec = p->codec_tag, .start_us = f->origin, .range = range(p->format, p->color_range), .rotation = f->rotation,
         .duration_us = f->format->duration == AV_NOPTS_VALUE ? 0 : f->format->duration } });
-    unsigned n = announce_sound(f->format);
-    pthread_mutex_lock(&lock);
-    sounds = n;
-    pthread_mutex_unlock(&lock);
-    put((FilmMessage){ .kind = FILM_READY, .ready = {1 + n, 1} });
-    return 1;
 }
 
 enum { NOT_FOUND, FOUND, OVERSHOT, DRAINED, RECOVERED, BROKEN_TAIL };
@@ -583,6 +597,14 @@ static int covers(Film *f, int64_t target) {
     return f->time >= 0 && duration > target - f->time;
 }
 
+/* After bad data, whether to read on for a clean keyframe. */
+static int recovers(Film *f, int can_retry, unsigned *missing, int key) {
+    if (can_retry) f->retry_serial = 1;
+    if (can_retry || (*missing >= RECOVERY_PACKETS && key)) return 0;
+    if (!*missing) *missing = 1;
+    return 1;
+}
+
 /* Return one whole picture in display order, including delayed pictures
  * after the last packet. Keep it in frame until the caller takes it. */
 static int next_frame(Film *f, int seeking, SeekDiscard *discard) {
@@ -601,9 +623,7 @@ static int next_frame(Film *f, int seeking, SeekDiscard *discard) {
         int rc = avcodec_receive_frame(f->codec, f->frame);
         if (rc == AVERROR_EOF) return missing ? BROKEN_TAIL : DRAINED;
         if (rc == AVERROR_INVALIDDATA) {
-            if (can_retry) { f->retry_serial = 1; return NOT_FOUND; }
-            if (missing >= RECOVERY_PACKETS && last_packet_key) return NOT_FOUND;
-            if (!missing) missing = 1;
+            if (!recovers(f, can_retry, &missing, last_packet_key)) return NOT_FOUND;
             // A frame worker can report a bad frame while draining, with
             // other pictures still queued. Read those without sending EOF again.
             continue;
@@ -646,9 +666,7 @@ static int next_frame(Film *f, int seeking, SeekDiscard *discard) {
                 if (discard) f->codec->skip_frame = AVDISCARD_DEFAULT;
                 av_packet_unref(f->packet);
                 if (rc == AVERROR_INVALIDDATA) {
-                    if (can_retry) { f->retry_serial = 1; return NOT_FOUND; }
-                    if (missing >= RECOVERY_PACKETS && last_packet_key) return NOT_FOUND;
-                    if (!missing) missing = 1;
+                    if (!recovers(f, can_retry, &missing, last_packet_key)) return NOT_FOUND;
                 } else if (rc < 0) return NOT_FOUND;
             }
             continue;
@@ -656,9 +674,7 @@ static int next_frame(Film *f, int seeking, SeekDiscard *discard) {
         if (rc < 0) return NOT_FOUND;
         int key = !!(f->frame->flags & AV_FRAME_FLAG_KEY);
         if (f->frame->decode_error_flags || (f->frame->flags & AV_FRAME_FLAG_CORRUPT)) {
-            if (can_retry) { f->retry_serial = 1; return NOT_FOUND; }
-            if (missing >= RECOVERY_PACKETS && key) return NOT_FOUND;
-            if (!missing) missing = 1;
+            if (!recovers(f, can_retry, &missing, key)) return NOT_FOUND;
             continue;
         }
         /* Until a clean keyframe, a plausible-looking picture may depend
@@ -747,12 +763,7 @@ static int seek_to(Film *f, int64_t ts, int flags) {
     return late ? AVERROR_EXIT : rc;
 }
 
-static int replaced(Film *f) {
-    pthread_mutex_lock(&lock);
-    int is = goal.run != f->reader.run;
-    pthread_mutex_unlock(&lock);
-    return is;
-}
+static int replaced(Film *f) { return !wanted(f->reader.run); }
 
 /* Decode an exact seek already positioned at start. If it needs a retry,
  * use the same start in the same clock, including a byte offset for TS. */
@@ -896,6 +907,13 @@ static int try_snap(Film *f, int64_t ts, int64_t target, int64_t slack, int mov)
         (f->best->flags & AV_FRAME_FLAG_KEY) ? SNAPPED : SNAP_RESEEK;
 }
 
+/* The indexed keyframe before the one that a seek to ts would find. */
+static const AVIndexEntry *entry_before(AVStream *v, int64_t ts) {
+    const AVIndexEntry *at = avformat_index_get_entry_from_timestamp(v, ts, AVSEEK_FLAG_BACKWARD);
+    return at && at->timestamp > INT64_MIN + 1 ?
+        avformat_index_get_entry_from_timestamp(v, at->timestamp - 1, AVSEEK_FLAG_BACKWARD) : NULL;
+}
+
 static int jump(Film *f, int64_t target, int64_t hint, int64_t slack) {
     AVFormatContext *s = f->format;
     AVStream *v = f->video;
@@ -932,12 +950,8 @@ static int jump(Film *f, int64_t target, int64_t hint, int64_t slack) {
     int earlier_first = 0;
     int mov = strstr(s->iformat->name, "mp4") != NULL;
     if (!before_first && mov) {
-        const AVIndexEntry *at = avformat_index_get_entry_from_timestamp(v, ts, AVSEEK_FLAG_BACKWARD);
-        if (at && at->timestamp > INT64_MIN + 1) {
-            const AVIndexEntry *prev = avformat_index_get_entry_from_timestamp(v, at->timestamp - 1,
-                                                                              AVSEEK_FLAG_BACKWARD);
-            if (prev) earlier = prev->timestamp;
-        }
+        const AVIndexEntry *prev = entry_before(v, ts);
+        if (prev) earlier = prev->timestamp;
     }
     if (seek_to(f, ts, AVSEEK_FLAG_BACKWARD) < 0) return 0;
     if (!before_first && f->avi) {
@@ -946,13 +960,10 @@ static int jump(Film *f, int64_t target, int64_t hint, int64_t slack) {
         const AVIndexEntry *first = avformat_index_get_entry(v, 0);
         const AVIndexEntry *at = avformat_index_get_entry_from_timestamp(v, ts, AVSEEK_FLAG_BACKWARD);
         before_first = first && at == first && (first->flags & AVINDEX_KEYFRAME);
-        if (!before_first && at && at->timestamp > INT64_MIN + 1) {
-            const AVIndexEntry *prev = avformat_index_get_entry_from_timestamp(v, at->timestamp - 1,
-                                                                              AVSEEK_FLAG_BACKWARD);
-            if (prev) {
-                earlier = prev->timestamp;
-                earlier_first = prev == first && (prev->flags & AVINDEX_KEYFRAME);
-            }
+        const AVIndexEntry *prev = before_first ? NULL : entry_before(v, ts);
+        if (prev) {
+            earlier = prev->timestamp;
+            earlier_first = prev == first && (prev->flags & AVINDEX_KEYFRAME);
         }
     }
     int indexed = mov || strstr(s->iformat->name, "matroska");
@@ -1016,26 +1027,12 @@ static int picture(Film *f, unsigned slot, uint64_t number) {
         return announce(f, slot, number, bits == 10 ? FILM_P010 : FILM_NV12, bits, (unsigned[3]){0, colours}, (unsigned[3]){stride, stride});
     }
 #endif
-    unsigned sample = 1, layout;
+    unsigned sample = p->format == AV_PIX_FMT_YUV420P10LE ? 2 : 1, layout;
     switch (p->format) {
-    case AV_PIX_FMT_YUV420P10LE:
-        sample = 2;
-        layout = FILM_YUV420P;
-        break;
-    case AV_PIX_FMT_YUV420P:
-    case AV_PIX_FMT_YUVJ420P:
-        layout = FILM_YUV420P;
-        break;
-    case AV_PIX_FMT_YUV422P:
-    case AV_PIX_FMT_YUVJ422P:
-        layout = FILM_YUV422P;
-        break;
-    case AV_PIX_FMT_YUV444P:
-    case AV_PIX_FMT_YUVJ444P:
-        layout = FILM_YUV444P;
-        break;
-    default:
-        return 0;
+    case AV_PIX_FMT_YUV420P10LE: case AV_PIX_FMT_YUV420P: case AV_PIX_FMT_YUVJ420P: layout = FILM_YUV420P; break;
+    case AV_PIX_FMT_YUV422P: case AV_PIX_FMT_YUVJ422P: layout = FILM_YUV422P; break;
+    case AV_PIX_FMT_YUV444P: case AV_PIX_FMT_YUVJ444P: layout = FILM_YUV444P; break;
+    default: return 0;
     }
     if (p->width <= 0 || p->height <= 0 ||
         (unsigned)p->width > limits.open.max_width || (unsigned)p->height > limits.open.max_height)
@@ -1078,11 +1075,7 @@ static void preview_key(Film *f, int64_t target) {
     int shown = picture(f, slot, picture_number);
     f->flags = flags;
     if (shown) preview_run = run;
-    else {
-        pthread_mutex_lock(&lock);
-        outstanding[slot] = 0;
-        pthread_mutex_unlock(&lock);
-    }
+    else free_slot(slot);
 }
 
 /* Closing with unread input can hide TROUBLE behind a socket reset.
@@ -1121,10 +1114,7 @@ static int seek_picture(Film *f, FilmMessage next) {
     av_frame_unref(f->best);
     avcodec_free_context(&f->codec);
     if (!open_decoder(f, decoder, 1)) stop_film(FILM_UNSUPPORTED);
-    pthread_mutex_lock(&lock);
-    int current = goal.run == next.run;
-    pthread_mutex_unlock(&lock);
-    return current && jump(f, next.goal.at_us, next.goal.byte_hint, slack);
+    return wanted(next.run) && jump(f, next.goal.at_us, next.goal.byte_hint, slack);
 }
 
 static int fits(unsigned count, unsigned bytes) {
@@ -1181,10 +1171,7 @@ static int deliver(Film *f, uint64_t *number, int past_end) {
 #ifdef __linux__
         if (chip_broken) {
             if (go_on(f, run, shown)) continue;
-            pthread_mutex_lock(&lock);
-            current = goal.run == run;
-            pthread_mutex_unlock(&lock);
-            if (!current) return 1;
+            if (!wanted(run)) return 1;
         }
 #endif
         if (result == NOT_FOUND) stop_film(FILM_CORRUPT);
@@ -1194,17 +1181,12 @@ static int deliver(Film *f, uint64_t *number, int past_end) {
             f->time = f->ahead;
         }
         if (!picture(f, slot, *number)) {
-            pthread_mutex_lock(&lock);
-            outstanding[slot] = 0;
-            pthread_mutex_unlock(&lock);
+            free_slot(slot);
 #ifdef __linux__
             if (chip_broken) {
                 if (!following) return 0;
                 if (go_on(f, run, shown)) continue;
-                pthread_mutex_lock(&lock);
-                current = goal.run == run;
-                pthread_mutex_unlock(&lock);
-                if (!current) return 1;
+                if (!wanted(run)) return 1;
             }
 #endif
             // No other place would do better. The app has the film converted.
@@ -1220,13 +1202,18 @@ static int deliver(Film *f, uint64_t *number, int past_end) {
     return 1;
 }
 
-static void *decode(void *unused) {
-    (void)unused;
-    // Finish pthread startup before the socket reader restricts both threads.
+/* Finish pthread startup before the socket reader restricts both threads.
+ * Gives the lock back held. */
+static void wait_confined(void) {
     pthread_mutex_lock(&lock);
     ++workers_ready;
     pthread_cond_broadcast(&changed);
     while (!confined) pthread_cond_wait(&changed, &lock);
+}
+
+static void *decode(void *unused) {
+    (void)unused;
+    wait_confined();
     pthread_mutex_unlock(&lock);
     Film f = {0};
     if (!discover(&f, 1, video_threads)) stop_film(FILM_UNSUPPORTED);
@@ -1268,10 +1255,7 @@ broken:
             // The partial index is unusable. Reopen without a second READY
             // and retry at most once, only if this goal is still wanted.
             reopen(&f);
-            pthread_mutex_lock(&lock);
-            int retry = goal.run == next.run;
-            pthread_mutex_unlock(&lock);
-            if (!retry) continue;
+            if (!wanted(next.run)) continue;
             f.reader.run = next.run;
             found = seek_picture(&f, next);
 #ifdef __linux__
@@ -1294,12 +1278,7 @@ broken:
 #else
             (void)done;
 #endif
-        } else {
-            pthread_mutex_lock(&lock);
-            int current = goal.run == next.run;
-            pthread_mutex_unlock(&lock);
-            if (current) trouble(next.run, FILM_CORRUPT);
-        }
+        } else if (wanted(next.run)) trouble(next.run, FILM_CORRUPT);
     }
     return NULL;
 }
