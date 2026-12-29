@@ -145,6 +145,7 @@ final class PeebeeTests: XCTestCase {
         picture("4 film")
 
         tap("Play")
+        // APP-20: both players share the film and its pause state.
         let system = app.otherElements["PeebeeSystemPlayer"].firstMatch
         XCTAssertTrue(system.waitForExistence(timeout: 30))
         picture("5 system player")
