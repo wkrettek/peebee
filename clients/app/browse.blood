@@ -96,7 +96,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let listed = a.in_list
     let grid = poster_grid(scene.vp().w)
     let wide = wide_across(scene.vp().w).0
-    if !a.more_latest && a.inline_open() && a.panel.grid == in_rows().child("latest").child("cards") && a.shelf("latest") is .Some(s) {
+    if !a.more_latest && a.panel.depth > 0 && a.panel.grid == in_rows().child("latest").child("cards") && a.shelf("latest") is .Some(s) {
         let selected = a.recent_start(s.items.len(), a.across) + a.panel.index
         a.recent_from = std.num.min(selected, a.recent_start(s.items.len(), grid.columns))
         a.more_latest = selected >= a.recent_from + grid.columns
