@@ -2259,8 +2259,8 @@ scenario('APP-12202 a window like any other', async () => {
   const size = async () => { const { width, height } = await app.size(); return `${width}x${height}` }, gone = () => until('the window to close', async () => app.proc.exitCode === 0, 5000)
   await home(); await app.resize(1000, 640); app = await person.reopen(true); await app.see('Movies', { role: 'button' }); assert.equal(await size(), '1000x640')
   // A film that filled the screen doesn't make it larger.
-  await app.manage(); await play('Long Drift'); await app.key('f'); await until('a full screen', () => app.full()); await app.key('ctrl+w'); await gone()
-  app = await person.reopen(true); await app.see('Movies', { role: 'button' }); assert.equal(await size(), '1000x640')
+  await app.resize(1100, 680); await app.manage(); await play('Long Drift'); await app.key('f'); await until('a full screen', () => app.full()); await app.key('ctrl+w'); await gone()
+  app = await person.reopen(true); await app.see('Movies', { role: 'button' }); assert.equal(await size(), '1100x680')
   await film('Long Drift'); await app.key('alt+Left'); await app.gone('Mark watched'); await app.see('Long Drift', { role: 'button' }); await app.key('ctrl+q'); await gone(); app = await person.reopen()
 })
 scenario('APP-12203 a very large library', async () => {
@@ -2308,6 +2308,12 @@ scenario('APP-1221 filling the screen', async () => {
   }, 5000)
   await app.click('Full screen', 'button'); await goes(true, 'the button'); await app.click('Leave full screen', 'button'); await goes(false, 'the button')
   await app.key('f'); await goes(true, 'F'); await app.key('f'); await goes(false, 'F')
+  if (CLIENT === 'native') {
+    await app.key('F11'); await goes(true, 'F11')
+    app.x11('keydown', 'Escape')
+    try { await goes(false, 'Escape'); await sleep(1200) } finally { app.x11('keyup', 'Escape') }
+    await app.see('Pause', { role: 'button' })
+  }
   await twice(); await goes(true, 'a double click'); await app.see('Pause', { role: 'button' }); await moves()
   await app.key('escape'); await goes(false, 'Escape'); await app.see('Pause', { role: 'button' })
   await app.key('f'); await goes(true, 'F'); await app.click('Back', 'button'); await app.see('Mark watched', { role: 'button' }); await until('a window again', async () => !(await app.full()), 5000)

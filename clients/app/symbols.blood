@@ -207,7 +207,7 @@ fn player_top(a: App, status: bool, mut v: ui.View<Msg>) {
     let captions = a.captions_in_bar(v.width(), v.height())
     let lines: Vec<str> = if status || offer || captions { [] } else { wrap(mut v, p.title, font, room, 2) }
     v.row("top", ui.Box { align: .Center, gap }) { mut v =>
-        v.key(.Escape, ui.Mods {}, if a.full && p.choosing == .Nothing { Msg.FullScreen } else { Msg.Back })
+        v.key(.Escape, ui.Mods {}, Msg.PlayerEscape)
         player_button(a, mut v, "back", Sign { name: "Back", mark: RETURN }, .Back)
         v.col("title", ui.Box { w: .Fill, align: if offer || captions { .Center } else { .Start } }) { mut v =>
             if status || offer || captions || lines.len() > 1 {
