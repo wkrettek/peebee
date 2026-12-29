@@ -110,8 +110,13 @@ jobs:
         if: steps.which.outputs.code == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: build.tar.gz, key: "${{ steps.inputs.outputs.key }}" }
+      # Read the package database and libraries during download. -N -X leaves the cache and links alone.
+      - if: &compile steps.which.outputs.code == 'true' && steps.verified.outputs.cache-hit != 'true'
+        run: &warm |
+          cat /var/lib/dpkg/info/*.list >/dev/null 2>&1 &
+          /sbin/ldconfig -N -X >/dev/null 2>&1 &
       - id: debs
-        if: &compile steps.which.outputs.code == 'true' && steps.verified.outputs.cache-hit != 'true'
+        if: *compile
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: "${{ runner.temp }}/packages/*.deb", key: "${{ steps.inputs.outputs.debs }}" }
       # Install the tools while the runner restores Blood's workspace and FFmpeg.
@@ -212,6 +217,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - run: *warm
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       # Fetch all archives together. A stalled transfer gets one retry in a clean directory.
