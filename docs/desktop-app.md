@@ -47,7 +47,7 @@ cp -r bin lib share ~/.local/
 It is in the menu as Peebee. From a terminal, it is
 `~/.local/bin/peebee-client`.
 
-**Update:** the same again with the new archive (if upgrading from an older 3-binary release, also delete `~/.local/bin/peebee-native`, `~/.local/bin/peebee-film`, and `~/.local/bin/peebee-film-chip`). **Remove:** delete `~/.local/bin/peebee-client`, `~/.local/lib/peebee`, `~/.local/share/doc/peebee`,
+**Update:** the same again with the new archive (if upgrading from an older 3-binary release, also delete `~/.local/bin/peebee-native`, `~/.local/bin/peebee-film`, and `~/.local/bin/peebee-film-chip`). **Remove:** delete `~/.local/bin/peebee-client`, `~/.local/lib/peebee`, `~/.local/share/peebee`, `~/.local/share/doc/peebee`,
 `~/.local/share/applications/peebee.desktop` and `~/.local/share/icons/hicolor/scalable/apps/peebee.svg`.
 
 If it doesn't open from the menu, start it in a terminal to see why. If it says `could not open a window`, the Vulkan driver is missing. `vulkaninfo --summary` shows which ones there are.

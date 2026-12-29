@@ -8,12 +8,19 @@ seed=${SEED:-$(date +%s)}
 seconds=${NIGHT_FILM_SECONDS:-900}
 case "$seed" in ''|*[!0-9]*) echo 'SEED must be an unsigned integer' >&2; exit 2 ;; esac
 case "$seconds" in ''|*[!0-9]*|0?*) echo 'NIGHT_FILM_SECONDS must be a decimal number of seconds' >&2; exit 2 ;; esac
+[ "$#" -le 1 ] || { echo 'usage: tools/night-player.sh [window]' >&2; exit 2; }
 part=${1:-headless}
 case "$part" in headless|window) ;; *) echo 'usage: tools/night-player.sh [window]' >&2; exit 2 ;; esac
 [ -x build/peebee-client ] || { echo 'Run clients/build.sh native first' >&2; exit 2; }
 if [ "$part" = headless ]; then
+    [ -x build/peebee-decoder-ubsan ] || { echo 'build/peebee-decoder-ubsan is missing' >&2; exit 2; }
     minimum=${NIGHT_FILM_MIN_JUMPS:-5000}
     case "$minimum" in ''|*[!0-9]*) echo 'NIGHT_FILM_MIN_JUMPS must be an unsigned integer' >&2; exit 2 ;; esac
+else
+    hands=${NIGHT_HANDS_SECONDS:-600}
+    visits=${NIGHT_VISITS:-500}
+    case "$hands" in ''|*[!0-9]*|0?*) echo 'NIGHT_HANDS_SECONDS must be a decimal number of seconds' >&2; exit 2 ;; esac
+    case "$visits" in ''|*[!0-9]*|0?*) echo 'NIGHT_VISITS must be a decimal integer' >&2; exit 2 ;; esac
 fi
 
 exec 9>build/night-player.lock
@@ -51,9 +58,8 @@ run() {
 }
 
 if [ "$part" = window ]; then
-    hands=${NIGHT_HANDS_SECONDS:-600}
     run hasty "$((hands + 120))" e2e/run.sh hasty --for "$hands" --seed "$seed"
-    run visits 1800 e2e/run.sh hasty --visits "${NIGHT_VISITS:-500}" --seed "$seed"
+    run visits 1800 e2e/run.sh hasty --visits "$visits" --seed "$seed"
     for n in 1 2 3; do run "player-$n" 300 e2e/run.sh player; done
     run sound 600 e2e/run.sh sound
     run keys 300 env CLIENT=native e2e/run.sh wide HARD-34943

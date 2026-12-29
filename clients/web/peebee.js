@@ -25,6 +25,7 @@ function take(fn, ...args) {
   const at = ui.exports.blood_alloc(size, 16) >>> 0
   try {
     const got = ui.exports.app_read(ui.handle, at, size) >>> 0
+    if (!got) return null
     return JSON.parse(decoder.decode(new Uint8Array(ui.exports.memory.buffer, at, got)))
   } finally { ui.exports.blood_free(at, size) }
 }
@@ -67,20 +68,26 @@ function prepareStop() {
 // The socket by which the server says what is new. A browser can send no sign-in with one but in its address, as Jellyfin's own web app does.
 let tuned = null, socket = null, unseen
 function tune() {
-  clearInterval(socket?.beat); if (socket) { socket.onmessage = socket.onclose = null; socket.close() } socket = null
+  clearInterval(socket?.beat); if (socket) { socket.onmessage = socket.onclose = socket.onopen = null; socket.close() } socket = null
   if (!tuned || document.hidden) return
   const token = /Token="([^"]*)"/.exec(tuned.auth)?.[1] ?? '', device = /DeviceId="([^"]*)"/.exec(tuned.auth)?.[1] ?? ''
   let s; try { s = new WebSocket(`${tuned.url.replace(/^http/, 'ws')}?ApiKey=${encodeURIComponent(token)}&deviceId=${encodeURIComponent(device)}`) } catch { return hear('Deaf') }
   socket = s
   let held = false
   s.onmessage = ({ data }) => {
-    if (typeof data !== 'string') return
+    if (s !== socket || typeof data !== 'string') return
     const beat = data.length < 200 && data.includes('"KeepAlive"')
     if (!beat || !held) hear({ Told: { text: data } })
     held ||= beat
   }
-  s.onclose = () => { clearInterval(s.beat); socket = null; hear('Deaf') }
-  s.onopen = () => { s.beat = setInterval(() => s.send('{"MessageType":"KeepAlive"}'), 30000) }
+  s.onclose = () => { clearInterval(s.beat); if (s === socket) { socket = null; hear('Deaf') } }
+  s.onopen = () => {
+    if (s !== socket) return
+    s.beat = setInterval(() => {
+      if (s !== socket) clearInterval(s.beat)
+      else if (s.readyState === WebSocket.OPEN) s.send('{"MessageType":"KeepAlive"}')
+    }, 30000)
+  }
 }
 // Nothing comes and goes for a page that nobody has looked at for a minute. The first message after that has the page look again.
 document.addEventListener('visibilitychange', () => {
@@ -174,7 +181,7 @@ function playerMark(slot) {
   icon.setAttribute('class', 'player-mark')
   if (slot > dimMark) icon.setAttribute('opacity', '0.45')
   const number = slot - (slot > dimMark ? dimMark : mark)
-  for (const [width, ...points] of take('app_mark', number)) {
+  for (const [width, ...points] of take('app_mark', number) ?? []) {
     const line = svg('polyline')
     if (number === 1 || number === 2) line.setAttribute('stroke', 'black') // Play and pause
     line.setAttribute('points', points.join(' ')); line.setAttribute('stroke-width', width)
@@ -322,7 +329,7 @@ addEventListener('popstate', () => {
   if (!ui || ui.dead) return
   if (moving) { arrive(); settle(); return }
   // Someone wrote an address by hand.
-  if (!history.state) { location.reload(); return }
+  if (!Array.isArray(history.state?.trail)) { location.reload(); return }
   const to = history.state.trail, n = common(trail, to)
   for (let i = trail.length; i > n; i--) send(EV.key, 0, 27)
   if (to.length > n) hear({ Follow: { trail: to.slice(n) } })
@@ -389,6 +396,7 @@ try {
   // focus. They are `HOST_KEY_LEFT` and so on in Blood's `ui`.
   const moves = { ArrowUp: 0xF700, ArrowDown: 0xF701, ArrowLeft: 0xF702, ArrowRight: 0xF703, Home: 0xF729, End: 0xF72B, F8: 0xF70B }
   addEventListener('keydown', e => {
+    if (ui.dead) return
     // With no button to have them, these are for the control that is out of the window.
     if (away && (e.key === 'Tab' || e.key === 'Enter') && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault(); send(EV.key, e.shiftKey ? 2 : 0, e.key === 'Tab' ? 9 : 13)
@@ -413,11 +421,11 @@ try {
   // box that has it. So the box gets the focus for that moment.
   access.addEventListener('input', e => {
     const box = e.target, had = document.activeElement
-    if (box.tagName !== 'INPUT' || box === had) return
+    if (!e.isTrusted || box.tagName !== 'INPUT' || box === had) return
     e.stopPropagation()
     const text = box.value
     box.focus({ preventScroll: true })
-    box.value = text; box.dispatchEvent(new Event('input'))
+    if (document.activeElement === box) { box.value = text; box.dispatchEvent(new Event('input')) }
     if (access.contains(had)) had.focus({ preventScroll: true })
   }, true)
   finger(surface, () => !film.shown() && !ui.dead, () => ui.exports.app_scrolled(ui.handle),
@@ -436,7 +444,7 @@ try {
   // Boxes keep their keys to themselves. These two belong to the app.
   for (const box of [access, document.getElementById('access-overlay')]) {
     box?.addEventListener('keydown', e => {
-      if (e.target.tagName !== 'INPUT' || e.isComposing) return
+      if (ui.dead || e.target.tagName !== 'INPUT' || e.isComposing) return
       if (e.key === 'Enter') { e.preventDefault(); send(EV.key, 0, 13) } else if (e.key === 'Escape') { e.preventDefault(); send(EV.key, 0, 27) }
     })
   }

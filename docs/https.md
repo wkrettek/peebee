@@ -60,13 +60,13 @@ Then run `sudo nginx -t && sudo systemctl reload nginx`.
 
 ## If the proxy is on another computer
 
-Peebee then has to be told, or it takes everyone to be away from home:
+Peebee then has to be told, or it counts everyone through the proxy as the same address when rate-limiting wrong passwords:
 
 1. Add `--public --proxy 192.168.1.2` to `PEEBEE_OPTIONS` in `/etc/peebee.conf`, with the address of the computer with
    Caddy or nginx. Then run `sudo systemctl restart peebee`.
 2. In Caddy's or nginx's settings, write the address of Peebee's computer in place of `127.0.0.1`.
 
-A proxy on the same computer needs neither. Peebee believes only these two what they say about where somebody is.
+A proxy on the same computer needs neither. Peebee trusts only `127.0.0.1` and `--proxy` addresses for `X-Forwarded-For` rate-limit attribution.
 
 ## When it doesn't work
 

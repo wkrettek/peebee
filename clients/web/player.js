@@ -78,9 +78,9 @@ export function player(v, hear) {
   const wait = () => { if (on && !late) late = setTimeout(() => { late = -1; if (!v.paused) say('Waiting') }, 500) }
   function ring() {
     clearTimeout(alarm); alarm = 0
-    if (alert < 0 || v.paused || !on) return
+    if (alert < 0 || v.paused || !on || !(v.playbackRate > 0)) return
     const left = alert - at()
-    if (left <= 0) { alert = -1; say(state()) } else alarm = setTimeout(ring, left / v.playbackRate * 1000 + 1)
+    if (left <= 0) { alert = -1; say(state()) } else alarm = setTimeout(ring, Math.min(left / v.playbackRate * 1000 + 1, 2147483647))
   }
   function clear() {
     on = false; turn++; alert = -1; ready(); clearTimeout(alarm); clearTimeout(patience); times = 0
@@ -140,9 +140,14 @@ export function player(v, hear) {
           if (e.networkDetails?.getResponseHeader?.('X-Film-Over')) { over = true; hls.stopLoad(); setTimeout(() => { if (mine === turn) finish() }, 500) }
         })
         hls.on(Hls.Events.ERROR, (_, e) => {
-          if (e.fatal || e.response?.code >= 400 && ++refused === 3) return say('Failed')
+          const httpErr = e.response?.code >= 400
+          if (e.fatal || httpErr && ++refused === 3) {
+            clearTimeout(patience); patience = 0
+            hls?.stopLoad()
+            return say('Failed')
+          }
           // Jellyfin says so once, and doesn't answer when it is asked again.
-          if (refused === 1) { clearTimeout(patience); patience = setTimeout(() => { if (mine === turn) say('Failed') }, 6000) }
+          if (httpErr && refused === 1) { clearTimeout(patience); patience = setTimeout(() => { if (mine === turn) { hls?.stopLoad(); say('Failed') } }, 6000) }
         })
         hls.loadSource(url); hls.attachMedia(v)
       }
@@ -161,9 +166,9 @@ export function player(v, hear) {
       if (again) hls.startLoad(at)
     },
     Alert({ at }) { alert = at; ring() },
-    Volume({ level }) { v.volume = level },
+    Volume({ level }) { if (Number.isFinite(level)) v.volume = Math.min(Math.max(level, 0), 1) },
     // Opening a film sets it back to the usual one, which is this.
-    Speed({ rate }) { v.defaultPlaybackRate = v.playbackRate = rate; ring() },
+    Speed({ rate }) { if (Number.isFinite(rate) && rate > 0) { v.defaultPlaybackRate = v.playbackRate = rate; ring() } },
     Stop: clear,
   }
   /// Puts the picture where the app left room for it.
@@ -185,7 +190,7 @@ export function player(v, hear) {
   const presses = {
     play: () => press('Play'), pause: () => press('Pause'), stop: () => press('Stop'),
     seekbackward: e => press({ Skip: { by: -(e.seekOffset || 10) } }), seekforward: e => press({ Skip: { by: e.seekOffset || 10 } }),
-    seekto: e => press({ Seek: { to: e.seekTime } }),
+    seekto: e => { if (Number.isFinite(e?.seekTime)) press({ Seek: { to: e.seekTime } }) },
   }
   let about = null
   function where() {

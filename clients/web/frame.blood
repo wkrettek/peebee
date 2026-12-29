@@ -154,8 +154,9 @@ pub fn app_mark(handle: u64, number: u32) -> u32 {
 pub fn app_read(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let bytes: [u8] = s.out
-    if out.len() < bytes.len() { return 0 }
+    if out.len() < s.out.len() { return 0 }
+    let src = std.mem.take(mut s.out)
+    let bytes: [u8] = src
     for i in 0..bytes.len() { out[i] = bytes[i] }
     bytes.len().to_u32()
 }

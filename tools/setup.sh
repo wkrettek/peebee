@@ -90,6 +90,7 @@ blood() {
   v=0.0.22 dir="$HOME/.blood/toolchains/v0.0.22"
   [ -x "$dir/blood" ] && return
   fetch "https://github.com/anomalyco/blood/releases/download/v$v/blood-$v-linux-x86_64.tar.gz" f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b "blood-$v.tar.gz"
+  rm -rf "$dir.new" "$dir"
   mkdir -p "$dir.new" "$HOME/.blood/bin"
   tar -xzf "$tools/dl/blood-$v.tar.gz" -C "$dir.new"
   mv "$dir.new" "$dir"
@@ -149,7 +150,8 @@ linux_packages() {
   packages ffmpeg curl xz-utils clang gcc wrk "$@"
 }
 clients() {
-  fetch https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4 wgpu-29.zip
+  wgpu_sha=cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4
+  fetch https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip "$wgpu_sha" wgpu-29.zip
   case "${PEEBEE_CI:-}" in clients|player|sound|film|source) ;; *) ui_library ;; esac
   if [ "${PEEBEE_CI:-clients}" = clients ]; then
     command -v google-chrome >/dev/null || [ -d "$tools/node/node_modules/playwright" ] || echo "note: Chrome is missing. If the client tests can't start a browser, run: cd $tools/node && npx playwright install chrome"
@@ -160,8 +162,12 @@ clients() {
     wait "$packages_pid"
   fi
   # In /usr/local, because Blood lets a downloaded package use only its own headers and the system's.
-  if ! cmp -s "$tools/wgpu/lib/libwgpu_native.so" /usr/local/lib/libwgpu_native.so 2>/dev/null; then
+  if [ "$(cat "$tools/wgpu/.sha256" 2>/dev/null)" != "$wgpu_sha" ] || \
+     ! cmp -s "$tools/wgpu/lib/libwgpu_native.so" /usr/local/lib/libwgpu_native.so 2>/dev/null || \
+     [ ! -f /usr/local/include/webgpu/webgpu.h ] || [ ! -f /usr/local/include/webgpu/wgpu.h ]; then
+    rm -rf "$tools/wgpu"
     unzip -qo "$tools/dl/wgpu-29.zip" -d "$tools/wgpu"
+    echo "$wgpu_sha" > "$tools/wgpu/.sha256"
     $sudo mkdir -p /usr/local/include/webgpu /usr/local/lib
     $sudo cp "$tools/wgpu/include/webgpu/webgpu.h" "$tools/wgpu/include/webgpu/wgpu.h" /usr/local/include/webgpu/
     $sudo cp "$tools/wgpu/lib/libwgpu_native.so" /usr/local/lib/
@@ -204,13 +210,17 @@ if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] && [ -n "${PEEBEE_CI:-}" ] && [
 else
   linux_packages "$@"
 fi
-command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
+if [ "$*" != blood ]; then
+  command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
+fi
 case "${PEEBEE_CI:-}" in peebee|clients|player|sound|film|source) ;; *) blood; "$HOME/.blood/bin/blood" --version ;; esac
 for what in "$@"; do
   case "$what" in blood) ;; reference) reference ;; clients) clients ;; firefox) firefox ;; *) echo "setup: unknown part $what" >&2; exit 2 ;; esac
 done
 # Jellyfin wants ffprobe beside ffmpeg.
-mkdir -p "$tools/ff"; ln -sf /usr/bin/ffmpeg /usr/bin/ffprobe "$tools/ff/"
+if [ -x /usr/bin/ffmpeg ] && [ -x /usr/bin/ffprobe ]; then
+  mkdir -p "$tools/ff"; ln -sf /usr/bin/ffmpeg /usr/bin/ffprobe "$tools/ff/"
+fi
 pw=''; for d in "$tools/node/node_modules/playwright" "$(npm root -g 2>/dev/null)/playwright"; do [ -d "$d" ] && pw="$d" && break; done
 {
   echo "export PATH=\"$HOME/.blood/bin:\$PATH\""
