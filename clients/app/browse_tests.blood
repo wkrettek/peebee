@@ -92,6 +92,23 @@ test "APP-10 Continue watching moves by points and keeps its stills while scroll
     w.input_with(mut a, .Wheel { x, y, dx: -5000.0, dy: 0.0, precise: true }, draw, on)
     frame(mut a, mut w, 73, [])
     assert a.resume_from == 0 && !a.take().any({ d => d is .Picture { .. } })
+    w.input_with(mut a, .Focus { id: carousel_arrow("next") }, draw, on)
+    frame(mut a, mut w, 74, [])
+    frame(mut a, mut w, 75, [.Tab])
+    assert w.focused() == first && w.focus_visible()
+    // Four-point trackpad deltas must carry the gap past a stationary pointer.
+    for n in 76..84 {
+        w.input_with(mut a, .Wheel { x: before.x + before.w - 6.0, y, dx: 4.0, dy: 0.0, precise: true }, draw, on)
+        frame(mut a, mut w, n, [])
+    }
+    let .Some(moved) = w.rect_of(first) else { assert false; return }
+    assert (before.x - moved.x - 32.0).abs() < 0.1
+    for n in 84..94 { frame(mut a, mut w, n, []) }
+    assert w.later.any({ t => t.msg is .Coast && t.due_ns == a.glide.until })
+    w.input_with(mut a, .Tick { now_ns: a.glide.until }, draw, on)
+    assert a.follow(mut w) && a.glide.alpha == 1.0
+    w.input_with(mut a, .Tick { now_ns: a.glide.until + 230_000_000 }, draw, on)
+    assert a.follow(mut w) && a.glide.alpha == 0.0
 }
 
 test "a film page offers to resume, until it is marked watched" {

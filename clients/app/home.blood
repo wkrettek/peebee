@@ -94,7 +94,7 @@ fn wide_across(width: f32) -> (u64, f32) {
 @derive(Copy)
 struct Glide {
     part: f32 = 0.0, left: f32 = 0.0, precise: bool = false
-    frame: u64 = 0, until: u64 = 0, queued: bool = false, alpha: f32 = 0.0
+    frame: u64 = 0, until: u64 = 0, alpha: f32 = 0.0
 }
 
 fn App.coast(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
@@ -117,11 +117,18 @@ fn App.coast(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         a.glide.part = at - from.to_f32()
     }
     let before = a.glide.alpha
-    a.glide.alpha = if now < a.glide.until { std.num.min(1.0, before + ms / 90.0) } else { std.num.max(0.0, before - ms / 220.0) }
+    a.glide.alpha = if now < a.glide.until { std.num.min(1.0, before + ms / 90.0) }
+        else { std.num.max(0.0, 1.0 - (now - a.glide.until).to_f32() / 220_000_000.0) }
     if now >= a.glide.until && a.glide.alpha == 0.0 { a.glide.until = 0; a.glide.frame = 0 }
-    else if !a.glide.queued {
-        a.glide.queued = true
-        scene.later.push(ui.engine.Later<Msg> { due_ns: now + 16_000_000, msg: .Coast })
+    else {
+        let holding = a.glide.left == 0.0 && a.glide.alpha == 1.0 && now < a.glide.until
+        let due = if holding { a.glide.until } else { now + 16_000_000 }
+        if !scene.later.any({ t => t.msg is .Coast && (t.due_ns == due || !holding && t.due_ns < due) }) {
+            scene.later.retain { t => !(t.msg is .Coast) }
+            scene.later.push(ui.engine.Later<Msg> { due_ns: due, msg: .Coast })
+            // The web host reads its wake-up before follow. Refresh it even while the thumb holds.
+            return true
+        }
     }
     moving && (ms > 0.0 || a.glide.precise) || before != a.glide.alpha
 }
@@ -541,8 +548,8 @@ fn going_on(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 for n in start..a.resume_end(all.len(), across) { going_card(a, all[n], w, t, mut v) }
             }
         }
-        // Keep a swipe going across the gaps. Input handlers also become Tab stops.
-        if a.glide.until > 0 && a.focus.is_none() { carousel_wheel(mut v, .Continue) }
+        // Keep a swipe going across the gaps.
+        if all.len() > across && !a.host.ios() { carousel_wheel(mut v, .Continue) }
         if a.inline_open() && a.panel.grid == v.scope_id() { inline_details(a, t, mut v) }
     }
 }

@@ -88,7 +88,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     if a.inline_open() { a.panel.room = panel_room(scene.vp().w) }
     let coasting = a.coast(mut scene)
     let aimed = a.take_aim(mut scene)
-    if a.report.open { return a.keep_in_view(mut scene) || aimed }
+    if a.report.open { return a.keep_in_view(mut scene) || aimed || coasting }
     let was = a.focus
     let scrolled = a.reveal_panel(mut scene) || a.reveal_choice(mut scene) || a.keep_in_view(mut scene) || a.show_target(mut scene) || a.go_far(mut scene)
     let bar = a.measure_bar(scene)
@@ -189,10 +189,13 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let back = screen_key("player").child("over").child("above").child("top").child("back").child("open")
     let film = screen_key("player").child("touch").child("film")
     let handle = scene.focused() == scroll_handle()
-    let passed = scene.focus_visible() && scene.focused() != a.here && (handle || a.player.open && scene.focused() == film)
+    let strip = scene.focused() == in_rows().child("resume").child("cards")
+    let passed = scene.focus_visible() && scene.focused() != a.here && (handle || strip || a.player.open && scene.focused() == film)
     if passed {
         // The handle comes last. Shift+Tab from the first control wraps past it.
-        let shift = if handle { !scene.routing.displayed.tabs.is_empty() && scene.routing.displayed.tabs[0].owner.key == a.here.bits } else { a.here == back }
+        let shift = if handle { !scene.routing.displayed.tabs.is_empty() && scene.routing.displayed.tabs[0].owner.key == a.here.bits }
+            else if strip { a.here != carousel_arrow("prev") && a.here != carousel_arrow("next") }
+            else { a.here == back }
         let _ = scene.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift } }, draw, on)
     }
     a.here = scene.focused()
@@ -580,7 +583,8 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
                 // Warm the next page in both directions. Keep visited stills when the cache fills.
                 if !a.host.ios() {
                     let nearby = std.num.max(2, a.wide)
-                    for n in 0..all.len() {
+                    let keep = std.num.max(6, nearby)
+                    for n in start.saturating_sub(keep)..std.num.min(end + keep, all.len()) {
                         if n >= start && n < end { continue }
                         let path = all[n].glimpse()
                         if n + nearby >= start && n < end + nearby || a.pictures.contains("$path${a.wide_size()}") { need.push(path) }

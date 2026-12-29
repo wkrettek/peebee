@@ -1353,7 +1353,7 @@ fn App.come_back(mut a: App) {
 }
 
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if msg is .Coast { a.glide.queued = false; return move cmds }
+    if msg is .Coast { return move cmds }
     if !(msg is .Reveal(_)) { a.moved = true }
     a.refocus = ui.Id.none()
     // Another choice on Home cancels the pending title. Repeated taps keep the same request.
