@@ -1,0 +1,6 @@
+                        if fine && o.keep && o.block == 1 {
+                            std.sys.Clock.sleep(std.time.millis(40))
+                            let turn = std.sync.Shared.with_mutex(line, { mut l => l.turn })
+                            let trace = "${o.turn} $turn"
+                            let _ = add("${shelf.dir}/../observed-turn", .Truncate, trace)
+                        }
