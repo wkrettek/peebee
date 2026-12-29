@@ -210,7 +210,8 @@ final class Host {
         case "Ready":
             film.prepare(url, at: at, hls: d["hls"] as? Bool ?? false, tag: d["tag"] as? String ?? "",
                          size: d["size"] as? Int64 ?? 0, container: d["container"] as? String ?? "")
-            if film.isHidden { system.prepare(film.player) }
+            // When Play follows Ready in this frame, start the video load before setting up AVKit.
+            if film.isHidden && !app_showing(handle) { system.prepare(film.player) }
         case "Only": VideoRanges.clear()
         case "Unready": system.unprepare(); film.unprepare()
         case "Stage": film.stage(url)

@@ -285,8 +285,7 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
         let wanted = Want.Readied { id: i.id.clone(), quality: a.likes.quality, at: ticks(from) }
         if a.waiting.find({ w => w.want == wanted }) is .Some(w) {
             a.player.joining = w.id
-            a.todo.push(.Wake { id: WAKE_PREPARE + w.id, after: 100 })
-            return
+            if a.joinable == w.id { return }
         }
     }
     if !a.expects(.Stream) { a.ask_stream() }
