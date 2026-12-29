@@ -1506,7 +1506,7 @@ test "APP-2863 returning and closing a paused film retains the position reported
 }
 
 test "APP-2863 a native scrub wins over a delayed progress refresh" {
-    for reported in [false, true] {
+    for (reported, now) in [(false, Playback.Waiting), (false, .Playing), (false, .Paused), (true, .Paused)] {
         let a = at_home()
         a.host.overlays = true
         a.host.under = true
@@ -1517,8 +1517,8 @@ test "APP-2863 a native scrub wins over a delayed progress refresh" {
         let (id, _, _, _, _) = request(mut a)
         a.hear(.Reply { id, status: 200, body: STREAM })
         if reported { a.hear(.Media { now: .Playing, at: 100.0 }) }
-        a.hear(.Media { now: .Paused, at: 100.0 })
-        a.hear(.Media { now: .Paused, at: 200.0 })
+        if now is .Paused { a.hear(.Media { now, at: 100.0 }) }
+        a.hear(.Media { now, at: 200.0 })
         for (n, _, path) in pending { if path.contains("/Resume") {
             a.hear(.Reply { id: n, status: 200, body: r#"[{"Id":"f1","Name":"Red Tide","Type":"Movie","RunTimeTicks":4000000000,"UserData":{"PlaybackPositionTicks":700000000}}]"# })
         } }

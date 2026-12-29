@@ -742,7 +742,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
     }
     if at >= 0.0 {
         // AVKit can jump without sending the in-app seek command.
-        if a.system_player() && (now is .Paused || a.player.told) && (at - a.player.at).abs() > 1.0 { a.player.guess = .None }
+        if a.system_player() && (at - a.player.at).abs() > 1.0 { a.player.guess = .None }
         a.player.at = at
     }
     if a.note.starts_with("Couldn't switch ") && at >= a.player.awake { a.note = "" }
