@@ -2390,7 +2390,7 @@ const focused = async () => (await app.controls()).find(c => c.focused && c.role
 scenario('APP-33 the Tab key reaches all of a long list, and Back returns to where you were', manyFilms(async () => {
   await library('Documentaries'); await app.see('Film 1', { role: 'button' }); await tabTo('Film 1')
   for (let i = 2; i <= 45; i++) {
-    await app.key('tab'); const c = await until(`the focus on Film ${i}`, async () => { const c = await focused(); return c?.name === `Film ${i}` && c }, 3000), { height } = await app.size()
+    await app.key('tab'); const c = await until(`the focus on Film ${i}`, async () => { const c = await focused(); return c?.name === `Film ${i}` && c }, 3000, 25), { height } = await app.size()
     assert.ok(c.y + c.h / 2 > 0 && c.y + c.h / 2 < height, `Film ${i} is at ${c.y}, in a window ${height} high`)
   }
   const before = await focused()
@@ -2400,9 +2400,9 @@ scenario('APP-33 the Tab key reaches all of a long list, and Back returns to whe
     return film && play && film.y < before.y && film.h >= before.h - 1 && film.y + film.h < play.y && play.h >= 44
   }, 5000)
   await app.key('escape')
-  await until('the focus back on Film 45', async () => (await focused())?.name === 'Film 45', 5000)
+  await until('the focus back on Film 45', async () => !await app.find('Play') && (await focused())?.name === 'Film 45', 5000)
   // Back up again, past what was let go of on the way down.
-  for (let i = 44; i >= 1; i--) { await app.key('shift+tab'); await until(`the focus on Film ${i}`, async () => (await focused())?.name === `Film ${i}`, 3000) }
+  for (let i = 44; i >= 1; i--) { await app.key('shift+tab'); await until(`the focus on Film ${i}`, async () => (await focused())?.name === `Film ${i}`, 3000, 25) }
   await app.key('enter'); await app.see('Film 1', { role: 'heading' })
   await app.key('right'); await until('the next thumbnail', async () => (await focused())?.name === 'Film 2', 3000)
   await app.key('enter'); await app.see('Film 2', { role: 'heading' })
