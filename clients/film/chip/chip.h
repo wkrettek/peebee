@@ -60,7 +60,11 @@ static enum AVPixelFormat chip_format(AVCodecContext *c, const enum AVPixelForma
 
 /* The decoder to use. FFmpeg's own one for AV1 only works with a chip. */
 static const AVCodec *chip_decoder(const AVCodec *usual) {
-    return chip && usual && usual->id == AV_CODEC_ID_AV1 ? avcodec_find_decoder_by_name("av1") : usual;
+    if (chip && usual && usual->id == AV_CODEC_ID_AV1) {
+        const AVCodec *hw = avcodec_find_decoder_by_name("av1");
+        if (hw) return hw;
+    }
+    return usual;
 }
 static int chip_use(AVCodecContext *c) {
     if (!chip) return 1;
@@ -101,6 +105,7 @@ static void chip_keep(void *of, uint8_t *data) { (void)of; (void)data; }
 /* Copies a picture from the chip into `to`, which has room for `size` bytes. Gives how many it took, or 0. The rows are close
  * together: first the brightness, then both colours in turns. */
 static unsigned chip_fetch(const AVFrame *from, uint8_t *to, unsigned size, unsigned *stride, unsigned *colours, int *bits) {
+    if (!from->hw_frames_ctx) { chip_give_up(); return 0; }
     enum AVPixelFormat is = ((AVHWFramesContext *)from->hw_frames_ctx->data)->sw_format;
     if ((is != AV_PIX_FMT_NV12 && is != AV_PIX_FMT_P010) || from->crop_left || from->crop_top) { chip_give_up(); return 0; }
     *bits = is == AV_PIX_FMT_P010 ? 10 : 8;

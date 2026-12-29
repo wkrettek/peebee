@@ -64,15 +64,42 @@ typedef struct { uint64_t run, loan; } Return;
 static Return returns[RETURN_LIMIT];
 static unsigned returning, queued;
 
+static pthread_mutex_t send_lock = PTHREAD_MUTEX_INITIALIZER;
+
 static int send_record(FilmMessage m, int optional) {
     m.version = FILM_VERSION;
-    ssize_t n;
     int flags = MSG_NOSIGNAL | (optional ? MSG_DONTWAIT : 0);
-    do n = send(FILM_SOCKET_FD, &m, sizeof m, flags); while (n < 0 && errno == EINTR);
-    if (optional && n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
-    // The app may close the film at any moment.
-    if (n != sizeof m) _exit(errno == EPIPE || errno == ECONNRESET ? 0 : 1);
+    pthread_mutex_lock(&send_lock);
+#ifdef __APPLE__
+    const uint8_t *buf = (const uint8_t *)&m;
+    size_t off = 0;
+    while (off < sizeof m) {
+        ssize_t n;
+        int f = off == 0 ? flags : MSG_NOSIGNAL;
+        do n = send(FILM_SOCKET_FD, buf + off, sizeof m - off, f); while (n < 0 && errno == EINTR);
+        if (off == 0 && optional && n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            pthread_mutex_unlock(&send_lock);
+            return 0;
+        }
+        if (n <= 0) {
+            int err = errno;
+            pthread_mutex_unlock(&send_lock);
+            _exit(err == EPIPE || err == ECONNRESET ? 0 : 1);
+        }
+        off += (size_t)n;
+    }
+    pthread_mutex_unlock(&send_lock);
     return 1;
+#else
+    ssize_t n;
+    do n = send(FILM_SOCKET_FD, &m, sizeof m, flags); while (n < 0 && errno == EINTR);
+    int err = errno;
+    pthread_mutex_unlock(&send_lock);
+    if (optional && n < 0 && (err == EAGAIN || err == EWOULDBLOCK)) return 0;
+    // The app may close the film at any moment.
+    if (n != sizeof m) _exit(err == EPIPE || err == ECONNRESET ? 0 : 1);
+    return 1;
+#endif
 }
 
 static void put(FilmMessage m) {
@@ -422,10 +449,23 @@ static int open_decoder(Film *f, const AVCodec *decoder, int threads) {
     return avcodec_open2(f->codec, decoder, NULL) >= 0;
 }
 
+static void close_film(AVFormatContext **format) {
+    AVIOContext *io = *format ? (*format)->pb : NULL;
+    avformat_close_input(format);
+    if (!io) return;
+    av_freep(&io->buffer);
+    avio_context_free(&io);
+}
+
 static int open_film(AVFormatContext **format, Reader *reader) {
-    AVFormatContext *s = *format = avformat_alloc_context();
+    *format = NULL;
+    AVFormatContext *s = avformat_alloc_context();
     uint8_t *buffer = av_malloc(FILM_BLOCK_BYTES);
-    if (!s || !buffer) return 0;
+    if (!s || !buffer) {
+        av_free(buffer);
+        avformat_free_context(s);
+        return 0;
+    }
     s->max_streams = FILM_MAX_TRACKS;
     /* Only a film in pieces says its start. What comes first there can lie far
      * behind what comes later, and FFmpeg would take that for a clock that has
@@ -434,17 +474,24 @@ static int open_film(AVFormatContext **format, Reader *reader) {
     /* Nor does the end of such a film say how long it is, and the sound never
      * asks. */
     s->skip_estimate_duration_from_pts = limits.open.start_known || reader->cursor == FILM_AUDIO;
-    s->pb = avio_alloc_context(buffer, FILM_BLOCK_BYTES, 0, reader, read_block, NULL, seek_byte);
-    return s->pb && avformat_open_input(format, NULL, NULL, NULL) >= 0 &&
-        avformat_find_stream_info(*format, NULL) >= 0;
-}
-
-static void close_film(AVFormatContext **format) {
-    AVIOContext *io = *format ? (*format)->pb : NULL;
-    avformat_close_input(format);
-    if (!io) return;
-    av_freep(&io->buffer);
-    avio_context_free(&io);
+    AVIOContext *pb = avio_alloc_context(buffer, FILM_BLOCK_BYTES, 0, reader, read_block, NULL, seek_byte);
+    if (!pb) {
+        av_free(buffer);
+        avformat_free_context(s);
+        return 0;
+    }
+    s->pb = pb;
+    *format = s;
+    if (avformat_open_input(format, NULL, NULL, NULL) < 0) {
+        av_freep(&pb->buffer);
+        avio_context_free(&pb);
+        return 0;
+    }
+    if (avformat_find_stream_info(*format, NULL) < 0) {
+        close_film(format);
+        return 0;
+    }
+    return 1;
 }
 
 /* ISO 639-2, packed as KIND wants it, or 0. */
@@ -741,10 +788,11 @@ static int64_t find_key(Film *f, int64_t ts, int64_t *time) {
     AVFormatContext *s = f->format;
     AVStream *v = f->video;
     int64_t back = av_rescale_q(2, (AVRational){1, 1}, v->time_base), until = ts, key = -1;
-    for (int first = 0; key < 0 && !first && !replaced(f); back *= 3) {
-        int64_t from = ts - back;
+    if (back <= 0) back = 1;
+    for (int first = 0; key < 0 && !first && !replaced(f); ) {
+        int64_t from = 0;
         int past = 0;
-        first = v->start_time == AV_NOPTS_VALUE || from <= v->start_time;
+        first = __builtin_sub_overflow(ts, back, &from) || v->start_time == AV_NOPTS_VALUE || from <= v->start_time;
         s->pb->error = s->pb->eof_reached = 0;
         if (av_seek_frame(s, first ? -1 : v->index, first ? 0 : from,
                           first ? AVSEEK_FLAG_BYTE : AVSEEK_FLAG_BACKWARD) < 0) break;
@@ -760,6 +808,8 @@ static int64_t find_key(Film *f, int64_t ts, int64_t *time) {
             av_packet_unref(p);
         }
         until = from;
+        if (back > INT64_MAX / 3) break;
+        back *= 3;
     }
     return FFMAX(key, 0);
 }
@@ -931,6 +981,13 @@ static int announce(Film *f, unsigned slot, uint64_t number, int layout, int bit
     AVFrame *p = f->best;
     AVRational sar = av_guess_sample_aspect_ratio(f->format, f->video, p);
     if (sar.num <= 0 || sar.den <= 0) sar = (AVRational){1, 1};
+    else {
+        av_reduce(&sar.num, &sar.den, sar.num, sar.den, 65535);
+        if (sar.num <= 0 || sar.den <= 0) sar = (AVRational){1, 1};
+    }
+    int64_t dur = p->duration > 0 ? av_rescale_q(p->duration, f->video->time_base, AV_TIME_BASE_Q) : 0;
+    if (dur < 0) dur = 0;
+    else if (dur > 3600000000000LL) dur = 3600000000000LL;
     const AVFrameSideData *transform = av_frame_get_side_data(p, AV_FRAME_DATA_DISPLAYMATRIX);
     unsigned turn = transform ? rotation(transform->data, transform->size, f->rotation) : f->rotation;
     unsigned field = FILM_PROGRESSIVE;
@@ -938,7 +995,7 @@ static int announce(Film *f, unsigned slot, uint64_t number, int layout, int bit
         field = p->flags & AV_FRAME_FLAG_TOP_FIELD_FIRST ? FILM_TOP_FIRST : FILM_BOTTOM_FIRST;
     return send_record((FilmMessage){ .kind = FILM_PICTURE, .run = f->reader.run, .picture = {
         .picture = number, .slot = slot, .at_us = f->time,
-        .duration_us = av_rescale_q(p->duration, f->video->time_base, AV_TIME_BASE_Q),
+        .duration_us = dur,
         .width = p->width, .height = p->height, .layout = layout, .bits = bits,
         .offset = {offset[0], offset[1], offset[2]}, .stride = {stride[0], stride[1], stride[2]},
         .sar_num = sar.num, .sar_den = sar.den, .matrix = p->colorspace, .rotation = turn, .field = field,
@@ -1217,6 +1274,9 @@ broken:
             if (!retry) continue;
             f.reader.run = next.run;
             found = seek_picture(&f, next);
+#ifdef __linux__
+            if (chip_broken) goto broken;
+#endif
             if (f.reader.expired) {
                 reopen(&f);
                 f.reader.run = next.run;
