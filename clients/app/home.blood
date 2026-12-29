@@ -136,6 +136,23 @@ fn App.coast(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
 fn App.resume_start(a: App, count: u64, across: u64) -> u64 {
     std.num.min(a.resume_from, count.saturating_sub(across))
 }
+
+fn Item.resume_target(i: Item) -> str {
+    if is_id(i.show) && !i.series.is_empty() { i.show.clone() } else { i.id.clone() }
+}
+
+/// A progress refresh can move the open title, even while the player covers its details.
+fn App.fit_resume(mut a: App, across: u64) {
+    if !a.host.ios() || a.panel.depth == 0 || a.panel.depth >= a.screens.len() || a.panel.grid != in_rows().child("resume") { return }
+    let .Page { id } = a.screens[a.panel.depth] else { return }
+    let row = a.going_on()
+    let selected = a.resume_start(row.len(), a.wide) + a.panel.index
+    if selected >= row.len() || row[selected].resume_target() != id {
+        selected = row.find_index({ i => i.resume_target() == id }) ?? return
+    }
+    a.resume_from = a.panel.fit_row(selected, a.resume_start(row.len(), across), across)
+}
+
 fn App.resume_end(a: App, count: u64, across: u64) -> u64 {
     std.num.min(count, a.resume_start(count, across) + across + if a.glide.part > 0.0 { 1 } else { 0 })
 }
@@ -574,7 +591,7 @@ fn carousel_button(mut v: ui.View<Msg>, key: str, label: str, mark: str, move ac
 fn going_card(a: App, i: Item, index: u64, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let h = (w * 9.0 / 16.0).floor()
     let name = i.main_title()
-    let target = if is_id(i.show) && !i.series.is_empty() { i.show.clone() } else { i.id.clone() }
+    let target = i.resume_target()
     v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
         v.stack("play", ui.Box { h: .Fixed(h) }) { mut v =>
             let open = v.scope_id().child("open")

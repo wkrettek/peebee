@@ -276,6 +276,7 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
         } else if a.waiting.any({ w => w.want is .Readied { id: item, .. } && item == id }) { a.ask_ready() }
     }
     if key == "next" || key == "resume" {
+        a.fit_resume(a.wide)
         if a.player.on_card && !a.shows_card(a.player.item) { a.player.on_card = false }
         // Its card may be gone from under the pointer, and nothing says so.
         if a.hover is .Some(h) && h.on is .Home && !a.going_on().any({ i => i.id == h.item }) { a.unhover() }

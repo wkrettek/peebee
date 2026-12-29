@@ -123,13 +123,14 @@ test "APP-10 Continue watching moves by points and keeps its stills while scroll
 }
 
 test "APP-56 rotating an iPad keeps the open Home card and its actions visible" {
-    for (row, pick) in [("resume", 3u64), ("latest", 12)] {
+    for (row, pick, refresh) in [("resume", 3u64, false), ("resume", 3, true), ("latest", 12, false)] {
         let a = at_home()
         a.host.overlays = true
         a.host.under = true
         let items: Vec<Item> = []
-        for n in 0..14 { items.push(Item { id: "r$n", title: "Film $n", kind: "Movie", position: 10000000, ticks: 100000000 }) }
-        a.stock(row, move items, 0)
+        let count = if row == "resume" { 4u64 } else { 14 }
+        for n in 0..count { items.push(Item { id: "r$n", title: "Film $n", kind: "Movie", position: 10000000, ticks: 100000000 }) }
+        a.stock(row, items.clone(), 0)
         a.recent_from = 10 // End of the four-column row before turning to landscape.
         let wide = ui.Scene.open<Msg>(256, 1210.0, 834.0)
         for n in 0..3 { frame(mut a, mut wide, n, []) }
@@ -139,6 +140,10 @@ test "APP-56 rotating an iPad keeps the open Home card and its actions visible" 
         wide.input_with(mut a, .Down { x, y }, draw, on)
         wide.input_with(mut a, .Up { x, y }, draw, on)
         for n in 3..6 { frame(mut a, mut wide, n, []) }
+        if refresh {
+            items.reverse()
+            a.stock(row, move items, 0)
+        }
         let portrait = ui.Scene.open<Msg>(256, 834.0, 1210.0)
         for n in 6..10 { frame(mut a, mut portrait, n, []) }
         let visible = seen(portrait)

@@ -3,14 +3,16 @@ namespace peebee.app
 /// Positions are in cards. Keep the finger's travel separate from the resistance at either end.
 @derive(Copy)
 struct Pan {
-    row: Carousel, pitch: f32, first: u64, last: u64
+    row: Carousel, pitch: f32, last: u64
     from: f32, position: f32
     released: u64 = 0, speed: f32 = 0.0, target: u64 = 0
 }
 
-fn pan(row: Carousel, pitch: f32, start: u64, last: u64, first: u64 = 0) -> Option<Pan> {
-    if last <= first { return .None }
-    .Some(Pan { row, pitch, first, last, from: start.to_f32(), position: start.to_f32() })
+fn Carousel.first(row: Carousel) -> u64 { if row is .Season { first, .. } { first } else { 0 } }
+
+fn pan(row: Carousel, pitch: f32, start: u64, last: u64) -> Option<Pan> {
+    if last <= row.first() { return .None }
+    .Some(Pan { row, pitch, last, from: start.to_f32(), position: start.to_f32() })
 }
 
 fn App.recent_start(a: App, count: u64, across: u64) -> u64 {
@@ -18,9 +20,8 @@ fn App.recent_start(a: App, count: u64, across: u64) -> u64 {
 }
 
 /// The panel index counts from the first visible card, which can change on rotation.
-fn Panel.fit_row(mut p: Panel, before: u64, after: u64, across: u64) -> u64 {
-    let selected = before + p.index
-    let start = std.num.clamp(after, (selected + 1).saturating_sub(across), selected)
+fn Panel.fit_row(mut p: Panel, selected: u64, first: u64, across: u64) -> u64 {
+    let start = std.num.clamp(first, (selected + 1).saturating_sub(across), selected)
     p.index = selected - start
     start
 }
@@ -46,7 +47,7 @@ fn App.row_at(a: App, scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<Pan> {
     if a.inline_open() && a.screen() is .Page { id } && a.shelf("show/$id") is .Some(s) {
         for r in a.panel.seasons(s.items, a.panel.room) {
             if over_row(scene, a.panel.id().child("season-${r.first}").child("cards"), x, y) {
-                return pan(.Season { first: r.first, last: r.last }, r.width + GAP, r.start, r.last, r.first)
+                return pan(.Season { first: r.first, last: r.last }, r.width + GAP, r.start, r.last)
             }
         }
     }
@@ -70,7 +71,7 @@ pub fn App.grab_row(mut a: App, scene: ui.Scene<Msg>, x: f32, y: f32, down: bool
 pub fn App.drag_row(mut a: App, distance: f32) {
     let .Some(p) = a.pan else { return }
     let raw = p.from - distance / p.pitch
-    let edge = std.num.clamp(raw, p.first.to_f32(), p.last.to_f32())
+    let edge = std.num.clamp(raw, p.row.first().to_f32(), p.last.to_f32())
     let extra = raw - edge
     p.position = edge + extra / (2.5 + 4.0 * extra.abs())
     a.pan = .Some(p)
@@ -82,7 +83,7 @@ pub fn App.release_row(mut a: App, velocity: f32, now: u64, reduced: bool) {
     // A short flick works the same on a wide thumbnail as on a narrow poster.
     let card = if velocity.abs() < 200.0 { (p.position + 0.5).floor() }
         else if velocity < 0.0 { p.position.ceil() } else { p.position.floor() }
-    p.target = std.num.clamp(card, p.first.to_f32(), p.last.to_f32()).to_u64()
+    p.target = std.num.clamp(card, p.row.first().to_f32(), p.last.to_f32()).to_u64()
     let delta = p.target.to_f32() - p.position
     // Limit the release speed near the destination so the spring cannot overshoot.
     let speed = -velocity / p.pitch
@@ -117,7 +118,7 @@ struct Strip { first: u64, end: u64, width: ui.Sizing = .Fill }
 /// The parent aligns the row's right edge. Grow it to the left by the part of the leading card that's out of view.
 fn App.strip(a: App, row: Carousel, start: u64, count: u64, across: u64, room: f32) -> Strip {
     if a.pan is .Some(p) && p.row == row && p.last + across <= count {
-        let first = std.num.clamp(p.position.floor(), p.first.to_f32(), p.last.to_f32()).to_u64()
+        let first = std.num.clamp(p.position.floor(), p.row.first().to_f32(), p.last.to_f32()).to_u64()
         let offset = (p.position - first.to_f32()) * p.pitch
         return Strip { first, end: std.num.min(first + across + 1, p.last + across), width: .Fixed(room + offset) }
     }
