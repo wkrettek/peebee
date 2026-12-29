@@ -67,15 +67,19 @@ pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> needs { s
     let nothing = !(a.q("overview") ?? "").is_empty()
     let who = a.q("username") ?? ""
     let failed: i64 = if a.q("severity") is .Some(s) && !s.is_empty() { if s.eq_ignore_ascii_case("Error") { 1 } else if s.eq_ignore_ascii_case("Information") { 0 } else { 2 } } else { -1 }
-    let rows = sql"SELECT id, at, kind, name, user, item, origin FROM activity WHERE at >= $from AND at <= $to AND ($someone < 0 OR (user <> '') = $someone) AND ($failed < 0 OR (kind = 'AuthenticationFailed') = $failed) AND instr(lower(name), lower($name)) > 0 AND instr(lower(kind), lower($kind)) > 0 AND instr(lower(origin), lower($origin)) > 0 ORDER BY id DESC".query_as<Row>()?
-    if nothing { rows = [] }
-    if !who.is_empty() { rows.retain { r => std.text.lower(called(r, st)).contains(std.text.lower(who)) } }
+    let rows: Vec<Row> = if nothing { [] } else {
+        sql"SELECT id, at, kind, name, user, item, origin FROM activity WHERE at >= $from AND at <= $to AND ($someone < 0 OR (user <> '') = $someone) AND ($failed < 0 OR (kind = 'AuthenticationFailed') = $failed) AND instr(lower(name), lower($name)) > 0 AND instr(lower(kind), lower($kind)) > 0 AND instr(lower(origin), lower($origin)) > 0 ORDER BY id DESC".query_as<Row>()?
+    }
+    if !who.is_empty() {
+        let want = std.text.lower(who)
+        rows.retain { r => std.text.lower(called(r, st)).contains(want) }
+    }
     let sort = a.q_all("sortBy")
     if !sort.is_empty() {
-        let by = sort[0]
-        if !["Name", "Overiew", "ShortOverview", "Type", "DateCreated", "Username", "LogSeverity"].any({ x => by.eq_ignore_ascii_case(x) }) { fail peebee.Refuse { status: 400 } }
+        let key = std.text.ascii_lower_str(sort[0])
+        if !["name", "overiew", "shortoverview", "type", "datecreated", "username", "logseverity"].any({ x => key == x }) { fail peebee.Refuse { status: 400 } }
         rows.reverse()
-        rows.sort_by { x, y => sorted_by(by, x, st).cmp(sorted_by(by, y, st)) }
+        if key != "datecreated" && key != "overiew" { rows.sort_by { x, y => sorted_by(key, x, st).cmp(sorted_by(key, y, st)) } }
         let order = a.q_all("sortOrder")
         if order.is_empty() || !order[0].eq_ignore_ascii_case("Ascending") { rows.reverse() }
     }
@@ -106,5 +110,5 @@ pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> needs { s
 priv fn severity(r: Row) -> str { if r.kind == "AuthenticationFailed" { "Error" } else { "Information" } }
 priv fn called(r: Row, st: peebee.State) -> str { if peebee.Id.parse(r.user) is .Some(id) && st.user(id) is .Some(u) { u.name.clone() } else { "" } }
 priv fn sorted_by(what: str, r: Row, st: peebee.State) -> str {
-    match std.text.ascii_lower_str(what) { "name" => r.name.clone(), "shortoverview" => r.origin.clone(), "type" => r.kind.clone(), "username" => called(r, st), "logseverity" => severity(r), _ => "" }
+    match what { "name" => r.name.clone(), "shortoverview" => r.origin.clone(), "type" => r.kind.clone(), "username" => called(r, st), "logseverity" => severity(r), _ => "" }
 }

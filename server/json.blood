@@ -58,7 +58,13 @@ pub fn J.s(mut j: J, name: str, text: str) {
     j.key(name)
     j.text(text)
 }
-pub fn J.id(mut j: J, name: str, id: Id) { j.s(name, id.hex()) }
+pub fn J.id(mut j: J, name: str, id: Id) {
+    j.key(name)
+    j.out.push_byte('"')
+    id.push_hex(mut j.out)
+    j.out.push_byte('"')
+    j.comma = true
+}
 pub fn J.n(mut j: J, name: str, n: i64) {
     j.key(name)
     j.out.push_i64(n)
