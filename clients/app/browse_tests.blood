@@ -149,6 +149,41 @@ test "search shows a series immediately and keeps matches from other shows" {
     assert screen_of(a).contains("status Nothing found")
 }
 
+test "search keeps both titles and episodes after returning to a query" {
+    let titles = r#"{"Items":[{"Id":"m1","Name":"Road","Type":"Movie"}]}"#
+    let episodes = r#"{"Items":[{"Id":"e1","Name":"Road trip","Type":"Episode","SeriesId":"s1"}]}"#
+    for action in ["back", "clear", "edit", "error"] {
+        let a = at_home()
+        type_search(mut a, "road")
+        a.hear(.Reply { id: asked(mut a)[0].0, status: 200, body: titles.clone() })
+        let pending = asked(mut a)[0].0
+        if action == "back" {
+            press(mut a, .Show("m1"))
+            press(mut a, .Back)
+            let _ = asked(mut a)
+        } else if action == "clear" {
+            press(mut a, .StopSearching)
+            type_search(mut a, "road")
+        } else {
+            type_search(mut a, "roads")
+        }
+        a.hear(.Reply { id: pending, status: if action == "error" { 500 } else { 200 }, body: episodes.clone() })
+        if action == "edit" || action == "error" {
+            type_search(mut a, "road")
+            a.hear(.Reply { id: asked(mut a)[0].0, status: 200, body: r#"{"Items":[]}"# })
+        }
+        for _ in 0..2 {
+            for (id, _, path) in asked(mut a) {
+                assert path.ends_with("searchTerm=road")
+                let body = if path.contains("includeItemTypes=Episode&") { episodes.clone() } else { titles.clone() }
+                a.hear(.Reply { id, status: 200, body })
+            }
+        }
+        let all = screen_of(a)
+        assert all.contains("button Road") && all.contains("button Road trip") && a.note.is_empty()
+    }
+}
+
 test "a show lists its episodes under their seasons" {
     let a = at_home()
     press(mut a, .Show("s1"))
