@@ -12,7 +12,11 @@ function share(register, usual, seconds, late = {}) {
     load[i] += time
     return i
   }
-  const reserved = new Map(Object.entries(late).map(([id, time]) => [id, assign(time)]))
+  const reserved = new Map()
+  for (const [ids, time] of Object.entries(late)) {
+    const i = assign(time)
+    for (const id of ids.split(' ')) reserved.set(id, i)
+  }
   return (name, options, fn) => {
     const id = name.match(/^APP-(\d+)/)?.[1] ?? name
     const i = reserved.get(id) ?? assign(seconds[id] ?? usual)
@@ -27,8 +31,8 @@ export const player = share(runTest, 6, {
   5870: 29, 5871: 23, 5876: 18, 3497: 18, 5875: 17, 3493: 15, 4730: 15, 34950: 12, 34956: 11, 34957: 11
 }, { 3230: 39, 3518: 28 })
 const common = { 2861: 47, 5160: 22, 1110: 43, 1112: 32, 790: 24, 1116: 20, 1229: 17, 2020: 16, 1224: 14 }
-// These seven need the same ports. Reserve them on seven different runners.
-const discovery = { 1540: 11, 1541: 5, 1542: 5, 1543: 5, 1544: 5, 1545: 5, 1546: 5 }
+// Other native clients probe these ports on startup. Only one runs on the first machine.
+const discovery = { '1540 1541 1542 1543 1544 1545 1546': 35 }
 export const test = process.env.CLIENT === 'web'
   ? share(runTest, 4, { ...common, 5302: 8, 12200: 8, 3230: 23, 32: 16, 1222: 13, 2860: 13, 12212: 10, 12213: 10, 22: 8, 31: 1 })
-  : share(runTest, 5, { ...common, 6071: 13, 6070: 9, 710: 8, 12212: 26, 12213: 16, 1190: 12, 12211: 11, 28: 11, 42: 11, 22: 10, 32: 10, 29: 10, 2860: 10, 2863: 10, 58: 2, 5320: 2 }, discovery)
+  : share(runTest, 5, { ...common, 6071: 13, 6070: 9, 710: 8, 12212: 26, 12213: 16, 1190: 12, 12211: 11, 28: 11, 42: 11, 22: 10, 32: 10, 29: 10, 2860: 10, 2863: 10, 4: 8, 5302: 8 }, discovery)
