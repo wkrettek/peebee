@@ -17,8 +17,8 @@ elif [ $# -eq 0 ]; then
 fi
 film/patch.sh
 blood pkg fetch
-# CI checks iOS in the web job.
-if [ "${PEEBEE_CI:-}" != native ]; then blood check ios; fi
+# CI checks iOS alongside the app tests.
+if [ "${PEEBEE_CI:-}" != build ]; then blood check ios; fi
 out="$(cd .. && pwd)/build"
 finish_web() {
   # Browsers that take gzip get these, a third of the size.
