@@ -442,7 +442,7 @@ pub enum Msg {
     Stayed { nth: u64 }
     /// The pointer came to something that plays this from there, or has left it.
     Hover { id: str, from: i64 }, Unhover
-    FullScreen
+    FullScreen, PlayerEscape
     NativePlayer
 }
 
@@ -1352,6 +1352,8 @@ fn App.come_back(mut a: App) {
 }
 
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    // Full screen can change between drawing the Escape binding and receiving the key.
+    if msg is .PlayerEscape && (!a.full || a.player.choosing != .Nothing || a.report.open) { msg = .Back }
     if !(msg is .Reveal(_)) { a.moved = true }
     a.refocus = ui.Id.none()
     // Another choice on Home cancels the pending title. Repeated taps keep the same request.
@@ -1679,7 +1681,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.todo.push(.Wake { id: WAKE_HOVER, after: HOVERS_MS })
         }
         .Unhover => a.unhover()
-        .FullScreen => a.fill_screen(!a.full)
+        .FullScreen | .PlayerEscape => a.fill_screen(!a.full)
         .NativePlayer => if a.system_player() {
             a.player.system_controls = true
             a.todo.push(.NativePlayer)

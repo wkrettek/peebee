@@ -203,7 +203,7 @@ diff -ru a/package.blood b/package.blood
          case UI_CURSOR_POINTER:   return [NSCursor pointingHandCursor];
          case UI_CURSOR_TEXT:      return [NSCursor IBeamCursor];
          case UI_CURSOR_RESIZE_EW: return [NSCursor resizeLeftRightCursor];
-@@ -1935,7 +1936,17 @@
+@@ -1935,12 +1936,35 @@
  @end
 
  @implementation UiWinDelegate
@@ -211,17 +211,35 @@ diff -ru a/package.blood b/package.blood
 +- (void)windowWillEnterFullScreen:(NSNotification *)note {
 +    BORROW_SHELL(s, self.shellHandle);
 +    if (s) s->metal_view.layerContentsPlacement = NSViewLayerContentsPlacementScaleProportionallyToFit;
++    blood_ui_post_event(self.shellHandle, UI_EV_FULLSCREEN, 0, 1, 1);
 +}
 +- (void)windowDidEnterFullScreen:(NSNotification *)note {
 +    BORROW_SHELL(s, self.shellHandle);
 +    if (s) s->metal_view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
++    blood_ui_post_event(self.shellHandle, UI_EV_FULLSCREEN, 0, 1, 0);
++}
++- (void)windowWillExitFullScreen:(NSNotification *)note {
++    blood_ui_post_event(self.shellHandle, UI_EV_FULLSCREEN, 0, 0, 1);
++}
++- (void)windowDidExitFullScreen:(NSNotification *)note {
++    blood_ui_post_event(self.shellHandle, UI_EV_FULLSCREEN, 0, 0, 0);
 +}
  - (void)windowDidFailToEnterFullScreen:(NSWindow *)window {
-+    [self windowDidEnterFullScreen:nil];
++    {
++        BORROW_SHELL(s, self.shellHandle);
++        if (s) s->metal_view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
++    }
++    blood_ui_post_event(self.shellHandle, UI_EV_FULLSCREEN, 0, 0, 0);
      notify_fullscreen_transition_failed(
          self.shellHandle, window, @UI_MAC_WINDOW_DID_FAIL_TO_ENTER_FULLSCREEN_NOTIFICATION
      );
-@@ -2373,12 +2384,9 @@
+ }
+ - (void)windowDidFailToExitFullScreen:(NSWindow *)window {
++    blood_ui_post_event(self.shellHandle, UI_EV_FULLSCREEN, 0, 1, 0);
+     notify_fullscreen_transition_failed(
+         self.shellHandle, window, @UI_MAC_WINDOW_DID_FAIL_TO_EXIT_FULLSCREEN_NOTIFICATION
+     );
+@@ -2373,12 +2397,9 @@
              win = panel;
          } else {
              NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -235,7 +253,7 @@ diff -ru a/package.blood b/package.blood
              if (unified_toolbar) {
                  NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"blood.unified"];
  #pragma clang diagnostic push
-@@ -3970,7 +3978,7 @@
+@@ -3970,7 +3991,7 @@
  }
 
  uint64_t blood_ui_set_cursor(uint64_t host, uint32_t kind) {
@@ -246,6 +264,15 @@ diff -ru a/package.blood b/package.blood
          BORROW_SHELL(s, host);
 --- a/linux/shell_linux.c
 +++ b/linux/shell_linux.c
+@@ -667,7 +667,7 @@
+     if (primary && (mods & MOD_SUPER) == 0 && (sym == XKB_KEY_q || sym == XKB_KEY_Q)) {
+         push(s, (HostEvent){ .kind = EV_QUIT, .t_ns = ts });
+     } else if ((sym == XKB_KEY_F11 && mods == 0u) || ((mods & (MOD_PRIMARY | MOD_SUPER)) == (MOD_PRIMARY | MOD_SUPER) && (sym == XKB_KEY_f || sym == XKB_KEY_F))) {
+-        (void)toggle_fullscreen(s);
++        if (!is_repeat && toggle_fullscreen(s)) push(s, (HostEvent){ .kind = UI_EV_FULLSCREEN, .a = s->fullscreen, .t_ns = ts });
+     } else if (named != 0) {
+         push(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = named, .t_ns = ts });
+     } else if ((mods & (MOD_PRIMARY | MOD_SUPER)) != 0) {
 @@ -2080,10 +2080,36 @@
  }
 
@@ -284,6 +311,54 @@ diff -ru a/package.blood b/package.blood
      return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
  }
 
+--- a/ui_host_abi.h
++++ b/ui_host_abi.h
+@@ -67,6 +67,8 @@
+ // macOS applicationShouldHandleReopen:hasVisibleWindows:; mods bit 0 and a are 1 when visible
+ // windows exist, 0 otherwise. Matches ui.EV_REOPEN in pkg/ui/host/abi.blood.
+ #define UI_EV_REOPEN      19u
++// a is the full-screen target. b is 1 while AppKit transitions, 0 on completion or failure.
++#define UI_EV_FULLSCREEN  20u
+ // UI_EV_COMMIT mods bit: set when active marked/preedit text preceded the commit.
+ // UI_MOD_REPEAT (16u, disjoint from UI_COMMIT_COMPOSED) is set instead when an uncomposed
+ // commit came from OS key auto-repeat; the two flags are never combined.
+--- a/ui_inbox.h
++++ b/ui_inbox.h
+@@ -27,13 +27,14 @@
+
+ // Events that may evict a droppable queued slot when the inbox is saturated.
+ // UI_INBOX_EV_QUIT latches in quit_pending without evicting; UI_INBOX_EV_UP,
+-// UI_EV_KEY_UP, UI_EV_COMMIT, and UI_EV_REOPEN evict a droppable queued slot when saturated.
++// UI_EV_KEY_UP, UI_EV_COMMIT, UI_EV_REOPEN and UI_EV_FULLSCREEN may evict a droppable slot.
+ static inline bool ui_inbox_is_never_drop(uint32_t kind) {
+     switch (kind) {
+         case UI_INBOX_EV_UP:
+         case UI_EV_KEY_UP:
+         case UI_EV_COMMIT:
+         case UI_EV_REOPEN:
++        case UI_EV_FULLSCREEN:
+         case UI_INBOX_EV_QUIT:
+             return true;
+         default:
+@@ -51,6 +52,7 @@
+         case UI_INBOX_EV_QUIT:
+         case UI_INBOX_EV_RESIZE:
+         case UI_EV_REOPEN:
++        case UI_EV_FULLSCREEN:
+             return 0u;
+         case UI_EV_PREEDIT:
+             return ev.mods == 0u ? 0u : 1u;
+--- a/window/core.blood
++++ b/window/core.blood
+@@ -1124,7 +1124,7 @@
+ /// changes, while keeping pointer hit-testing frozen on the last presented geometry until the next
+ /// normal frame step.
+ @inline
+-fn route_event_step_with<A, Msg: std.Clone + std.Storable>(
++pub fn route_event_step_with<A, Msg: std.Clone + std.Storable>(
+     mut sh: ui.Window,
+     ev: ui.engine.HostEvent,
+     mut w: ui.Scene<Msg>,
 --- a/linux/wayland_linux.c
 +++ b/linux/wayland_linux.c
 @@ -522,7 +522,8 @@
