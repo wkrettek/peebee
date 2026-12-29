@@ -899,10 +899,17 @@ scenario('APP-1114 filtering a library', async () => {
     await app.click('Show all', 'button'); await app.see('Filter', { role: 'button' })
   } finally { for (const film of [blue, red]) { const d = (await api.get(`/Items/${film.Id}?userId=${api.userId}`)).json; await api.post(`/Items/${film.Id}`, { ...d, Genres: [], GenreItems: [] }) } await api.watched(blue.Id, false); await api.del(`/UserFavoriteItems/${red.Id}?userId=${api.userId}`) }
 })
-scenario('APP-12 titles leave out the year', async () => {
+scenario('APP-12 APP-14 a film keeps its title and actions in view', async () => {
   await home(); await film('Red Tide')
   await app.see('Red Tide', { role: 'heading' }); const all = (await app.text()).join('\n')
   assert.ok(!all.includes('(2019)'), all); assert.match(all, /\b2019\b/)
+  for (const width of [480, 800]) {
+    await app.resize(width, 720)
+    await until('Play stays in view after resizing', async () => {
+      const play = await app.find('Play', 'button')
+      return play && play.y >= 0 && play.y + play.h <= 720
+    }, 3000)
+  }
 })
 scenario('APP-1115 playlists and collections', async () => {
   const [tide, reef, drift] = await Promise.all(['Red Tide', 'Blue Reef', 'Long Drift'].map(async n => (await movie(n)).Id)), made = []
@@ -920,7 +927,11 @@ scenario('APP-13 search as you type', async () => {
   assert.ok(await app.find('Movies', 'heading'))
   await app.type('e'); await app.see('Fin Tales', { role: 'button' })
   assert.deepEqual((await app.buttons()).filter(b => FILMS.includes(b) || b === 'Fin Tales'), ['Fin Tales', ...FILMS.filter(b => /e/i.test(b))])
-  await app.fill('Search', 'tren'); await app.see('Deep Trench', { role: 'button' })
+  await app.fill('Search', 'tr')
+  await app.resize(480, 720); await ready('Search'); await app.type('e')
+  await app.resize(1280, 720); await ready('Search'); await app.type('n')
+  assert.equal((await app.find('Search', 'textbox')).value, 'tren')
+  await app.see('Deep Trench', { role: 'button' })
   await until('only the match', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === 'Deep Trench')
   await app.fill('Search', 'fin tales'); await app.see('Fin Tales', { role: 'button' })
   assert.deepEqual((await app.buttons()).filter(b => b.startsWith('Fin Tales')), ['Fin Tales'])
@@ -1598,7 +1609,17 @@ scenario('APP-12213 HDR films have the light of an ordinary screen', async () =>
 }, 90000)
 scenario('APP-34954 a jump before the stream is there', async () => {
   // Deep Trench has to be converted for a browser.
-  await home(); await film('Deep Trench'); door.hold(/master\.m3u8/); const n = door.log.length; await app.click('Play', 'button'); await app.see('Pause', { role: 'button' })
+  await home(); await film('Deep Trench')
+  if (CLIENT === 'web') {
+    // A pause while the player's own script is on its way must hold when it comes.
+    door.hold(/hls\.js/); await app.click('Play', 'button'); await until('the script to be asked for', () => door.queue.length > 0, 5000)
+    await app.click('Pause', 'button'); await app.see('Play', { role: 'button' }); door.open()
+    const video = () => app.page.evaluate(() => { const v = document.querySelector('video'); return { ready: v.readyState, paused: v.paused, at: v.currentTime } })
+    await until('the film to load', async () => (await video()).ready >= 2, 15000); await sleep(500) // sleep: long enough to start by itself
+    const { paused, at } = await video(); assert.deepEqual({ paused, at }, { paused: true, at: 0 }); await app.see('Play', { role: 'button' })
+    await app.key('escape'); await app.see('Play', { role: 'button' }); await app.gone('Position')
+  }
+  door.hold(/master\.m3u8/); const n = door.log.length; await app.click('Play', 'button'); await app.see('Pause', { role: 'button' })
   if (CLIENT === 'web') await until('the list to be asked for', () => door.queue.length > 0, 5000)
   await app.click('Forward 10 seconds', 'button'); door.open(); await shows('Deep Trench'); const at = await app.position(); assert.ok(at >= 10 && at < 20, `it is at ${at} s`)
   await until('it to go on', async () => (await app.position()) >= at + 1, 10000); if (CLIENT === 'web') assert.ok(door.log.slice(n).some(l => /master\.m3u8/.test(l)))
@@ -1666,6 +1687,14 @@ scenario('APP-5301 the last line of a long preview is in reach', async () => {
   await until('the last words on screen', async () => (await app.controls()).some(c =>
     c.name.endsWith('Finished.') && c.h > 0 && c.y >= 0 && c.y + c.h <= h), 5000)
   await app.key('escape'); await app.see('Movies', { role: 'button' })
+  if (CLIENT === 'web') {
+    // The same over a film.
+    await app.resize(1280, 720); await play('Long Drift'); await app.key('F8'); await feedbackForm('Look'); await app.resize(w, h)
+    await app.click('Show what is sent', 'button'); await app.see('A report')
+    for (let n = 0; n < 3; n++) await app.touch([{ x: 160, y: h - 40 }, { x: 160, y: 40 }])
+    await until('the last words over a film', async () => (await app.controls()).some(c =>
+      c.name.endsWith('Finished.') && c.h > 0 && c.y >= 0 && c.y + c.h <= h), 5000)
+  }
   assert.deepEqual(door.desk.got, [])
 })
 scenario('APP-5302 APP-5306 a report that can\'t go out now', async () => {
@@ -2277,6 +2306,17 @@ scenario('APP-1229 faster and slower', async () => {
   for (let i = 0; i < 4; i++) await app.key('down')
   await until('focus on the last speed', async () => (await focused())?.name === '2×', 3000)
   await app.resize(480, 500); await app.key('enter'); await is('2×')
+  if (CLIENT === 'web') {
+    // A small phone shows only some of them. A finger brings the others, and still moves the film beside the list.
+    await app.resize(1280, 720); await app.click('Speed', 'button'); await app.resize(320, 300)
+    const last = await until('the last speed', () => app.find('2×', 'button'), 3000)
+    for (let n = 0; n < 2; n++) await app.touch([{ x: last.x + last.w / 2, y: last.y + 10 }, { x: last.x + last.w / 2, y: last.y + 210 }], 150)
+    await until('the first speed under the finger', () => app.find('0.5×', 'button'), 2000)
+    const bar = await app.see('Position'), from = await app.position()
+    await app.touch([{ x: bar.x + bar.w / 4, y: bar.y + bar.h / 2 }, { x: bar.x + bar.w * 3 / 4, y: bar.y + bar.h / 2 }], 150)
+    await until('the film to follow the finger', async () => (await app.position()) > from + 20, 3000)
+    await app.key('escape')
+  }
   await app.resize(1280, 720); await app.click('Speed', 'button'); await app.click('1.25×', 'button'); await is('1.25×'); for (const k of [']', '>', ']']) await app.key(k)
   await is('2×'); await app.key(']'); await is('2×'); near(await pace(), 2, 0.4, 'twice as fast is')
   await app.key('right'); await moves(); await is('2×')

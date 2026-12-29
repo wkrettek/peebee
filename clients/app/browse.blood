@@ -83,9 +83,20 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let compact = scene.vp().w < 520.0 || scene.vp().h < 480.0
     if compact != a.compact_page {
         a.compact_page = compact
-        if a.panel.depth > 0 { a.moved = true; return true }
+        if a.panel.depth > 0 {
+            a.moved = true
+            if a.inline_open() {
+                a.start_reveal()
+                let _ = a.reveal_panel(mut scene)
+            }
+            return true
+        }
     }
-    if a.inline_open() { a.panel.room = panel_room(scene.vp().w) }
+    let grid = poster_grid(scene.vp().w)
+    if a.inline_open() {
+        if a.across != grid.columns { a.start_reveal() }
+        a.panel.room = panel_room(scene.vp().w)
+    }
     let coasting = a.coast(mut scene)
     let aimed = a.take_aim(mut scene)
     if a.report.open { return a.keep_in_view(mut scene) || aimed || coasting }
@@ -95,7 +106,6 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let bar_changed = bar != a.bar
     a.bar = bar
     let listed = a.in_list
-    let grid = poster_grid(scene.vp().w)
     let wide = wide_across(scene.vp().w).0
     if !a.more_latest && a.panel.depth > 0 && a.panel.grid == in_rows().child("latest").child("cards") && a.shelf("latest") is .Some(s) {
         let selected = a.recent_start(s.items.len(), a.across) + a.panel.index
@@ -157,7 +167,8 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let previous = std.mem.replace(mut a.refocus, ui.Id.none())
     let id = a.aim
     if id.is_none() && a.in_list && scene.focused() == scroll_handle() && !scene.focus_visible() { id = a.here }
-    if a.searching_aim && a.screen() is .Home {
+    let moved_search = a.searching() && scene.focused().is_none() && scene.rect_of(a.here) is .None
+    if a.searching_aim && a.screen() is .Home || moved_search {
         let top_search = screen_key("home").child("top").child("search-box").child("search")
         let row_search = screen_key("home").child("search-box").child("search")
         if scene.rect_of(top_search) is .Some(_) { id = top_search; a.searching_aim = false }

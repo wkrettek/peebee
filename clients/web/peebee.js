@@ -347,6 +347,11 @@ function forget() {
   typing = document.activeElement?.tagName === 'INPUT' ? document.activeElement : null
 }
 
+const onSlider = (x, y) => [...access.querySelectorAll('[role="slider"]')].some(e => {
+  const r = e.getBoundingClientRect()
+  return x >= r.left && x < r.right && y >= r.top && y < r.bottom
+})
+
 let wheelVolume = false, playerList = false, wheel = 0
 function syncCursor() {
   const state = ui.exports.app_cursor(ui.handle)
@@ -436,8 +441,10 @@ try {
       if (access.contains(had)) had.focus({ preventScroll: true })
     } finally { refocusing = false }
   }, true)
-  finger(surface, () => !film.shown() && !ui.dead, () => ui.exports.app_scrolled(ui.handle),
-    (x, y) => ui.exports.app_on_scrollbar(ui.handle, x, y))
+  // Over a film only its lists and a dialog scroll. The page behind a dialog is inert.
+  finger(surface, () => !ui.dead && (!film.shown() || playerList || access.inert), () => ui.exports.app_scrolled(ui.handle),
+    (x, y) => ui.exports.app_on_scrollbar(ui.handle, x, y) || !access.inert && onSlider(x, y),
+    () => film.shown() || access.inert)
   // Mouse wheel adjusts volume while watching a film.
   surface.addEventListener('wheel', e => {
     if (!wheelVolume || ui.dead || !e.deltaY || e.ctrlKey || e.metaKey) return

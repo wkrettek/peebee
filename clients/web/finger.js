@@ -5,8 +5,9 @@ const FADE = 325 // How long a glide lasts: after this many ms it has a third of
 const SLOW = 0.03 // Dots a ms. Slower than this it stands still.
 
 /// Follows fingers on `surface` while `scrolls()` says that there may be a list. `at()` is how far it is scrolled.
-export function finger(surface, scrolls, at, onBar) {
-  let down = null // The finger: { id, x, y, moves, going }.
+/// While `small()` says that it is a menu or a dialog, it follows a finger that leaves it.
+export function finger(surface, scrolls, at, onBar, small) {
+  let down = null // The finger: { id, x, y, from, moves, going }.
   let glide = 0
   const wheel = (on, dx, dy) => surface.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: on.x, clientY: on.y, deltaX: dx, deltaY: dy }))
   const halt = () => { cancelAnimationFrame(glide); glide = 0 }
@@ -18,7 +19,7 @@ export function finger(surface, scrolls, at, onBar) {
     if (e.pointerType === 'mouse' || !e.isPrimary || !surface.contains(e.target) || e.target.tagName === 'INPUT' || !scrolls() || onBar(e.clientX, e.clientY)) return
     // A short flick can have just one move. Count the starting point towards its speed.
     const x = e.clientX, y = e.clientY
-    down = { id: e.pointerId, x, y, moves: [{ t: e.timeStamp, x, y }], going: false }
+    down = { id: e.pointerId, x, y, from: { x, y }, moves: [{ t: e.timeStamp, x, y }], going: false }
     // It only stops the list.
     if (gliding) { e.stopPropagation(); e.preventDefault() }
   })
@@ -35,7 +36,7 @@ export function finger(surface, scrolls, at, onBar) {
     e.stopPropagation()
     down.moves.push({ t: e.timeStamp, x, y })
     while (down.moves.length > 2 && e.timeStamp - down.moves[1].t >= 100) down.moves.shift()
-    wheel({ x, y }, down.x - x, down.y - y)
+    wheel(small() ? down.from : { x, y }, down.x - x, down.y - y)
     Object.assign(down, { x, y })
   })
   listen('pointerup', e => {

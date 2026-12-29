@@ -29,7 +29,7 @@ export function abilities() {
 
 // `hear` gets the app's events. The jobs are the app's `Do`s of the same names.
 export function player(v, hear) {
-  let on = false, hls = null, over = false, turn = 0, late = 0, alarm = 0, patience = 0, times = 0, alert = -1, start = 0
+  let on = false, hls = null, over = false, turn = 0, late = 0, alarm = 0, patience = 0, times = 0, alert = -1, start = 0, wanted = false
   // Until the film is open the element says 0, whatever was asked of it.
   const at = () => v.readyState ? v.currentTime : start
   // Where the loaded stretch around `t` ends, or 0. It may begin `late` after it, and has to go on for longer than `more`.
@@ -95,7 +95,7 @@ export function player(v, hear) {
   const finish = () => { if (over && on && !v.paused && v.readyState < 3) { over = false; say('Ended') } }
   const jobs = {
     async Play({ url, hls: list, at, going }) {
-      clear(); on = true; start = at; wait()
+      clear(); on = true; start = at; wanted = going; wait()
       const mine = turn
       // Chrome can play a playlist by itself, and starts a film sooner than `hls.js`. But a jump first waits for the
       // piece that is on its way, which takes long if it has to be encoded. Safari does it well, and only that way
@@ -138,10 +138,10 @@ export function player(v, hear) {
         })
         hls.loadSource(url); hls.attachMedia(v)
       }
-      if (going) go()
+      if (wanted) go() // Someone may have paused while `hls.js` came.
     },
-    Pause() { v.pause() },
-    Resume() { go() },
+    Pause() { wanted = false; v.pause() },
+    Resume() { wanted = true; go() },
     Seek({ at }) {
       start = at; alert = -1; clearTimeout(alarm); clearTimeout(patience); times = 0
       // Nobody needs the piece that is on its way any more. While the place is loaded already, there is nothing to hurry.

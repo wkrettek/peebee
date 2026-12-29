@@ -1707,12 +1707,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
     }
     if !a.refocus.is_none() { cmds.focus(a.refocus) }
-    if a.inline_open() && opening {
-        a.reveal += 1
-        a.scrolling = true
-        a.panel.last = .None
-        a.panel.steps = REVEAL_STEPS
-    }
+    if a.inline_open() && opening { a.start_reveal() }
     if a.turned_page() { cmds.after(std.time.millis(STAYS_MS), .Stayed { nth: a.pages }) }
     move cmds
 }

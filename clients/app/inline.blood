@@ -43,6 +43,13 @@ fn App.fold_panel(mut a: App) {
     a.lost = .None
 }
 
+fn App.start_reveal(mut a: App) {
+    a.reveal += 1
+    a.scrolling = true
+    a.panel.last = .None
+    a.panel.steps = REVEAL_STEPS
+}
+
 /// Ease only the hidden part into view. Leave the selected row visible and yield to a manual scroll.
 fn App.reveal_panel(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     if !std.mem.take(mut a.scrolling) || !a.inline_open() || a.panel.steps == 0 { return false }
