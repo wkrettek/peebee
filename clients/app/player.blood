@@ -1591,12 +1591,10 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             if !p.failed { v.col("below", ui.Box { gap: ROW_GAP, style: bar(a, opacity, false, mut v) }) { mut v => controls(a, t, mut v) } }
         }
         if floating && !p.line.is_empty() {
-            // Move with the bars as they fade. Keep a five percent margin at rest.
-            let edge = std.num.max(12.0, v.height() * 0.05)
             let side = a.player_inset(v.width())
             let gap = if v.height() < SHORT_PLAYER { 4.0 } else { SIDE }
-            let top = a.safe.top + edge + (HIT + 2.0 * BAR_PAD + gap - edge) * opacity
-            let bottom = std.num.max(a.safe.bottom, edge + (a.controls_height(v.width()) + gap - edge) * opacity)
+            let top = a.safe.top + HIT + 2.0 * BAR_PAD + gap
+            let bottom = a.controls_height(v.width()) + gap
             let space = v.height() - top - bottom
             v.col("captions", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side, top, bottom } }) { mut v =>
                 floating_captions(a, top, space, mut v)
