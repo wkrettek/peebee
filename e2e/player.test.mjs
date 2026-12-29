@@ -386,9 +386,16 @@ test('APP-3497 APP-6930 the server goes away while a film plays, and comes back'
 test('APP-34950 the sound of a film is heard with its picture, and only then', { timeout: 40000 }, async () => {
   await app.click('Lips', 'button'); eye.seen.length = 0; await room.listen(); await room.further(100); await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   try {
-    const wait = ms => sleep(ms), press = async key => await eye.press(`key ${key}`) * 1e6 // sleep: it plays, and is listened to
-    await wait(2200); const stops = await press('space'); await wait(800); const goes = await press('space'); await wait(1400); const jumps = await press('Right'); await wait(2200)
-    const hushed = await press('m'); await wait(1000); const loud = await press('m'); await wait(1700); const ends = await press('space'); await room.further(300)
+    // The first half of each second encodes its number. Press in the gap between tones.
+    const press = async (key, second) => {
+      if (second !== undefined) await until(`the gap after tone ${second}`, () => eye.seen.some(s => s.top >= second * 24 + 16), 5000)
+      return await eye.press(`key ${key}`) * 1e6
+    }
+    const stops = await press('space', 2)
+    await sleep(800) // sleep: listen for silence while paused
+    const goes = await press('space'), jumps = await press('Right', 3)
+    const hushed = await press('m', 15), loud = await press('m', 16), ends = await press('space', 18)
+    await room.further(300)
     const seen = eye.seen.filter(s => s.top >= 0).map(s => ({ t: s.t * 1e6, at: s.top / 24 })), shown = t => { const s = seen.findLast(s => s.t <= t); return s ? s.at + Math.min((t - s.t) / 1e9, 1 / 24) : NaN }
     // A number that a key cut off can't be understood.
     const cut = m => [stops, jumps, hushed, ends].some(p => p > m.at && p < m.at + 6e8), marks = room.marks().filter(m => !cut(m)), off = marks.map(m => ({ second: m.second, off: Math.round((m.second - shown(m.at)) * 1000) }))
