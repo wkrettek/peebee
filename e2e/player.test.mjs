@@ -1,6 +1,6 @@
 // The pictures of our own Linux player, as they are on the screen. Runs with e2e/run.sh player.
 import { after, before } from 'node:test'
-import { test } from './shard.mjs'
+import { player as test } from './shard.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
@@ -449,12 +449,19 @@ test('APP-3518 a film that the server converts', { timeout: 90000 }, async () =>
 
 test('APP-34951 a film is heard in the language of the person, and as the file that it is', { timeout: 30000 }, async () => {
   const usual = (await api.get('/Users/Me')).json.Configuration, set = c => api.post(`/Users/Configuration?userId=${api.userId}`, { ...usual, ...c })
+  const id = (await api.movie('Tongues')).Id
   const heard = async () => {
-    await app.click('Tongues', 'button'); await room.listen(); await room.further(100); const n = door.log.length; await app.click('Play', 'button')
-    try { await room.further(3200); return { says: room.marks().some(m => m.second === 1), loud: room.heard().some(x => Math.abs(x) > .05), file: door.log.slice(n).some(l => /\/stream$/.test(l.path)) } } finally { await leave() }
+    // The player can fetch the file as soon as the film's page opens.
+    const n = door.log.length
+    await app.click('Tongues', 'button'); await room.listen(); await room.further(100); await app.click('Play', 'button')
+    try {
+      await room.further(3200)
+      const requests = door.log.slice(n).filter(l => l.path.toLowerCase().includes(`/${id}/`))
+      const file = requests.some(l => l.given > 0) && requests.every(l => l.path.endsWith('/stream'))
+      return { says: room.marks().some(m => m.second === 1), loud: room.heard().some(x => Math.abs(x) > .05), file }
+    } finally { await leave() }
   }
   try {
-
     await set({ AudioLanguagePreference: 'ger', PlayDefaultAudioTrack: false }); assert.deepEqual(await heard(), { says: true, loud: true, file: true }, 'German, the first')
     await set({}); assert.deepEqual(await heard(), { says: false, loud: true, file: true }, 'the usual one, the second')
   } finally { await set({}) }
