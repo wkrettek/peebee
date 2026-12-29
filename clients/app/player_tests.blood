@@ -852,28 +852,67 @@ fn two_episodes() -> App {
     a
 }
 
+const DISC: str = r#"{"MediaSources":[{"Id":"f1","SupportsDirectPlay":true,"DefaultSubtitleStreamIndex":4,"MediaStreams":[{"Type":"Subtitle","Index":4,"DisplayTitle":"Disc","DeliveryMethod":"Encode"},{"Type":"Subtitle","Index":5,"Language":"fre","DisplayTitle":"French","DeliveryUrl":"/f.vtt"}]}]}"#
+
 test "only a selected picture track needs converted video when the server defaults to disc subtitles" {
-    let answer = r#"{"MediaSources":[{"Id":"f1","SupportsDirectPlay":true,"DefaultSubtitleStreamIndex":4,"MediaStreams":[{"Type":"Subtitle","Index":4,"DisplayTitle":"Disc","DeliveryMethod":"Encode"},{"Type":"Subtitle","Index":5,"Language":"fre","DisplayTitle":"French","DeliveryUrl":"/f.vtt"}]}]}"#
     for language in ["", "fra"] {
         let a = signed_in()
         a.likes.subtitles = language.clone()
         let _ = a.take()
         press(mut a, .Play { id: "f1", from: 0 })
         let (id, _, _, _, _) = request(mut a)
-        a.hear(.Reply { id, status: 200, body: answer.clone() })
+        a.hear(.Reply { id, status: 200, body: DISC.clone() })
         let (again, _, _, _, body) = request(mut a)
         if language.is_empty() {
             assert body.contains("\"SubtitleStreamIndex\":4,") && body.contains("\"AllowVideoStreamCopy\":false")
             a.hear(.Reply { id: again, status: 200, body: r#"{"MediaSources":[{"Id":"f1","SupportsDirectPlay":false}]}"# })
             let (retry, _, _, _, plain) = request(mut a)
             assert plain.contains("\"SubtitleStreamIndex\":-1,") && plain.contains("\"EnableDirectPlay\":true")
-            a.hear(.Reply { id: retry, status: 200, body: answer.clone() })
+            a.hear(.Reply { id: retry, status: 200, body: DISC.clone() })
             assert a.player.started && a.player.direct && on_now(a) == "" && a.note.contains("subtitles")
         } else {
             assert body.contains("\"SubtitleStreamIndex\":-1,") && body.contains("\"EnableDirectPlay\":true")
-            a.hear(.Reply { id: again, status: 200, body: answer.clone() })
+            a.hear(.Reply { id: again, status: 200, body: DISC.clone() })
             assert a.player.direct && on_now(a) == "French"
         }
+    }
+}
+
+test "APP-4730 a subtitle request takes priority over cached or pending direct playback" {
+    let stream = DISC.replace("\"SupportsDirectPlay\":true", "\"TranscodingUrl\":\"/x.m3u8\"")
+    for order in ["pending", "expired", "prepared"] {
+        let a = signed_in()
+        a.host.readies = true
+        a.host.overlays = true
+        a.host.under = true
+        let _ = a.take()
+        let film = Item { id: "f1", kind: "Movie", title: "One", ticks: ticks(400.0), position: ticks(10.0) }
+        a.stock("resume", [film.clone()], 0)
+        let (first, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id: first, status: 200, body: DISC.clone() })
+        film.position = ticks(65.0)
+        a.stock("resume", [film], 0)
+        let (probe, _, _, _, _) = request(mut a)
+        if order == "prepared" {
+            a.likes.subtitles = "fra"
+            a.hear(.Reply { id: probe, status: 200, body: stream.clone() })
+        } else if order == "expired" { a.hear(.Awake { id: WAKE_PREPARE + probe }) }
+        press(mut a, .Play { id: "f1", from: ticks(65.0) })
+        let (play, _, _, _, body) = request(mut a)
+        assert !a.player.started
+        if order == "prepared" {
+            assert body.contains("\"SubtitleStreamIndex\":-1,")
+            a.hear(.Reply { id: play, status: 200, body: DISC.clone() })
+            assert a.player.direct && on_now(a) == "French"
+            continue
+        }
+        assert body.contains("\"SubtitleStreamIndex\":4,")
+        if order == "pending" { a.hear(.Reply { id: probe, status: 200, body: DISC.clone() }) }
+        assert !a.player.started
+        a.hear(.Reply { id: play, status: 200, body: stream.clone() })
+        assert a.take().any({ d => d is .Play { hls: true, .. } }) && on_now(a) == "Disc"
+        if order == "expired" { a.hear(.Reply { id: probe, status: 200, body: DISC.clone() }) }
+        assert !a.player.direct && on_now(a) == "Disc" && !a.take().any({ d => d is .Play { .. } })
     }
 }
 
