@@ -245,7 +245,7 @@ final class PeebeeTests: XCTestCase {
         tap("iOS player")
         // A separate wait for the player can outlast its controls.
         let pause = system.descendants(matching: .any).matching(NSPredicate(format: "label == 'Pause'")).firstMatch
-        XCTAssertTrue(pause.waitForExistence(timeout: 30))
+        XCTAssertTrue(pause.waitForExistence(timeout: 30), "Pause is missing from the iOS player.\n\(app.debugDescription)")
         sleep(4)
         let shot = XCUIScreen.main.screenshot()
         picture("5 playing", shot)
