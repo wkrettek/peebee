@@ -129,24 +129,36 @@ priv fn library(mut st: peebee.State, mut out: Vec<News>) {
         let other = altered.filter({ id => told_of(user, id, st) })
         if new.is_empty() && other.is_empty() && went.is_empty() { continue }
         let into: Vec<peebee.Id> = []
+        let seen_into: Set<peebee.Id> = Set.new()
         let libraries: Vec<peebee.Id> = []
-        for list in [new.clone(), other.clone()] {
-            for id in list {
-                let .Some(i) = st.item(id) else { continue }
-                if !into.contains(i.parent) { into.push(i.parent) }
-                if !libraries.contains(i.library) { libraries.push(i.library) }
-            }
+        let seen_libs: Set<peebee.Id> = Set.new()
+        for id in new {
+            let .Some(i) = st.item(id) else { continue }
+            if seen_into.insert(i.parent) { into.push(i.parent) }
+            if seen_libs.insert(i.library) { libraries.push(i.library) }
+        }
+        for id in other {
+            let .Some(i) = st.item(id) else { continue }
+            if seen_into.insert(i.parent) { into.push(i.parent) }
+            if seen_libs.insert(i.library) { libraries.push(i.library) }
         }
         let j = message("LibraryChanged", mut st)
-        for (name, ids) in [("FoldersAddedTo", into), ("FoldersRemovedFrom", []), ("ItemsAdded", new), ("ItemsRemoved", went.clone()), ("ItemsUpdated", other), ("CollectionFolders", libraries)] {
-            j.key(name)
-            j.open("[")
-            for id in ids { j.text(id.hex()) }
-            j.close("]")
-        }
+        write_ids(mut j, "FoldersAddedTo", into)
+        j.raw("FoldersRemovedFrom", "[]")
+        write_ids(mut j, "ItemsAdded", new)
+        write_ids(mut j, "ItemsRemoved", went)
+        write_ids(mut j, "ItemsUpdated", other)
+        write_ids(mut j, "CollectionFolders", libraries)
         j.b("IsEmpty", false)
         j.close("}")
         j.close("}")
         out.push(.Tell { user, text: j.text_of() })
     }
+}
+
+priv fn write_ids(mut j: peebee.J, name: str, ids: [peebee.Id]) {
+    j.key(name)
+    j.open("[")
+    for id in ids { j.text(id.hex()) }
+    j.close("]")
 }

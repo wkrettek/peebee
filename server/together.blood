@@ -450,7 +450,8 @@ priv fn Group.is_ready(mut g: Group, mut st: peebee.State, me: u64, w: Wish, now
     let token = g.members[me].token
     if !(g.phase is .Waiting) { return g.order(mut st, [token], if g.phase is .Playing { "Unpause" } else { "Pause" }, g.since) }
     let plays = w.playing && g.loading && g.resume
-    let ahead = w.position + (if plays { std.num.max(now - w.when, 0) / TICK_NS } else { 0 }) - g.position
+    let elapsed: i64 = if !plays || w.when >= now { 0 } else if w.when < 0 || now - w.when > NEAR_PLAYING * TICK_NS * 2 { NEAR_PLAYING * 2 } else { (now - w.when) / TICK_NS }
+    let ahead = w.position + elapsed - g.position
     let near = if plays { NEAR_PLAYING } else { NEAR }
     g.members[me].busy = ahead > near || ahead < -near
     if g.members[me].busy {
@@ -472,16 +473,18 @@ priv fn Group.is_ready(mut g: Group, mut st: peebee.State, me: u64, w: Wish, now
     g.go_on(mut st, "Ready", now)
 }
 
-priv fn Wish.takes(w: Wish, e: Entry, playing: Option<Entry>) -> bool { if w.clear { Option.Some(e) != playing || w.on } else { w.ids.contains(e.id) } }
+priv fn Wish.takes(w: Wish, e: Entry, playing: Option<Entry>, ids: Set<peebee.Id>) -> bool { if w.clear { Option.Some(e) != playing || w.on } else { ids.contains(e.id) } }
 
 /// Without the one that plays, the one before it does.
 priv fn Group.take_out(mut g: Group, mut st: peebee.State, w: Wish, now: i64) needs { std.sys.Clock } {
     let playing = g.current()
+    let ids: Set<peebee.Id> = Set.new()
+    if !w.clear { for id in w.ids { let _ = ids.insert(id) } }
     let before: u64 = 0
-    for n in 0..(g.at ?? 0) { if !w.takes(g.list[n], playing) { before += 1 } }
-    let lost = if playing is .Some(e) { w.takes(e, playing) } else { false }
-    g.list.retain { e => !w.takes(e, playing) }
-    g.sorted.retain { e => !w.takes(e, playing) }
+    for n in 0..(g.at ?? 0) { if !w.takes(g.list[n], playing, ids) { before += 1 } }
+    let lost = if playing is .Some(e) { w.takes(e, playing, ids) } else { false }
+    g.list.retain { e => !w.takes(e, playing, ids) }
+    g.sorted.retain { e => !w.takes(e, playing, ids) }
     if lost {
         g.position = 0
         g.since = now
@@ -499,7 +502,15 @@ priv fn Group.find(mut g: Group, one: Option<Entry>) { g.at = g.list.find_index(
 
 priv fn put(mut list: Vec<Entry>, more: Vec<Entry>, playing: Option<Entry>, next: bool) {
     let at = if next && list.find_index({ e => Option.Some(e) == playing }) is .Some(n) { n + 1 } else { list.len() }
-    for n in 0..more.len() { list.insert(at + n, more[n]) ?? () }
+    if at == list.len() {
+        list.append_copy(more)
+        return
+    }
+    let out: Vec<Entry> = Vec.with_capacity(list.len() + more.len())
+    for n in 0..at { out.push(list[n]) }
+    out.append_copy(more)
+    for n in at..list.len() { out.push(list[n]) }
+    list = out
 }
 
 priv fn entries(mut st: peebee.State, ids: Vec<peebee.Id>) -> Vec<Entry> {
