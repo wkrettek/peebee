@@ -4,11 +4,12 @@
 # With --here it is built on this computer instead, to try the installer.
 set -eu
 cd "$(dirname "$0")/.."
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --here ]; }; then echo 'usage: tools/archive.sh [--here]' >&2; exit 2; fi
 version="$(cat VERSION)" name="peebee-$(cat VERSION)-linux-x86-64" out="$PWD/build"
 [ -f "$out/web/index.html" ] || clients/build.sh web
 rm -rf "$out/$name"; mkdir -p "$out/$name"
 if [ "${1:-}" = --here ]; then blood build peebee.main -o "$out/$name/peebee"; else
-  docker build -q -t peebee-build - <<DOCKER
+  docker build -q --network host --build-arg HTTPS_PROXY --build-arg HTTP_PROXY -t peebee-build - <<DOCKER
 FROM debian:12-slim
 RUN apt-get update -qq && apt-get install -y -qq clang-16 lld-16 lld git ca-certificates >/dev/null
 DOCKER
@@ -26,5 +27,6 @@ git archive HEAD docs | tar xf - -C "$out/$name"
 [ "$("$out/$name/peebee" --version)" = "peebee $version" ] || { echo "archive: the program doesn't say that it is $version" >&2; exit 1; }
 # The same files give the same archive.
 when="$(git log -1 --format=%ct)"
-tar -C "$out" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$when" -cf - "$name" | gzip -9n >"$out/$name.tar.gz"
+tar -C "$out" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$when" -I 'gzip -9n' -cf "$out/$name.tar.gz.part" "$name"
+mv "$out/$name.tar.gz.part" "$out/$name.tar.gz"
 (cd "$out" && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")

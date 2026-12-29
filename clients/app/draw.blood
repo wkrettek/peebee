@@ -406,7 +406,7 @@ fn back_button(a: App, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg, plain: b
         v.button_box("open", "Back", .Fill, .Fill, face, move msg)
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.stack("arrow", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0) }) { mut v =>
-                draw_mark(mut v, RETURN, 24.0, t.text, a.host.overlays && !a.host.under, false)
+                draw_mark(mut v, RETURN, 24.0, t.text, a.host.web(), false)
             }
         }
     }

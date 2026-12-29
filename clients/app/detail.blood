@@ -62,9 +62,9 @@ fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
     let tint = ui.Color.over_srgb(t.bg, paint(PLATE), 0.24)
     let behind = a.pictures.get_cloned(i.background())
     // In a browser that picture is under the canvas, so nothing may be painted over it here.
-    let page = v.style(if !(behind is .Some(.Here(_))) { ui.Style { gradient: .Some(ui.Gradient { from: tint, to: t.bg, vertical: true }) } } else { ui.Style { bg: .Some(if a.host.overlays { ui.Color.clear() } else { t.bg }) } })
+    let page = v.style(if !(behind is .Some(.Here(_))) { ui.Style { gradient: .Some(ui.Gradient { from: tint, to: t.bg, vertical: true }) } } else { ui.Style { bg: .Some(if a.host.web() { ui.Color.clear() } else { t.bg }) } })
     v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
-        if behind is .Some(.Here(picture)) { backdrop(picture, a.host.overlays, t, mut v) }
+        if behind is .Some(.Here(picture)) { backdrop(picture, a.host.web(), t, mut v) }
         v.col("over", ui.Box { h: .Fill, gap: header_gap(v.height()), pad: ui.Insets.xy(EDGE, ends) }) { mut v =>
             top(a, "", mut v)
             note(a, t, mut v)

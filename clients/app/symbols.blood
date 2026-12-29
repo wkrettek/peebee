@@ -98,7 +98,6 @@ struct Sign {
 }
 
 fn draw_mark(mut v: ui.View<Msg>, icon: u32, size: f32, ink: ui.Color, web: bool, disabled: bool) {
-    // On iOS posters lie on top, but the film is under the canvas. It can draw the same signs as Linux.
     if web {
         v.surface("sign", (if disabled { DIM_MARK } else { MARK }) + icon, .Fill, .Fill)
     } else {
@@ -138,7 +137,7 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
     v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(side) }) { mut v =>
         v.button_box("open", sign.name, .Fill, .Fill, style, move msg)
         v.describe(if sign.disabled { ui.DISABLED } else { 0 }, if pending { "Switching" } else { sign.value })
-        if a.host.overlays && !a.host.under && !a.controls_shown() { return }
+        if a.host.web() && !a.controls_shown() { return }
         v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             if icon == RATE {
                 say(mut v, "pace", sign.value, ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(white) })
@@ -147,7 +146,7 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
             }
             let size: f32 = if primary || icon == REWIND || icon == FORWARD { 26.0 } else { 22.0 }
             v.stack("picture", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
-                draw_mark(mut v, icon, size, if primary { paint(0x000000) } else { white }, a.host.overlays && !a.host.under, sign.disabled)
+                draw_mark(mut v, icon, size, if primary { paint(0x000000) } else { white }, a.host.web(), sign.disabled)
                 if icon == REWIND || icon == FORWARD {
                     v.col("by", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
                         say(mut v, "seconds", "${a.likes.skip}", ui.Style { font: ui.Font.sized(10.0, ui.FACE_BOLD), color: .Some(white) })

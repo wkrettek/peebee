@@ -1097,7 +1097,7 @@ fn App.want_sheet(mut a: App) {
     }
     a.player.previews.coming = .Some(next)
     let url = a.sheet_url(next)
-    a.todo.push(.Picture { url, whole: true })
+    a.todo.push(.Picture { url, width: 0, height: 0 })
 }
 fn distance(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
 
@@ -1994,7 +1994,7 @@ fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let left = std.num.min(std.num.max(middle - w / 2.0, 0.0), room - w)
     v.row("preview", ui.Box { pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("both", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
-            if picture is .Some(id) { cell(id, n % each, w, p, a.host.overlays, mut v) }
+            if picture is .Some(id) { cell(id, n % each, w, p, a.host.web(), mut v) }
             on_black(a, mut v, "time", clock(ticks(at)), 14.0)
         }
     }

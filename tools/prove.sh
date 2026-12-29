@@ -22,9 +22,9 @@ cache=$(cd "$cache" && pwd)
 tmp=$(mktemp -d "$cache/run.XXXXXXXX") || failed "$cache"
 cleanup() {
   for tree in "$tmp/main" "$tmp/fix"; do
-    [ ! -d "$tree" ] || git worktree remove --force "$tree" >&2
+    [ ! -d "$tree" ] || git worktree remove --force "$tree" >&2 || rm -rf "$tree"
   done
-  rmdir "$tmp"
+  rm -rf "$tmp"
 }
 trap cleanup EXIT
 trap 'exit 2' HUP INT TERM

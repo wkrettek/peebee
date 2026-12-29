@@ -34,6 +34,8 @@ things up with `blood guide`, `blood map --sig` and `blood show`.
 
 ## What matters
 
+- **Never use physical audio devices in tests unless the user explicitly asks.** Disable audio or use
+  a virtual device. If neither is possible, ask before running the test.
 - **Match Jellyfin, and keep it simple.** To start, do what Jellyfin does, in the simplest way that works, with no
   extras. What its behaviour answers isn't a question for the owner. More comes later, when the owner asks for it.
   That is about what Peebee does. **Inside, be as clever as speed needs,** as long as Jellyfin's apps notice nothing

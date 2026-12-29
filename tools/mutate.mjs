@@ -76,7 +76,7 @@ if (list) { for (const m of every) console.log(`${m.file}:${m.line}  ${m.was}  -
 
 const copy = join(home, 'copy'), tried = join(home, 'tried'); mkdirSync(home, { recursive: true }); if (again) rmSync(tried, { force: true })
 const before = new Set(existsSync(tried) ? readFileSync(tried, 'utf8').split('\n').map(l => l.split(' | ').slice(1).join(' | ')) : [])
-for (const f of ['server', 'e2e', 'tools', 'SPEC.md', ...readdirSync(repo).filter(f => /\.(blood|lock)$/.test(f))]) { rmSync(join(copy, f), { recursive: true, force: true }); cpSync(join(repo, f), join(copy, f), { recursive: true }) }
+for (const f of ['server', 'e2e', 'tools', 'docs', 'SPEC.md', ...readdirSync(repo).filter(f => /\.(blood|lock)$/.test(f))]) { rmSync(join(copy, f), { recursive: true, force: true }); cpSync(join(repo, f), join(copy, f), { recursive: true }) }
 // Working out a password's hash is most of what the tests wait for, so here it is made easier. USER-6 deletes someone 30 ms
 // after they began to change theirs, so it can't be made much easier.
 { const f = join(copy, 'server/auth.blood'), s = readFileSync(f, 'utf8'), easy = s.replace('ROUNDS: u32 = 210000', 'ROUNDS: u32 = 70000').replace('"210000.', '"70000.'); if (easy.includes('210000')) throw Error('the rounds in auth.blood have moved'); writeFileSync(f, easy) }
@@ -88,7 +88,7 @@ let group; const endAll = signal => { if (group) try { process.kill(-group, sign
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => { endAll('SIGKILL'); process.exit(1) })
 /** Runs tests until one fails, and returns its name. A test that hangs has noticed too. */
 const firstFailure = (areas = []) => new Promise(done => {
-  const p = spawn('e2e/run.sh', ['peebee', ...areas], { cwd: copy, env, detached: true }); let out = '', name, last; group = p.pid
+  const p = spawn('e2e/run.sh', ['peebee', ...areas], { cwd: copy, env, detached: true, stdio: ['ignore', 'pipe', 'ignore'] }); let out = '', name, last; group = p.pid
   const stop = why => { if (name) return; name = why; endAll('SIGTERM'); last = setTimeout(() => endAll('SIGKILL'), 3000) }
   let timer; const wait = () => { clearTimeout(timer); timer = setTimeout(() => stop('it hangs'), 60000) }; wait()
   p.stdout.on('data', d => { wait(); out += d; const m = out.match(/✖ ([^\n]*?) \(/); if (m) stop(m[1]) })
@@ -120,7 +120,7 @@ for (let n = todo.length - 1; !e2e && n >= 0 && Date.now() < end; n--) {
 if (!e2e) console.log(`${count.noticed} noticed by the files' own unit tests, ${todo.length} not.`); if (quick) process.exit()
 while (todo.length && Date.now() < end) {
   const m = todo.splice(rnd(todo.length), 1)[0]; let by = null, what = 'unbuilt'
-  await changed(m, async () => { if (build()) { const areas = AREAS[m.file.match(/(\w+)\.blood/)[1]].split(' '); by = (await firstFailure(areas)) ?? (e2e ? null : unit()) ?? (await elsewhere()); what = by ? 'noticed' : 'missed' } })
+  await changed(m, async () => { if (build()) { const areas = (AREAS[m.file.match(/(\w+)\.blood/)[1]] ?? '').split(' ').filter(Boolean); by = (await firstFailure(areas)) ?? (e2e ? null : unit()) ?? (await elsewhere()); what = by ? 'noticed' : 'missed' } })
   say(m, what, by)
 }
 console.log(`${count.noticed} noticed, ${count.missed} missed, ${count.unbuilt} that the compiler refused. ${todo.length} left.`)

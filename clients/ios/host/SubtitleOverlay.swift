@@ -63,13 +63,17 @@ final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
         ]
 
         // AVKit's content overlay is noninteractive. Keep the menu above the transport.
+        button.accessibilityIdentifier = "PeebeeSubtitles"
         button.accessibilityLabel = "Subtitles"
         button.showsMenuAsPrimaryAction = true
         button.tintColor = .white
+        #if compiler(>=6.2)
         if #available(iOS 26, *) {
             button.configuration = .glass()
             button.configuration?.cornerStyle = .capsule
-        } else {
+        }
+        #endif
+        if button.configuration == nil {
             button.backgroundColor = UIColor.darkGray.withAlphaComponent(0.65)
             button.layer.cornerRadius = 22
         }
@@ -172,7 +176,7 @@ final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
         super.layoutSubviews()
         guard let player else { return }
         let safe = player.view.safeAreaLayoutGuide.layoutFrame
-        button.frame = CGRect(x: safe.minX + 16, y: safe.minY + 64, width: 44, height: 44)
+        button.frame = CGRect(x: safe.minX + 21, y: safe.minY + 64, width: 44, height: 44)
         let room = CGSize(width: max(0, safe.width - 32), height: safe.height)
         let size = label.sizeThatFits(room)
         let frame = subtitleFrame(safe: safe, video: player.videoBounds, size: size, controls: controls)

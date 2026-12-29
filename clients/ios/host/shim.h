@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include "BloodApp.h"
 #import "BloodViewController.h"
+#import "ui_abi.h"
+
+UiMetal *peebee_renderer(UIView *view);
 
 /// Called on the main thread with the app's handle, once, before the first frame.
 extern void (*peebee_opened)(uint64_t handle);

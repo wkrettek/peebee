@@ -2,7 +2,7 @@
 import { rate } from './rate.js'
 const FILM = 2_000_000_000 // `FILM` in app/player.blood
 
-// What this browser can decode, as Jellyfin's DeviceProfile. It is asked, never guessed from its name.
+// What this browser can decode. It is asked, never guessed from its name.
 export function abilities() {
   const v = document.createElement('video'), sure = t => v.canPlayType(t) === 'probably'
   const video = { h264: 'avc1.640028', hevc: 'hvc1.1.6.L120.90', av1: 'av01.0.08M.08', vp9: 'vp09.00.40.08', vp8: 'vp8' }
@@ -23,23 +23,8 @@ export function abilities() {
   // What a stream can bring as it is in the file, in pieces of MP4. `hls.js` hands them to the browser this way.
   const source = self.ManagedMediaSource ?? self.MediaSource, takes = c => source?.isTypeSupported(`video/mp4; codecs="${c}"`)
   const newer = ['av1', 'hevc', 'vp9'].filter(c => takes(video[c])).join(), sounds = ['aac', 'ac3', 'eac3', 'flac', 'opus'].filter(c => takes(audio[c])).join()
-  const stream = { Type: 'Video', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }
-  return {
-    // `hls.js` shows each piece at the time that is written in it, wherever the playlist says that it begins.
-    Name: 'Peebee Web', GoesByPieceTimes: !!source && !v.webkitSetPresentationMode, DirectPlayProfiles: direct,
-    TranscodingProfiles: [...(newer ? [{ ...stream, Container: 'mp4', VideoCodec: newer, AudioCodec: sounds }] : []), { ...stream, Container: 'ts', VideoCodec: 'h264', AudioCodec: 'aac' }],
-    CodecProfiles: [
-      ...(hdr ? [] : [{ Type: 'Video', Conditions: [{ Condition: 'Equals', Property: 'VideoRangeType', Value: 'SDR', IsRequired: false }] }]),
-      // A browser plays a file's first sound and offers no other.
-      { Type: 'VideoAudio', Conditions: [{ Condition: 'Equals', Property: 'IsSecondaryAudio', Value: 'false', IsRequired: false }] },
-      { Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoLevel', Value: h264, IsRequired: false },
-        // Browsers show both halves of such a picture at once, so moving things have ragged edges.
-        { Condition: 'NotEquals', Property: 'IsInterlaced', Value: 'true', IsRequired: false }] },
-      ...(flat ? [{ Type: 'Video', Codec: flat, Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: '8', IsRequired: false }] }] : []),
-    ],
-    // Request text tracks separately so the player can position them.
-    SubtitleProfiles: ['vtt', 'ass', 'ssa'].map(Format => ({ Format, Method: 'External' })),
-  }
+  // hls.js shows each piece at its own time, wherever the playlist says it begins.
+  return { direct, hdr, h264, flat, newer, sounds, pieces: !!source && !v.webkitSetPresentationMode }
 }
 
 // `hear` gets the app's events. The jobs are the app's `Do`s of the same names.
@@ -78,9 +63,9 @@ export function player(v, hear) {
   const wait = () => { if (on && !late) late = setTimeout(() => { late = -1; if (!v.paused) say('Waiting') }, 500) }
   function ring() {
     clearTimeout(alarm); alarm = 0
-    if (alert < 0 || v.paused || !on) return
+    if (alert < 0 || v.paused || !on || !(v.playbackRate > 0)) return
     const left = alert - at()
-    if (left <= 0) { alert = -1; say(state()) } else alarm = setTimeout(ring, left / v.playbackRate * 1000 + 1)
+    if (left <= 0) { alert = -1; say(state()) } else alarm = setTimeout(ring, Math.min(left / v.playbackRate * 1000 + 1, 2147483647))
   }
   function clear() {
     on = false; turn++; alert = -1; ready(); clearTimeout(alarm); clearTimeout(patience); times = 0
@@ -140,9 +125,14 @@ export function player(v, hear) {
           if (e.networkDetails?.getResponseHeader?.('X-Film-Over')) { over = true; hls.stopLoad(); setTimeout(() => { if (mine === turn) finish() }, 500) }
         })
         hls.on(Hls.Events.ERROR, (_, e) => {
-          if (e.fatal || e.response?.code >= 400 && ++refused === 3) return say('Failed')
+          const httpErr = e.response?.code >= 400
+          if (e.fatal || httpErr && ++refused === 3) {
+            clearTimeout(patience); patience = 0
+            hls?.stopLoad()
+            return say('Failed')
+          }
           // Jellyfin says so once, and doesn't answer when it is asked again.
-          if (refused === 1) { clearTimeout(patience); patience = setTimeout(() => { if (mine === turn) say('Failed') }, 6000) }
+          if (httpErr && refused === 1) { clearTimeout(patience); patience = setTimeout(() => { if (mine === turn) { hls?.stopLoad(); say('Failed') } }, 6000) }
         })
         hls.loadSource(url); hls.attachMedia(v)
       }
@@ -161,9 +151,9 @@ export function player(v, hear) {
       if (again) hls.startLoad(at)
     },
     Alert({ at }) { alert = at; ring() },
-    Volume({ level }) { v.volume = level },
+    Volume({ level }) { if (Number.isFinite(level)) v.volume = Math.min(Math.max(level, 0), 1) },
     // Opening a film sets it back to the usual one, which is this.
-    Speed({ rate }) { v.defaultPlaybackRate = v.playbackRate = rate; ring() },
+    Speed({ rate }) { if (Number.isFinite(rate) && rate > 0) { v.defaultPlaybackRate = v.playbackRate = rate; ring() } },
     Stop: clear,
   }
   /// Puts the picture where the app left room for it.
@@ -185,7 +175,7 @@ export function player(v, hear) {
   const presses = {
     play: () => press('Play'), pause: () => press('Pause'), stop: () => press('Stop'),
     seekbackward: e => press({ Skip: { by: -(e.seekOffset || 10) } }), seekforward: e => press({ Skip: { by: e.seekOffset || 10 } }),
-    seekto: e => press({ Seek: { to: e.seekTime } }),
+    seekto: e => { if (Number.isFinite(e?.seekTime)) press({ Seek: { to: e.seekTime } }) },
   }
   let about = null
   function where() {

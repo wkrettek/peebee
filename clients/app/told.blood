@@ -43,11 +43,42 @@ pub fn host_in(said: str) -> Option<Host> {
     let v = std.json.Value.parse(said) catch { std.json.Bad { .. } => return .None }
     .Some(Host {
         server: text(v, "server"), client: text(v, "client"), device: text(v, "device"), device_id: text(v, "device_id"), version: text(v, "version")
-        saved: text(v, "saved"), kept: text(v, "kept"), can: text(v, "can"), trail: listed(v, "trail")
+        saved: text(v, "saved"), kept: text(v, "kept"), can: capabilities(v), trail: listed(v, "trail")
         loud: truth(v, "loud"), quick: truth(v, "quick"), overlays: truth(v, "overlays"), under: truth(v, "under"), windowed: truth(v, "windowed"), scout: truth(v, "scout"), listens: truth(v, "listens"), reports: truth(v, "reports")
         readies: truth(v, "readies"), stages: truth(v, "stages")
         sharpness: if v.get_view("sharpness") is .Some(x) { x.as_f64() ?? 2.0 } else { 2.0 }
     })
+}
+
+/// Starts `a` over with JSON bytes for [[Host]], and marks `scene` to draw again.
+pub fn App.start_bytes(mut a: App, mut scene: ui.Scene<Msg>, data: [u8]) -> bool {
+    let host = host_in(std.text.from_utf8_slice(data) ?? "") ?? return false
+    a = App.start(move host)
+    scene.invalidate()
+    true
+}
+
+/// Tells `a` an [[Event]] from JSON bytes, and marks `scene` to draw again.
+pub fn App.hear_bytes(mut a: App, mut scene: ui.Scene<Msg>, data: [u8]) -> bool {
+    let e = event_in(std.text.from_utf8_slice(data) ?? "") ?? return false
+    a.hear(move e)
+    scene.invalidate()
+    true
+}
+
+/// Readies the host jobs into `out`, as a JSON list, and gives its length. Empty lists give 0.
+pub fn todo_json(all: Vec<Do>, mut out: str) -> u32 {
+    out = if all.is_empty() { "" } else { std.json.encode<Vec<Do>>(all) }
+    out.len().to_u32()
+}
+
+/// Consume the pending text only when the host has room for it.
+pub fn read_bytes(mut from: str, mut out: [u8]) -> u32 {
+    if out.len() < from.len() { return 0 }
+    let src = std.mem.take(mut from)
+    let bytes: [u8] = src
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_u32()
 }
 
 fn saved_in(kept: str) -> Option<Saved> {

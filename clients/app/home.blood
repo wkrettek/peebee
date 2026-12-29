@@ -6,9 +6,9 @@ const WIDE_MIN: f32 = 264.0
 /// What stands under such a picture: a name and a line.
 const UNDER_H: f32 = 44.0
 const LOGO: f32 = 36.0
-/// In the address of a wide picture, by which the hosts know its shape too.
+/// In the address of a wide card.
 const WIDE_MARK: str = "&wide"
-/// Pictures that a host with `overlays` has at hand, because its pictures hide what is drawn below them.
+/// The browser keeps these signs above its pictures.
 const SIGN_PLAY: u32 = 2_000_000_002
 const SIGN_FAR: u32 = 2_000_000_003
 const SIGN_GONE: u32 = 2_000_000_004
@@ -234,7 +234,7 @@ fn settings_button(a: App, mut v: ui.View<Msg>) {
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let size = HIT - 4.0
             if a.pictures.get_cloned(a.avatar) is .Some(.Here(id)) {
-                if a.host.overlays { v.surface("avatar", id, .Fixed(size), .Fixed(size)) }
+                if a.host.web() { v.surface("avatar", id, .Fixed(size), .Fixed(size)) }
                 else { v.image_styled("avatar", ui.Size { w: size, h: size }, ui.ImageId { raw: id }, v.style(ui.Style { radius: size / 2.0 })) }
                 v.decorative()
             } else {
@@ -555,7 +555,7 @@ fn wide_picture(a: App, i: Item, w: f32, h: f32, playing: bool, t: ui.Theme, mut
 }
 
 fn play_sign(a: App, size: f32, resume: bool, mut v: ui.View<Msg>) {
-    if a.host.overlays {
+    if a.host.web() {
         v.surface("sign", if resume { SIGN_RESUME } else { SIGN_PLAY }, .Fixed(size), .Fixed(size))
         v.decorative()
         return
@@ -570,7 +570,7 @@ fn play_sign(a: App, size: f32, resume: bool, mut v: ui.View<Msg>) {
 }
 
 fn progress(a: App, w: f32, part: f32, t: ui.Theme, mut v: ui.View<Msg>) {
-    if a.host.overlays {
+    if a.host.web() {
         v.stack("far", ui.Box { w: .Fixed(w), h: .Fixed(5.0) }) { mut v =>
             for (key, sign, wide) in [("all", SIGN_FAR, w), ("gone", SIGN_GONE, std.num.max(w * part, 5.0))] {
                 v.surface(key, sign, .Fixed(wide), .Fixed(5.0))
