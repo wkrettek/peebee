@@ -129,7 +129,7 @@ fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 door(mut v, "plugins", "Plugins", "", "", t, .OpenPlugins)
             }
             settings_heading(mut v, "playback", "Playback", "", t)
-            if a.host.overlays && a.host.under {
+            if a.host.ios() {
                 tick(mut v, "pref-player", "Use Peebee player", a.likes.peebee_player, t, .PeebeePlayer)
             }
             for (key, p) in [("quality", Preference.Quality(a.likes.quality)), ("audio", Preference.Audio(a.likes.audio.clone())), ("subtitles", Preference.Subtitles(a.likes.subtitles.clone())), ("caption-size", Preference.CaptionSize(a.likes.caption_size)), ("skip", Preference.Skip(a.likes.skip))] {

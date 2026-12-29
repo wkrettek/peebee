@@ -4,8 +4,6 @@ import Network
 import UIKit
 
 final class Film: UIView {
-    var hear: (Any) -> Void = { _ in }
-
     weak var system: SystemPlayer? {
         didSet {
             system?.controller?.player = player
@@ -104,8 +102,7 @@ final class Film: UIView {
         unprepare()
         guard let url = URL(string: address) else { return }
         let allowed = mayBuffer(url)
-        let ranges = !hls && !tag.isEmpty && size > 0 && ["mp4", "m4v", "mov"].contains(container.lowercased())
-            ? VideoRanges(url: url, tag: tag, size: size, container: container) : nil
+        let ranges = tag.isEmpty ? nil : VideoRanges(url: url, tag: tag, size: size, container: container)
         let asset = ranges?.asset ?? AVURLAsset(url: url)
         let item = Self.item(asset)
         prepared = (url, item, ranges, nil)
@@ -166,7 +163,7 @@ final class Film: UIView {
     func play(_ address: String, at: Double, going: Bool) {
         guard let url = URL(string: address) else {
             stop()
-            return hear(["Media": ["now": "Failed", "at": at]])
+            return Host.shared.hear(["Media": ["now": "Failed", "at": at]])
         }
         if prepared?.url != url || prepared?.item.status == .failed || (prepared?.ranges != nil && airPlay) {
             unprepare()
@@ -220,7 +217,7 @@ final class Film: UIView {
                 DispatchQueue.main.async {
                     let size = item.presentationSize
                     guard self?.player.currentItem === item, size.width > 0, size.height > 0 else { return }
-                    self?.hear(["VideoAspect": ["ratio": size.width / size.height]])
+                    Host.shared.hear(["VideoAspect": ["ratio": size.width / size.height]])
                 }
             },
             item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
@@ -264,7 +261,7 @@ final class Film: UIView {
     // Decode behind the current picture. Only the visible player owns the audio and playback clock.
     func stage(_ address: String) {
         unstage()
-        guard on, let url = URL(string: address) else { return hear(["Staged": ["ok": false]]) }
+        guard on, let url = URL(string: address) else { return Host.shared.hear(["Staged": ["ok": false]]) }
         let item = Self.item(AVURLAsset(url: url))
         let next = AVPlayer(playerItem: item)
         next.allowsExternalPlayback = false
@@ -289,7 +286,7 @@ final class Film: UIView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak view] in
             guard let self, let view, self.pending === view else { return }
             self.unstage()
-            self.hear("StageTimedOut")
+            Host.shared.hear("StageTimedOut")
         }
     }
 
@@ -338,12 +335,12 @@ final class Film: UIView {
         watch(item)
         next.isMuted = false
         if rate != 0 { next.playImmediately(atRate: rate) }
-        hear(["Staged": ["ok": true]])
+        Host.shared.hear(["Staged": ["ok": true]])
     }
 
     private func reject() {
         unstage()
-        hear(["Staged": ["ok": false]])
+        Host.shared.hear(["Staged": ["ok": false]])
     }
 
     func unstage() {
@@ -434,8 +431,7 @@ final class Film: UIView {
         }
         let range = player.currentItem?.loadedTimeRanges.first { $0.timeRangeValue.containsTime(time(at)) }
         let end = range?.timeRangeValue.end.seconds ?? 0
-        hear(["Buffered": ["end": end.isFinite ? end : 0]])
-        hear(["Media": ["now": what, "at": at]])
+        Host.shared.media(what, at: at, buffered: end)
     }
 
     private func clearWait() {

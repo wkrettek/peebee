@@ -48,7 +48,7 @@ final class VideoRanges: NSObject, AVAssetResourceLoaderDelegate, URLSessionData
     init(url: URL, tag: String, size: Int64, container: String) {
         self.url = url
         self.size = size
-        type = container.lowercased() == "mov" ? .mov : .mp4
+        type = container == "mov" ? .mov : .mp4
         let identity = Data("\(url.absoluteString)\n\(tag)\n\(size)".utf8)
         key = SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
         asset = AVURLAsset(url: URL(string: "peebee://local/\(key).\(type == .mov ? "mov" : "mp4")")!)

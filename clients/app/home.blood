@@ -239,7 +239,7 @@ fn settings_button(a: App, mut v: ui.View<Msg>) {
         v.button_box("open", "Settings", .Fill, .Fill, style, .OpenSettings)
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let size = HIT - 4.0
-            if a.pictures.get_cloned(a.avatar) is .Some(.Here(id)) {
+            if a.pictures.get_cloned(a.avatar) is .Some(.Here(id, _)) {
                 if a.host.web() { v.surface("avatar", id, .Fixed(size), .Fixed(size)) }
                 else { v.image_styled("avatar", ui.Size { w: size, h: size }, ui.ImageId { raw: id }, v.style(ui.Style { radius: size / 2.0 })) }
                 v.decorative()

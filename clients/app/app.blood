@@ -6,6 +6,7 @@ namespace peebee.app
 
 /// Only the browser layers its pictures and controls above the canvas.
 fn Host.web(h: Host) -> bool { h.overlays && !h.under }
+fn Host.ios(h: Host) -> bool { h.overlays && h.under }
 
 /// Something only the host can do.
 @derive(std.Json, Eq, Show)
@@ -123,8 +124,8 @@ pub enum Event {
     /// The addresses that servers on the network gave.
     Nearby { addresses: Vec<str> }
     /// What the player is doing and where it is, in seconds. Send it whenever `now` changes, and
-    /// about four times a second while it plays. `at` is below 0 when it isn't known.
-    Media { now: Playback, at: f64 }
+    /// about four times a second while it plays. Negative times mean unknown. `end` is the buffered position.
+    Media { now: Playback, at: f64, end: f64 = -1.0 }
     /// End of the continuous range loaded at the playhead, in seconds.
     Buffered { end: f64 }
     Staged { ok: bool }
@@ -157,8 +158,8 @@ pub enum Event {
     Remote { press: Remote }
     SelectSubtitle { index: i64 }
     NativeSubtitle
-    /// `id` is the host's number for the picture, or 0 if there is none to be had.
-    Picture { url: str, id: u32 }
+    /// `id` is the host's number, or 0 for a missing picture. Send the decoded pixel count to bound the cache.
+    Picture { url: str, id: u32, pixels: u64 = 0 }
     /// Whether the text reached the clipboard.
     Copied { id: str, ok: bool }
     /// For a report: a new random name of 32 hex digits, and what this device is. Never whose it is, or what it is called.
@@ -530,6 +531,7 @@ pub struct App {
     /// Set while the list has to go to its end once all films are in.
     to_end: bool = false
     pub player: Player = Player {}
+    caption: str = ""
     /// What this person likes in the player, and whether the sound is off for now.
     pub likes: Likes = Likes {}, pub muted: bool = false
     preference: Option<Preference> = .None, confirming_out: bool = false
@@ -560,6 +562,7 @@ pub struct App {
     avatar: str = ""
     /// Each poster that was asked for, by its path including the size.
     pictures: Map<str, Picture> = Map.new()
+    picture_pixels: u64 = 0
     /// Whether something happened since [[App.follow]] last looked at which posters are needed.
     moved: bool = true
     waiting: Vec<Waiting> = []
@@ -624,11 +627,15 @@ pub fn App.start(move host: Host) -> App {
 pub fn App.take(mut a: App) -> Vec<Do> {
     a.doze()
     a.tune()
-    if a.system_player() && a.player.system_controls {
-        let which = a.player.track
-        if a.player.shown_track != which || a.todo.any({ d => d is .NativePlayer }) {
-            a.player.shown_track = which
+    if a.host.ios() {
+        let opening = a.todo.any({ d => d is .NativePlayer })
+        if a.system_player() && a.player.system_controls && (opening || a.player.shown_track != a.player.track) {
+            a.player.shown_track = a.player.track
             a.send_subtitles()
+        }
+        if opening || a.caption != a.player.line {
+            a.caption = a.player.line.clone()
+            a.todo.push(.Caption { line: a.caption.clone() })
         }
     }
     std.mem.take(mut a.todo)
@@ -656,8 +663,8 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Deaf => a.deaf()
         .Recalled { folder, key, path, text: kept } => a.recalled(folder, key, path, kept)
         .Nearby { addresses } => a.nearby(addresses)
-        .Picture { url, id } => a.framed(url, id)
-        .Media { now, at } => a.media(now, at)
+        .Picture { url, id, pixels } => a.framed(url, id, pixels)
+        .Media { now, at, end } => a.media(now, at, end)
         .Staged { ok } => a.staged(ok)
         .StageTimedOut => a.staged(false, "timed out")
         .Buffered { end } => if a.player.started { a.player.buffered = end }
@@ -875,7 +882,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.laying = ""
     a.laying_at = 0
     a.usual = Usual {}
-    if a.host.overlays && a.host.under && a.host.readies {
+    if a.host.ios() && a.host.readies {
         if !a.ready.is_empty() { a.drop_following() }
         a.todo.push(.Only { urls: [] })
     }
@@ -1250,7 +1257,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             }
             .Shelf { key } => {
                 let progress = key == "resume" || key == "next" || key.starts_with("page/") || key.starts_with("show/")
-                if progress && a.host.overlays && a.host.under && a.saving_place() { return }
+                if progress && a.host.ios() && a.saving_place() { return }
                 let total = if w.path.ends_with("&limit=$FIRST") { number(v, "TotalRecordCount") } else { 0 }
                 a.stock_page(key, items_in(v), id, total)
                 a.keep_list(key, w.path, body)

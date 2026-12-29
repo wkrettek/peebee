@@ -525,12 +525,27 @@ fn scroll(mut scene: ui.Scene<Msg>, list: ui.Id, by: f32) -> bool {
     true
 }
 
-/// `Here` has the host's number for it.
-@derive(Copy, Eq)
-enum Picture { Coming, Failed, Here(u32) }
+/// The centre to keep, its output size and the longest side to decode.
+@repr(C) @derive(Copy)
+pub struct Crop { pub w: u64, pub h: u64, pub width: u64, pub height: u64, pub limit: u64 }
 
-/// More pictures than this are only kept while they are on the screen.
+pub fn crop(w: u64, h: u64, across: u64, down: u64) -> Crop {
+    let side = std.num.max(w, h)
+    if w == 0 || h == 0 || across == 0 || down == 0 { return Crop { w, h, width: w, height: h, limit: side } }
+    let wide = w * down > h * across
+    let cw = if wide { std.num.max(h * across / down, 1) } else { w }
+    let ch = if wide { h } else { std.num.max(w * down / across, 1) }
+    let limit = if wide { (side * down + h - 1) / h } else { (side * across + w - 1) / w }
+    Crop { w: cw, h: ch, width: std.num.min(cw, across), height: std.num.min(ch, down), limit: std.num.min(limit, side) }
+}
+
+/// `Here` has the host's number and the decoded pixel count, if known.
+@derive(Copy, Eq)
+enum Picture { Coming, Failed, Here(u32, u64) }
+
+/// Above either limit, keep only pictures in or near the window.
 const KEPT: u64 = 150
+const MAX_PIXELS: u64 = 8 * 1024 * 1024 // 32 MiB of RGBA
 
 /// Asks for the posters in or near the window that aren't here yet, and lets others go when there are many.
 fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
@@ -611,7 +626,7 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
             else if behind || path.contains(WIDE_MARK) { (1920u64, 1080u64) } else { (450u64, 675u64) }
         a.todo.push(.Picture { url: "${a.me.server}$path", width, height, behind })
     }
-    if a.pictures.len() > KEPT {
+    if a.pictures.len() > KEPT || a.picture_pixels > MAX_PIXELS {
         // Keep the other size if it is here, without asking for it.
         if !other.is_empty() { need.push(other) }
         a.keep_pictures(need)
@@ -621,11 +636,15 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
 /// Lets go of every picture that isn't in `need`.
 fn App.keep_pictures(mut a: App, need: Vec<str>) {
     let gone: Vec<u32> = []
+    let pixels: u64 = 0
     a.pictures.retain { path, p =>
         let stays = need.contains(path)
-        if !stays && p is .Here(id) { gone.push(id) }
+        if p is .Here(id, n) {
+            if stays { pixels += n } else { gone.push(id) }
+        }
         stays
     }
+    a.picture_pixels = pixels
     for id in gone { a.todo.push(.Drop { id }) }
 }
 
@@ -644,11 +663,13 @@ fn App.poster_size(a: App, width: f32) -> str {
 }
 
 /// A picture came in, or there is none.
-fn App.framed(mut a: App, url: str, id: u32) {
+fn App.framed(mut a: App, url: str, id: u32, pixels: u64) {
     if a.got_sheet(url, id) { return }
     let path = if url.starts_with(a.me.server) { url[a.me.server.len()..url.len()].clone() } else { "" }
-    if a.pictures.get_cloned(path) == .Some(.Coming) { a.pictures.insert(path, if id > 0 { .Here(id) } else { .Failed }) }
-    else if id > 0 { a.todo.push(.Drop { id }) }
+    if a.pictures.get_cloned(path) == .Some(.Coming) {
+        a.pictures.insert(path, if id > 0 { .Here(id, pixels) } else { .Failed })
+        if id > 0 { a.picture_pixels += pixels }
+    } else if id > 0 { a.todo.push(.Drop { id }) }
 }
 
 /// The poster at `path`, if it is here. It is drawn over its place, so a title there shows until then.
@@ -658,11 +679,11 @@ fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
     let size = if !detail { a.card_w } else if w > CARD_W { COVER_W } else { CARD_W }
     let picture = a.pictures.get_cloned("$path${if path.contains(WIDE_MARK) { a.wide_size() } else { a.poster_size(size) }}")
     // Keep showing the poster while the other size arrives, including after a resize.
-    if !(picture is .Some(.Here(_))) && !path.contains(WIDE_MARK) {
+    if !(picture is .Some(.Here(_, _))) && !path.contains(WIDE_MARK) {
         let other = if detail && a.card_w != size { a.card_w } else if size == COVER_W { CARD_W } else { COVER_W }
         picture = a.pictures.get_cloned("$path${a.poster_size(other)}")
     }
-    let .Some(.Here(id)) = picture else { return false }
+    let .Some(.Here(id, _)) = picture else { return false }
     if a.host.web() { v.surface("poster", id, .Fixed(w), .Fixed(h)) } else { v.image_styled("poster", ui.Size { w, h }, ui.ImageId { raw: id }, v.style(ui.Style { radius: ROUND - 2.0 })) }
     v.decorative()
     true

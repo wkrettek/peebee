@@ -572,7 +572,7 @@ test "the episode picture plays and its title opens the details" {
             press(mut a, .Show("s1"))
             let saved: i64 = if action == "play" { 0 } else { 600000000 }
             a.stock("show/s1", [Item { id: "e1", title: "One", kind: "Episode", position: saved, ticks: 1200000000, still: "image&wide" }], 42)
-            a.pictures.insert("image&wide${a.wide_size()}", .Here(3))
+            a.pictures.insert("image&wide${a.wide_size()}", .Here(3, 0))
             let w = ui.Scene.open<Msg>(256, width, 960.0)
             frame(mut a, mut w, 0, [])
             let row = a.lines()[0]

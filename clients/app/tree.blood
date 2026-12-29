@@ -13,6 +13,14 @@ pub struct Seen {
     pub x: f32, pub y: f32, pub w: f32, pub h: f32
 }
 
+fn secret(name: str) -> bool { name.starts_with("Password") || name.ends_with(" password") || name.ends_with(" token") }
+
+/// A secure field stays secure even when scrolled out of view.
+pub fn secret_field(scene: ui.Scene<Msg>) -> bool {
+    let .Some(n) = scene.a11y.node(scene.focused()) else { return false }
+    secret(part(scene.a11y.curr.name_bytes(), n.label_at, n.label_len))
+}
+
 /// Everything with a name, in the order it is on the screen.
 pub fn seen<Msg>(scene: ui.Scene<Msg>) -> Vec<Seen> {
     let nodes: Vec<ui.engine.A11yNode> = []
@@ -36,7 +44,7 @@ pub fn seen<Msg>(scene: ui.Scene<Msg>) -> Vec<Seen> {
             else if n.role == ui.engine.Role.Embed.raw() { "img" }
             else { continue }
         if name.is_empty() { continue }
-        let secret = role == "textbox" && (name.starts_with("Password") || name.ends_with(" password") || name.ends_with(" token"))
+        let secret = role == "textbox" && secret(name)
         let said = if role == "heading" || role == "img" || role == "alert" || role == "status" { "" } else { value }
         out.push(Seen {
             role, name, value: said, secret
@@ -69,11 +77,11 @@ fn part_said(value: str) -> str {
     "text"
 }
 
-fn part(bytes: Vec<u8>, at: u32, len: u32) -> str {
+fn part(bytes: [u8], at: u32, len: u32) -> str {
     let from = at.to_u64()
     let to = from + len.to_u64()
     if to > bytes.len() { return "" }
-    std.text.from_utf8_slice(bytes.view_of()[from..to]) ?? ""
+    std.text.from_utf8_slice(bytes[from..to]) ?? ""
 }
 
 test "the sign-in screen reads out its boxes and never the password" {

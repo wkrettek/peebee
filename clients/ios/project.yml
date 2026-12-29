@@ -9,7 +9,7 @@ targets:
     platform: iOS
     sources:
       - host
-      - { path: ../pkg/ui/ios/BloodViewController.m, compilerFlags: "-Dblood_ios_open=peebee_ios_open -Dblood_ios_event=peebee_ios_event" }
+      - ../pkg/ui/ios/BloodViewController.m
       - ../pkg/ui/mac/metal_mac.m
     settings:
       base:

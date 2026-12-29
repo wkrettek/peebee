@@ -20,20 +20,19 @@ fn picture(url: str, shape: (u64, u64), folder: str) -> Poster needs { http.Clie
     let whole = shape.0 == 0
     let at = if !whole && url.contains("tag=") { "$folder/${std.enc.hex_str(std.crypto.sha256(url))}" } else { "" }
     if !at.is_empty() && (try std.sys.Fs.read(at)) is .Ok(old) && (try image.decode(old, CAPS)) is .Ok(p) {
-        let (pixels, w, h) = fit(p.pixels, p.w.to_u64(), p.h.to_u64(), shape)
+        let (pixels, w, h) = fit(move p.pixels, p.w.to_u64(), p.h.to_u64(), shape)
         return Poster { url: url.clone(), pixels, w, h }
     }
     let answer = http.Client.execute(http.ClientRequest.get(url))?
     if answer.status != 200 { return Poster { url: url.clone() } }
     let p = image.decode(answer.body.view_of(), CAPS)?
     let (w, h) = (p.w.to_u64(), p.h.to_u64())
-    if whole { return Poster { url: url.clone(), pixels: p.pixels, w, h } }
     if !at.is_empty() {
         // Without room on the disk it is only fetched again next time.
         std.sys.Fs.make_dir_all(folder) ?? ()
         std.sys.Fs.write_atomic(at, answer.body.view_of()) ?? ()
     }
-    let (pixels, w, h) = fit(p.pixels, w, h, shape)
+    let (pixels, w, h) = fit(move p.pixels, w, h, shape)
     Poster { url: url.clone(), pixels, w, h }
 }
 
@@ -81,20 +80,13 @@ priv fn end_old(want: std.sync.Shared<std.sync.Mutex<Ahead>>, ends: std.sync.Cha
 /// The middle of a `w` by `h` picture in the shape `(across, down)`, and how large it is. The
 /// server sent it in the size that is shown. If it is larger all the same, each point is the average of the
 /// part it stands for, so that small letters stay readable.
-fn fit(rgba: [u8], w: u64, h: u64, shape: (u64, u64)) -> (Vec<u8>, u64, u64) {
+fn fit(move rgba: Vec<u8>, w: u64, h: u64, shape: (u64, u64)) -> (Vec<u8>, u64, u64) {
     if w == 0 || h == 0 || rgba.len() < w * h * 4 { return ([], 0, 0) }
-    // The largest part with that shape.
-    let (across, down) = shape
-    let wide = w * down > h * across
-    let cw = if wide { std.num.max(h * across / down, 1) } else { w }
-    let ch = if wide { h } else { std.num.max(w * down / across, 1) }
+    let c = peebee.app.crop(w, h, shape.0, shape.1)
+    let (cw, ch, to_w, to_h) = (c.w, c.h, c.width, c.height)
+    if to_w == w && to_h == h { return (move rgba, w, h) }
     let left = (w - cw) / 2
     let top = (h - ch) / 2
-    let to_h = std.num.min(ch, down)
-    let to_w = std.num.min(cw, across)
-    if left == 0 && top == 0 && to_w == w && to_h == h {
-        return (rgba[..w * h * 4].to_vec(), w, h)
-    }
     let out: Vec<u8> = Vec.with_capacity(to_w * to_h * 4)
     for y in 0..to_h {
         let y0 = top + y * ch / to_h
@@ -120,16 +112,16 @@ test "a picture is cropped to its middle and keeps its colours" {
     // Four points wide and three high: a red, two green and a blue one in each line.
     let row: Vec<u8> = []
     for _ in 0..3 { for c in [255u8, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255] { row.push(c) } }
-    let (out, w, h) = fit(row, 4, 3, (450, 675))
+    let (out, w, h) = fit(row.clone(), 4, 3, (450, 675))
     assert w == 2 && h == 3 && out.len() == 24
     for n in 0..6 { assert out[n * 4] == 0 && out[n * 4 + 1] == 255 && out[n * 4 + 2] == 0 && out[n * 4 + 3] == 255 }
     // Two points become one if it is larger than any screen needs.
     let big: Vec<u8> = []
     for n: u64 in 0..900 * 1350 { for c: u64 in 0..4 { big.push(if c == 3 || n % 2 == 0 { 200 } else { 100 }) } }
-    let (small, sw, sh) = fit(big, 900, 1350, (450, 675))
+    let (small, sw, sh) = fit(big.clone(), 900, 1350, (450, 675))
     assert sw == 450 && sh == 675 && small[0] == 150 && small[3] == 200
-    let (_, bw, bh) = fit(big, 1280, 720, (1920, 1080))
+    let (_, bw, bh) = fit(move big, 1280, 720, (1920, 1080))
     assert bw == 1280 && bh == 720
-    let (none, _, _) = fit(row, 0, 1, (450, 675))
+    let (none, _, _) = fit(move row, 0, 1, (450, 675))
     assert none.is_empty()
 }

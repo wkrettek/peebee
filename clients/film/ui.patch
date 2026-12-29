@@ -364,14 +364,16 @@ diff -ru a/package.blood b/package.blood
 +@property(nonatomic) BOOL dragging, controlDrag, wantsKeyboard, mirroring, suspended, retry, inFlight, resizing;
  @property(nonatomic) CGSize size;
  @property(nonatomic) CGFloat scale;
-@@ -70,4 +73,6 @@
+@@ -70,4 +73,8 @@
  }
 
 +UiMetal *peebee_renderer(UIView *view) { return [(BloodSurface *)view renderer]; }
++uint64_t (*peebee_open)(void);
++void (*peebee_stepped)(bool, bool, UITextField *, UIAccessibilityElement *);
 +
  static BloodSurface *surface(uint64_t h) {
      if (!h || !NSThread.isMainThread) return nil;
-@@ -101,6 +106,5 @@
+@@ -101,6 +108,5 @@
 -    if (!s || (flags & ~known_flags) != 0uLL || sidebar || (nq | nt | ni | nr | nl | nc) > UINT32_MAX) return 0;
 +    if (!s || (flags & ~known_flags) != 0uLL || sidebar || (nq | nt | ni | nr | nl | nm | nc) > UINT32_MAX) return 0;
      bool offscreen = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
@@ -380,25 +382,30 @@ diff -ru a/package.blood b/package.blood
 -    if (nm) NSLog(@"Blood iOS: image uploads unavailable");
      // Extend a solid root behind the safe area, using the same linear sRGB as Metal.
      if (!offscreen && nq && q[0].fill[3] == 1 && q[0].rect[2] >= s.size.width && q[0].rect[3] >= s.size.height) {
-@@ -118,4 +121,5 @@
+@@ -118,4 +124,5 @@
      if (sync_tx) ui_metal_trace_sync_tx(s.renderer, 8u, false, 0uLL);
      s.retry = ui_metal_dropped_frames(s.renderer) != dropped;
 +    if (!s.retry && !offscreen) s.resizing = NO;
      return us;
  }
-@@ -206,4 +210,5 @@
+@@ -206,8 +213,9 @@
  - (instancetype)initWithFrame:(CGRect)frame {
      if (!(self = [super initWithFrame:frame])) return nil;
 +    self.contentMode = UIViewContentModeTopLeft;
      // Only the system input session lives here. Blood paints the entire field.
      _input = [[UITextField alloc] initWithFrame:CGRectZero];
-@@ -241,4 +246,5 @@
+     _input.autocorrectionType = UITextAutocorrectionTypeNo;
+     _input.isAccessibilityElement = NO;
+-    _input.autocapitalizationType = UITextAutocapitalizationTypeSentences;
++    _input.autocapitalizationType = UITextAutocapitalizationTypeNone;
+     _input.returnKeyType = UIReturnKeyDone;
+@@ -241,4 +249,5 @@
      (void)notification;
      _finger = nil;
 +    _glide = (Glide){0};
      _controlDrag = NO;
      _dragging = NO;
-@@ -260,5 +266,11 @@
+@@ -260,10 +269,15 @@
      if (_suspended || !self.window || size.width < 1 || size.height < 1 || scale <= 0) return;
      if (_handle && _renderer && CGSizeEqualToSize(_size, size) && _scale == scale) return;
 +    // Keyboard changes can lay out the view inside a frame, when send: cannot accept Resize.
@@ -410,7 +417,13 @@ diff -ru a/package.blood b/package.blood
 +    _glide = (Glide){0};
      _controlDrag = NO;
      _dragging = NO;
-@@ -276,9 +288,16 @@
+     if (!_handle) {
+-        NSData *data = [NSData dataWithContentsOfURL:_snapshotURL];
+-        _handle = blood_ios_open(data.bytes, data.length);
++        _handle = peebee_open ? peebee_open() : 0;
+         if (!_handle) { NSLog(@"Cannot open Blood snapshot: %s", blood_last_trap_msg()); return; }
+     }
+@@ -276,9 +290,16 @@
      _size = size;
      _scale = scale;
 +    _resizing = YES;
@@ -428,7 +441,9 @@ diff -ru a/package.blood b/package.blood
 +    }
      [self send:_retry ? Resize : Tick mods:0 a:fixed(_size.width) b:fixed(_size.height) text:nil];
  }
-@@ -359,5 +378,6 @@
+@@ -358,6 +379,8 @@
+     if ([active objectForKey:key] == self) [active removeObjectForKey:key];
++    if (peebee_stepped && !blood_last_trap_code()) peebee_stepped(requests & 64, requests & 128, _input, _field ? _elements[@(_field)] : nil);
      _inFlight = NO;
      if (blood_last_trap_code()) { NSLog(@"Blood frame failed: %s", blood_last_trap_msg()); _link.paused = YES; return NO; }
 -    _link.paused = !_retry && !(requests & WantsFrame);
@@ -436,7 +451,7 @@ diff -ru a/package.blood b/package.blood
 +    _link.paused = !_retry && !_glide.coasting && !(requests & WantsFrame);
      if (kind == Down && _finger) _controlDrag = (requests & Dragging) != 0;
      else if (!_finger) _controlDrag = NO;
-@@ -391,5 +411,6 @@
+@@ -391,5 +414,6 @@
      _origin = _previous = [_finger locationInView:self];
      _dragging = _controlDrag = NO;
 -    [self point:Down at:_origin];
@@ -444,7 +459,7 @@ diff -ru a/package.blood b/package.blood
 +    [self point:_stopping ? Move : Down at:_origin];
  }
  - (void)track:(UITouch *)touch {
-@@ -408,5 +429,8 @@
+@@ -408,5 +432,8 @@
      if (_dragging) {
          // EV_SCROLL uses content-motion sign (+b moves content down, matching AppKit scrollingDeltaY).
 -        [self send:Scroll mods:0 a:0 b:fixed(p.y - _previous.y) text:nil];
@@ -454,7 +469,7 @@ diff -ru a/package.blood b/package.blood
 +        [self send:Scroll mods:0 a:0 b:fixed(dy) text:nil];
          _previous = p;
      }
-@@ -422,8 +446,12 @@
+@@ -422,8 +449,12 @@
      [self track:touch];
      BOOL wasDragging = _dragging;
 +    if (wasDragging) {
@@ -468,7 +483,7 @@ diff -ru a/package.blood b/package.blood
 +    if (!wasDragging) [self point:_stopping ? UI_EV_BLUR : Up at:[touch locationInView:self]];
      else [self syncKeyboard:NO];
  }
-@@ -432,4 +460,5 @@
+@@ -432,4 +463,5 @@
      if (!_finger || (touches && ![touches containsObject:_finger])) return;
      _finger = nil;
 +    _glide = (Glide){0};

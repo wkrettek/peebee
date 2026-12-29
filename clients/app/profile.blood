@@ -1,6 +1,8 @@
 /// Jellyfin playback profiles. Hosts report what their decoders support.
 namespace peebee.app
 
+const IOS_FILES: str = "mp4,m4v,mov"
+
 priv fn stream_profile(container: str, video: str, audio: str, channels: u64 = 2) -> str {
     "{\"Container\":\"$container\",\"Type\":\"Video\",\"Protocol\":\"hls\",\"Context\":\"Streaming\",\"VideoCodec\":${std.json.encode<str>(video)},\"AudioCodec\":${std.json.encode<str>(audio)},\"MaxAudioChannels\":\"$channels\"}"
 }
@@ -26,7 +28,7 @@ fn capabilities(host: std.json.Value) -> str {
     if c.get_view("av1") is .Some(_) {
         let video = if truth(c, "av1") { "h264,hevc,av1" } else { "h264,hevc" }
         let audio = "aac,ac3,eac3"
-        let direct = "[{\"Container\":\"mp4,m4v,mov\",\"Type\":\"Video\",\"VideoCodec\":\"$video\",\"AudioCodec\":\"$audio,mp3,flac,alac\"}]"
+        let direct = "[{\"Container\":\"$IOS_FILES\",\"Type\":\"Video\",\"VideoCodec\":\"$video\",\"AudioCodec\":\"$audio,mp3,flac,alac\"}]"
         let rules = video_rule("h264", "${limit("VideoLevel", "52")},$depth")
         // Jellyfin uses the first profile for forced conversion.
         let streams = "${stream_profile("ts", "h264", audio, 6)},${stream_profile("mp4", video, audio, 6)}"

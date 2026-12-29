@@ -264,7 +264,7 @@ icon, so `native/peebee.desktop` names it: Wayland matches that file's name and 
 | `host/Host.swift` | requests and image uploads to Blood’s Metal renderer |
 | `host/Film.swift` | the film, with `AVPlayer`, under the page |
 | `host/Keep.swift` | the saved sign-in, in the Keychain of this device only |
-| `host/shim.m` | hooks into Blood's own `BloodViewController`, which stays as it ships |
+| `host/shim.h` | callbacks from Blood’s `BloodViewController` in `../film/ui.patch` |
 
 It needs a Mac: `tools/setup.sh ios`, `clients/build.sh ios`, then open `clients/ios/Peebee.xcodeproj`.
 Without one, `blood check ios` and `blood test ios` work anywhere, and `gh workflow run ios` builds it on

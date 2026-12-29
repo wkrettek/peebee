@@ -122,6 +122,7 @@ final class PeebeeTests: XCTestCase {
         fill("Server", try XCTUnwrap(env["PEEBEE_SERVER"]))
         fill("Name", try XCTUnwrap(env["PEEBEE_USER"]))
         fill("Password", try XCTUnwrap(env["PEEBEE_PASS"]))
+        XCTAssertTrue(app.secureTextFields["Password"].exists)
         picture("1 typed")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.11)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
