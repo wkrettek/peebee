@@ -22,8 +22,8 @@ class Client {
     const all = await this.controls()
     return all.find(c => c.name === name && (!role || c.role === role) && c.w > 0 && c.h > 0)
   }
-  see(name, { role, ms = 10000 } = {}) { return until(`"${name}"${role ? ` (${role})` : ''} to appear`, () => this.find(name, role), ms) }
-  gone(name, ms = 10000) { return until(`"${name}" to go`, async () => !(await this.find(name)), ms) }
+  see(name, { role, ms = 10000 } = {}) { return until(`"${name}"${role ? ` (${role})` : ''} to appear`, () => this.find(name, role), ms, 40) }
+  gone(name, ms = 10000) { return until(`"${name}" to go`, async () => !(await this.find(name)), ms, 40) }
   async click(name, role) { const c = await this.see(name, { role }); await this.clickAt(c.x + c.w / 2, c.y + c.h / 2) }
   async fill(name, text) { await this.click(name, 'textbox'); await this.key('ctrl+a'); await this.type(text) }
   /// Names of buttons, in the order they are on screen.
@@ -150,7 +150,7 @@ class Native extends Client {
     // The bus of a desktop, for the media keys.
     const bus = `unix:path=${join(home, 'bus')}`; rmSync(join(home, 'bus'), { force: true }); c.env.DBUS_SESSION_BUS_ADDRESS = bus
     c.bus = spawn('dbus-daemon', ['--session', '--nofork', '--nopidfile', `--address=${bus}`], { stdio: 'ignore' }); await until('the bus', () => existsSync(join(home, 'bus')), 10000, 25)
-    await until('the display', () => { execFileSync('xdotool', ['getdisplaygeometry'], { env: c.env, stdio: 'ignore' }); return true }, 10000)
+    await until('the display', () => { execFileSync('xdotool', ['getdisplaygeometry'], { env: c.env, stdio: 'ignore' }); return true }, 10000, 25)
     c.log = ''
     // Unless a test is about the window's own size.
     c.proc = spawn(bin, [...(own ? [] : ['--size', `${SIZE.width}x${SIZE.height}`]), '--a11y-file', c.tree], { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -180,7 +180,7 @@ class Native extends Client {
     await until('the window manager', () => { this.x11('windowactivate', this.win); return execFileSync('xdotool', ['getactivewindow'], { env: this.env, stdio: 'pipe' }).toString().trim() === this.win }, 10000)
   }
   async full() { const { width, height } = await this.size(); return width === 1920 && height === 1080 }
-  async clickAt(x, y) { this.x11('mousemove', '--window', this.win, Math.round(x), Math.round(y), 'click', 1) }
+  async clickAt(x, y) { this.x11('mousemove', '--window', this.win, Math.round(x), Math.round(y), 'click', '--delay', 40, 1) }
   async hold(...points) { this.x11('mousemove', Math.round(points[0].x), Math.round(points[0].y)); this.x11('mousedown', 1); await this.pull(...points.slice(1)) }
   async pull(...points) { for (const p of points) { this.x11('mousemove', Math.round(p.x), Math.round(p.y)); await sleep(50) } }
   async release() { this.x11('mouseup', 1) }
