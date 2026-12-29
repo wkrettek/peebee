@@ -449,6 +449,14 @@ static int open_decoder(Film *f, const AVCodec *decoder, int threads) {
     return avcodec_open2(f->codec, decoder, NULL) >= 0;
 }
 
+static void close_film(AVFormatContext **format) {
+    AVIOContext *io = *format ? (*format)->pb : NULL;
+    avformat_close_input(format);
+    if (!io) return;
+    av_freep(&io->buffer);
+    avio_context_free(&io);
+}
+
 static int open_film(AVFormatContext **format, Reader *reader) {
     *format = NULL;
     AVFormatContext *s = avformat_alloc_context();
@@ -484,14 +492,6 @@ static int open_film(AVFormatContext **format, Reader *reader) {
         return 0;
     }
     return 1;
-}
-
-static void close_film(AVFormatContext **format) {
-    AVIOContext *io = *format ? (*format)->pb : NULL;
-    avformat_close_input(format);
-    if (!io) return;
-    av_freep(&io->buffer);
-    avio_context_free(&io);
 }
 
 /* ISO 639-2, packed as KIND wants it, or 0. */
