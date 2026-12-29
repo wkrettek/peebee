@@ -185,8 +185,12 @@ final class Host {
         case "Keep": Keep.keep(d["text"] as? String ?? "")
         case "Picture": picture(url, whole: d["whole"] as? Bool ?? false)
         case "Drop": if let id = d["id"] as? NSNumber { pictures[id.uint32Value] = nil }
-        case "Ready": film.prepare(url, at: at, hls: d["hls"] as? Bool ?? false)
-        case "Unready": film.unprepare()
+        case "Ready":
+            film.prepare(url, at: at, hls: d["hls"] as? Bool ?? false, tag: d["tag"] as? String ?? "",
+                         size: d["size"] as? Int64 ?? 0, container: d["container"] as? String ?? "")
+            if film.isHidden { system.prepare(film.player) }
+        case "Only": VideoRanges.clear()
+        case "Unready": system.unprepare(); film.unprepare()
         case "Stage": film.stage(url)
         case "Unstage": film.unstage()
         case "Play":

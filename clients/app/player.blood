@@ -370,16 +370,22 @@ fn App.tidy_ready(mut a: App) {
     a.prepared = .None
     a.todo.push(.Unready)
 }
+fn App.ready_for(a: App, id: str, at: i64) -> bool {
+    if a.ready != id { return false }
+    if a.prepared is .Some(p) { return p.item == id && p.quality == a.likes.quality && (!a.host.overlays || p.at == at) }
+    a.host.overlays && a.host.under && a.how.any({ k => k.item == id && k.most == a.likes.quality && k.at == at })
+}
 /// Asks how the film would be played. The server mustn't convert anything for somebody who only looks. It only says how
 /// it would, and begins with the first piece that is asked for.
 fn App.ask_ready(mut a: App) {
     let .Page { id } = a.screen() else { return }
     let .Some(i) = a.item(id) else { return }
     if i.kind == "Series" || i.kind == "Season" || i.kind == "MusicAlbum" || i.ticks == 0 { return }
-    if a.ready == id && a.prepared is .Some(p) && p.quality == a.likes.quality { return }
+    if a.ready_for(id, i.position) { return }
     if !a.host.overlays || !a.expects(.Readied { id: id.clone(), quality: a.likes.quality, at: i.position }) { a.ask_how(id) }
 }
 fn App.ask_how(mut a: App, id: str) {
+    if a.host.overlays && a.host.under { a.cancel_probes() }
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let sound = if a.usual.item == id { "\"MediaSourceId\":\"${a.usual.source}\",\"AudioStreamIndex\":${a.usual.sound}," } else { "" }
     let convert = a.screen() is .Page { .. } || a.host.overlays
@@ -402,14 +408,18 @@ fn App.got_ready(mut a: App, item: str, at: i64, v: std.json.Value) {
         return a.ask_how(item)
     }
     if !direct { return a.prepare(item, at, s, v) }
-    a.remember_how(item, s)
-    // Home on a phone learns how to play a direct file without downloading video.
-    if lays && a.host.overlays { return a.laid_one() }
+    a.remember_how(item, s, at)
+    if lays && a.host.overlays && !a.host.under { return a.laid_one() }
+    a.prepared = .None
     // The first button goes on from there, if there is such a place.
     let from = if follows { 0.0 } else if lays { a.laying_at.to_f64() / 10000000.0 } else if hovered && a.hover is .Some(h) { h.from.to_f64() / 10000000.0 } else if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
     let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), number(s, "DefaultAudioStreamIndex")) } else { -1 }
     a.ready = item.clone()
-    a.todo.push(.Ready { url: a.file_of(item, text(s, "Id")), at: from, sound, keep: lays || from > 0.0 })
+    a.direct_start(s, a.file_of(item, text(s, "Id")), from, sound, lays || from > 0.0)
+}
+
+fn App.direct_start(mut a: App, source: view std.json.Value, move url: str, at: f64, sound: i64, keep: bool) {
+    a.todo.push(.Ready { url, at, sound, keep, tag: text(source, "ETag"), size: number(source, "Size"), container: text(source, "Container") })
 }
 
 /// A film as the server would convert it, at the quality `quality`, and the whole `answer` that said so.
@@ -484,8 +494,11 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     a.player.repacked = !a.player.direct && text(s, "TranscodingContainer") == "mp4"
     if !a.player.direct && stream.is_empty() { return a.no_stream() }
     let tongue = if small || s.get_view("DefaultAudioStreamIndex") is .None { -1 } else if a.player.wish >= 0 && a.has_every_sound(s) { a.player.wish } else { number(s, "DefaultAudioStreamIndex") }
-    // It plays already, just like this.
-    if early && a.player.direct && a.player.source == was && a.player.tongue == heard && (tongue < 0 || tongue == heard) { return }
+    // A replacement can have the same media source ID as the file kept on the phone.
+    if early && a.host.overlays && a.host.under && a.how.any({ k => k.item == a.player.item && k.tag != text(s, "ETag") }) {
+        let item = a.player.item.clone()
+        a.how.retain { k => k.item != item }
+    } else if early && a.player.direct && a.player.source == was && a.player.tongue == heard && (tongue < 0 || tongue == heard) { return }
     let url = if a.player.direct && a.player.song {
         "$server/Audio/${a.player.item}/stream?static=true&mediaSourceId=${a.player.source}&ApiKey=${a.me.token}"
     } else if a.player.direct { a.file_of(a.player.item, a.player.source) } else { "$server$stream" }
@@ -506,6 +519,10 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     a.player.tongue = tongue
     a.player.tongues = if small { [] } else { tongues_in(s) }
     a.player.laid = false
+    // A tap can beat the preparation reply. The phone still needs the file version to use cached ranges.
+    if a.host.overlays && a.host.under && a.host.readies && a.player.direct && !a.player.song && a.ready != a.player.item {
+        a.direct_start(s, url.clone(), a.player.at, -1, false)
+    }
     a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, sound: if a.player.direct { stream_of(a.player.tongues, a.player.tongue) } else { -1 } })
     a.ready = ""
     // After a film that had to be converted after all, they are here or on their way.

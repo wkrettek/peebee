@@ -798,6 +798,14 @@ describe('choosing how to play', 60000, ({ test, before }) => {
     assert.deepEqual(server.segmentFiles().filter(file => !before.has(file)), [])
     await segment(api, segments[segments.length >> 1])
   })
+  test('APP-4730 only streams that copy picture and sound opt in to preloading', { skip: TARGET !== 'peebee' }, async () => {
+    const film = await api.movie('Long Drift')
+    for (const options of [{}, { AllowAudioStreamCopy: false }, { AllowVideoStreamCopy: false }]) {
+      const source = await pick(api, film.Id, BROWSER, { IsPlayback: false, EnableDirectPlay: false, ...options })
+      const { main } = await open(api, source.TranscodingUrl)
+      assert.equal(new URL(main, server.url).searchParams.has('PeebeePreload'), !Object.keys(options).length)
+    }
+  })
   test('HLS-10 a prepared MP4 header starts the stream at the resume point', { skip: TARGET !== 'peebee' }, async () => {
     const profile = { ...BROWSER, TranscodingProfiles: [HLS, { ...HLS, Container: 'mp4', VideoCodec: 'h264,hevc', AudioCodec: 'aac,ac3,eac3' }] }
     const source = await pick(api, (await api.movie('Deep Trench')).Id, profile, { IsPlayback: false, StartTimeTicks: 100000000 })

@@ -56,8 +56,8 @@ pub enum Do {
     /// about `at`. Get as far with it as can be without showing or playing anything, and say nothing of it. After
     /// [[Do.Unready]] it won't come. Only for hosts that said they want to know. With `keep` its start stays on the disk, so
     /// that a later start needs no server. Say [[Event.Laid]] when that is done, or can't be.
-    /// With `hls` the server would have to convert the film: get the list of its pieces, and none of them.
-    Ready { url: str, at: f64, sound: i64, keep: bool = false, hls: bool = false }
+    /// With `hls`, get only the playlist unless the server explicitly permits preloading.
+    Ready { url: str, at: f64, sound: i64, keep: bool = false, hls: bool = false, tag: str = "", size: i64 = 0, container: str = "" }
     Unready
     /// Of all that [[Do.Ready]] kept on the disk, only the starts of these may stay.
     Only { urls: Vec<str> }
@@ -852,7 +852,12 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.how = []
     a.laid.clear()
     a.laying = ""
+    a.laying_at = 0
     a.usual = Usual {}
+    if a.host.overlays && a.host.under && a.host.readies {
+        if !a.ready.is_empty() { a.drop_following() }
+        a.todo.push(.Only { urls: [] })
+    }
     if a.player.open { a.todo.push(.Stop) }
     a.fill_screen(false)
     a.player = Player {}

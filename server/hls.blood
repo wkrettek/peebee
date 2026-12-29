@@ -278,14 +278,17 @@ priv fn master(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.
         size = ",RESOLUTION=${(if r.copy_video { v.width } else { peebee.tracks.shown_width(v) }) * height / v.height / 2 * 2}x${height / 2 * 2}"
     }
     let rate = if r.video_rate > 0 { r.video_rate + peebee.pick.SOUND_RATE } else if i.media.bitrate > 0 { i.media.bitrate } else { 8000000 }
-    let (start, end) = ("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=$rate$size", "\nmain.m3u8?${p.playlist_query()}\n")
+    let (start, end) = ("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=$rate$size", "\nmain.m3u8?${p.playlist_query()}")
+    let listed = "$start$end\n"
+    let preload = if r.copy_audio || r.audio is .None { "&PeebeePreload=1" } else { "" }
     if r.mp4 && find(i, "Video", r.video) is .Some(v) {
         // A player goes by these words to decide whether it can play the stream at all.
         let sound = if r.audio is .Some(n) && find(i, "Audio", n) is .Some(t) { ",${if r.copy_audio { sound_words(t.codec) } else { "mp4a.40.2" }}" } else { "" }
         let range = match v.range { "HDR10" => "PQ", "HLG" => "HLG", _ => "SDR" }
-        return .Later(.Master { plan: p, copied: "$start,VIDEO-RANGE=$range,CODECS=\"${picture_words(v)}$sound\"$end", encoded: "$start$end" })
+        return .Later(.Master { plan: p, copied: "$start,VIDEO-RANGE=$range,CODECS=\"${picture_words(v)}$sound\"$end$preload\n", encoded: listed })
     }
-    .Reply(http.Response.text(200, "$start$end").with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store"))
+    if r.copy_video && !preload.is_empty() { return .Later(.Master { plan: p, copied: "$start$end$preload\n", encoded: listed }) }
+    .Reply(http.Response.text(200, listed).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store"))
 }
 
 /// What a playlist calls a picture that is copied, such as `av01.0.12M.10` for AV1 at level 5.0 with 10 bits.
