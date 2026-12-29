@@ -160,7 +160,14 @@ priv fn moved(w: peebee.Watch, at: i64, length: i64, set: peebee.settings.Settin
 priv fn played_of(l: peebee.lists.List, user: peebee.Id, st: peebee.State) -> Vec<peebee.Id> {
     let out: Vec<peebee.Id> = []
     let seen: Set<peebee.Id> = Set.new()
-    for n in st.inside(l, user) { for id in played_in(st.items[n], user, st) { if seen.insert(id) { out.push(id) } } }
+    for n in st.inside(l, user) {
+        let it = st.items[n]
+        if it.kind.plays() {
+            if seen.insert(it.id) { out.push(it.id) }
+        } else {
+            for id in played_in(it, user, st) { if seen.insert(id) { out.push(id) } }
+        }
+    }
     out
 }
 
@@ -185,11 +192,15 @@ priv fn parts(mut j: peebee.J, all: i64, unwatched: i64) {
 }
 
 priv fn left(i: peebee.Item, user: peebee.Id, st: peebee.State) -> (i64, i64) {
+    if i.kind.plays() { return (1, if st.watch(user, i.id).played { 0 } else { 1 }) }
     let all: i64 = 0
     let unwatched: i64 = 0
-    for id in played_in(i, user, st) {
+    let show = if i.kind == .Series { i.id } else { i.series ?? i.parent }
+    for p in st.watch_order(show) {
+        let e = st.items[p]
+        if !(i.kind == .Series || e.season == .Some(i.id)) || !st.sees(user, e.id) { continue }
         all += 1
-        if !st.watch(user, id).played { unwatched += 1 }
+        if !st.watch(user, e.id).played { unwatched += 1 }
     }
     (all, unwatched)
 }
@@ -312,15 +323,14 @@ priv fn next_up(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pe
     let found: Vec<(peebee.Id, i64)> = []
     let shows: Vec<peebee.Id> = if only is .Some(o) { [o] } else { st.shows_to_check(user) }
     for show in shows {
-        let places = st.watch_order(show).to_vec()
-        st.leave_seen(user, mut places)
+        let places = st.watch_order(show)
         let next = Option<peebee.Id>.None
         // An episode that was begun in a show of which none is finished.
         let begun = Option<(peebee.Id, i64)>.None
         let last: Option<i64> = .None
         for step in 0..places.len() {
             let e = st.items[places[places.len() - 1 - step]]
-            if e.season_number == .Some(0) { continue }
+            if e.season_number == .Some(0) || !st.sees(user, e.id) { continue }
             let w = st.watch(user, e.id)
             if w.played {
                 last = .Some(w.last)

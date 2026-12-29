@@ -622,7 +622,9 @@ pub fn App.take(mut a: App) -> Vec<Do> {
 /// The time, as the server writes it. The host says it before it says anything else.
 pub fn App.at_time(mut a: App, now: str) { a.today = now.clone() }
 
-pub fn App.screen(a: App) -> Screen { a.screens.get(a.screens.len() - 1) ?? .SignIn }
+pub fn App.screen(a: App) -> Screen {
+    if a.screens.is_empty() { .SignIn } else { a.screens[a.screens.len() - 1].clone() }
+}
 
 /// Whether the native client's "Server" box is needed.
 pub fn App.asks_server(a: App) -> bool { a.host.server.is_empty() }
@@ -646,7 +648,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Buffered { end } => if a.player.started { a.player.buffered = end }
         .Decoded { by } => a.player.by = by
         .Laid => a.laid_one()
-        .Read { to, text: words } => if a.player.track is .Some(i) && a.own_words(a.player.tracks[i].index) == .Some(to.clone()) { a.got_cues(words) }
+        .Read { to, text: words } => if a.player.track is .Some(i) && a.player.tracks.get_view(i) is .Some(t) && a.own_words(t.index) == .Some(to.clone()) { a.got_cues(words) }
         .Carried { to, got, size, how } => a.carried(to, got, size, how)
         .Film { id, w, h } => {
             a.player.film = id
@@ -667,7 +669,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Closing => {
             a.closing()
             // There is no time left to wait for an answer.
-            for d in std.mem.take(mut a.turn) { a.todo.push(d.clone()) }
+            a.todo.append_move(std.mem.take(mut a.turn))
         }
         .Copied { id, ok } => a.copied(id, ok)
         .Gathered { id, name, system, screen, driver } => a.gathered(move id, move name, move system, move screen, move driver)
@@ -862,6 +864,25 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.password = PasswordForm {}
     a.me.token = ""
     a.removing = ""
+    if !a.ready.is_empty() {
+        a.ready = ""
+        a.todo.push(.Unready)
+    }
+    a.prepared = .None
+    a.page = ""
+    a.usual = Usual {}
+    a.hover = .None
+    a.going = ui.Id.none()
+    a.scroll_to = .None
+    a.more_genres = 0
+    a.scrolling = false
+    a.folders = []
+    a.asked_first = false
+    a.away = false
+    a.tries = 0
+    a.dozing = false
+    a.stranger = false
+    a.missed = false
     a.people = []
     a.plugins = []
     a.plugin_change = .None
@@ -990,7 +1011,10 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     if w.want is .Ignored | .Playing | .Jumped {
         // The server is there again, and can say what comes after this.
-        if status >= 200 && status <= 299 && std.mem.replace(mut a.player.unsaid, false) { a.player.sought = false }
+        if status >= 200 && status <= 299 {
+            if w.want is .Playing | .Jumped { a.place_heard(w.body) }
+            if std.mem.replace(mut a.player.unsaid, false) { a.player.sought = false }
+        }
         return
     }
     if status != 401 { match w.want {
@@ -1005,7 +1029,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .Stream && a.player.change.is_some() && status != 401 && status != 0 {
         return if fine { a.stage(body) } else { a.staged(false, "server returned HTTP $status") }
     }
-    if fine && w.want is .Stopped | .Playing | .Jumped { a.place_heard(w.body) }
+    if fine && w.want is .Stopped { a.place_heard(w.body) }
     if w.want is .PacksWords { id: item, index } && status != 401 { return a.got_words(item, index, status, body) }
     if w.want is .Settled { id: item } && status != 401 { return a.settled(item, status, body) }
     if w.want is .PlaceTold { id: item, date } && status != 401 { return if fine { a.place_told(item, date) } }
@@ -1014,7 +1038,10 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         if a.carrying == item { a.carrying = "" }
         return
     }
-    if w.want is .PacksHow { id: item } && !fine && status != 401 { a.leave_behind(item) }
+    if w.want is .PacksHow { id: item } && !fine && status != 401 {
+        a.leave_behind(item)
+        return
+    }
     // It plays from this device, and goes on without the server, or starts without it.
     if status == 0 && w.want is .Stream && a.own_file(a.player.item) is .Some(_) { return a.start_alone() }
     // Then the film only starts a little later.
@@ -1134,11 +1161,13 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         return a.sign_in()
     }
     if w.want is .Added { return a.library_added() }
+    let pack_smaller = if w.want is .PacksSmaller { id: item } { item.clone() } else { "" }
+    let pack_how = if w.want is .PacksHow { id: item } { item.clone() } else { "" }
     try {
         let v = std.json.Value.parse(body)?
         match w.want {
             .SignIn => {
-                let user = v.get("User")?
+                let .Some(user) = v.get_view("User") else { fail std.NotFound {} }
                 a.me.token = text(v, "AccessToken")
                 a.me.user = text(user, "Id")
                 a.me.name = text(user, "Name")
@@ -1176,7 +1205,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 a.enter()
             }
             .Views => {
-                let items = v.get("Items")?
+                let .Some(items) = v.get_view("Items") else { fail std.NotFound {} }
                 // An older version saved the sign-in without this.
                 if a.asks_server() && a.me.id.is_empty() && items.at_view(0) is .Some(x) && !text(x, "ServerId").is_empty() {
                     a.me.id = text(x, "ServerId")
@@ -1225,8 +1254,11 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Settled { .. } | .PlaceTold { .. } | .PacksWords { .. } | .Check | .Back | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
     } catch {
-        std.json.Bad { .. } => a.note = "Unexpected server response"
-        std.NotFound { .. } => a.note = "Unexpected server response"
+        std.json.Bad { .. } | std.NotFound { .. } => {
+            if !pack_smaller.is_empty() && a.carrying == pack_smaller { a.carrying = "" }
+            if !pack_how.is_empty() { a.leave_behind(pack_how) }
+            a.note = "Unexpected server response"
+        }
     }
 }
 
@@ -1275,7 +1307,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         a.player.waking = msg is .Drag { .. } || msg is .Volume { done: false, .. }
         return move cmds
     }
-    if a.inline_open() && msg is .Open(_) | .OpenSettings | .MoreLatest | .Search(_) | .StopSearching | .Choices(_) | .Card { .. } {
+    if a.inline_open() && msg is .Open(_) | .OpenSettings | .MoreLatest | .Search(_) | .StopSearching | .Choices(_) | .Only(_) | .SortBy { .. } | .Card { .. } {
         let close = msg is .Card { id, grid, .. } && grid == a.panel.grid && a.screen() is .Page { id: current } && id == current
         a.fold_panel()
         if close { return move cmds }
@@ -1405,7 +1437,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             let told = std.mem.take(mut a.todo)
             a.host.trail = []
             a.leave("")
-            for d in told { a.todo.push(d.clone()) }
+            a.todo.append_move(move told)
             // The connection broke just now. The server hears of it if it is still the same one.
             if !sure { a.knock(.CheckLogout { profile: who.clone() }, who.server, PATIENT) }
         }

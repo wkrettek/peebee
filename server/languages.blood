@@ -218,6 +218,7 @@ pub fn route(a: peebee.Ask) -> Option<peebee.Answer> fails { peebee.Refuse } {
 }
 
 pub fn cultures(mut j: peebee.J) {
+    j.reserve(90000)
     j.open("[")
     for line in LANGUAGES {
         let part = line.split("|")
@@ -226,13 +227,18 @@ pub fn cultures(mut j: peebee.J) {
         j.s("DisplayName", part[3])
         j.s("TwoLetterISOLanguageName", part[2])
         j.s("ThreeLetterISOLanguageName", part[0])
-        j.raw("ThreeLetterISOLanguageNames", std.json.encode<Vec<str>>(if part[1].is_empty() { [part[0].clone()] } else { [part[0].clone(), part[1].clone()] }))
+        j.key("ThreeLetterISOLanguageNames")
+        j.open("[")
+        j.text(part[0])
+        if !part[1].is_empty() { j.text(part[1]) }
+        j.close("]")
         j.close("}")
     }
     j.close("]")
 }
 
 pub fn countries(mut j: peebee.J) {
+    j.reserve(32000)
     j.open("[")
     for line in COUNTRIES {
         let part = line.split("|")

@@ -137,6 +137,26 @@ int peebee_va_load(void) {
         !p_vaCreateContext || !p_vaCreateSurfaces || !p_vaBeginPicture ||
         !p_vaRenderPicture || !p_vaEndPicture || !p_vaSyncSurface ||
         !p_drmGetVersion || !p_drmFreeVersion) {
+        p_drmFreeDevice = NULL; p_drmFreeVersion = NULL; p_drmGetDevice = NULL;
+        p_drmGetNodeTypeFromFd = NULL; p_drmGetRenderDeviceNameFromFd = NULL; p_drmGetVersion = NULL;
+        p_vaGetDisplayDRM = NULL; p_vaAcquireBufferHandle = NULL; p_vaBeginPicture = NULL;
+        p_vaCreateBuffer = NULL; p_vaCreateConfig = NULL; p_vaCreateContext = NULL;
+        p_vaCreateImage = NULL; p_vaCreateSurfaces = NULL; p_vaDeriveImage = NULL;
+        p_vaDestroyBuffer = NULL; p_vaDestroyConfig = NULL; p_vaDestroyContext = NULL;
+        p_vaDestroyImage = NULL; p_vaDestroySurfaces = NULL; p_vaEndPicture = NULL;
+        p_vaErrorStr = NULL; p_vaExportSurfaceHandle = NULL; p_vaGetImage = NULL;
+        p_vaInitialize = NULL; p_vaMapBuffer = NULL;
+#if VA_CHECK_VERSION(1, 21, 0)
+        p_vaMapBuffer2 = NULL;
+#endif
+        p_vaMaxNumImageFormats = NULL; p_vaMaxNumProfiles = NULL; p_vaPutImage = NULL;
+        p_vaQueryConfigProfiles = NULL; p_vaQueryImageFormats = NULL; p_vaQuerySurfaceAttributes = NULL;
+        p_vaQueryVendorString = NULL; p_vaReleaseBufferHandle = NULL; p_vaRenderPicture = NULL;
+        p_vaSetDriverName = NULL; p_vaSetErrorCallback = NULL; p_vaSetInfoCallback = NULL;
+        p_vaSyncSurface = NULL; p_vaTerminate = NULL; p_vaUnmapBuffer = NULL;
+        dlclose(h_drm);
+        dlclose(h_vadrm);
+        dlclose(h_va);
         load_state = -1;
         return 0;
     }

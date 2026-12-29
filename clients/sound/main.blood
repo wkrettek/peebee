@@ -23,12 +23,15 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
             let sound = fork { play(ear, hear.borrow()) }
             let given: i64 = 0
             let steered = began
+            let next: u64 = 0
             loop {
                 let now = std.sys.Clock.now().to_i64()
                 let changed = false
                 let over = false
-                while !left.is_empty() && now - began >= left[0].0 * 1000000 {
-                    let (_, what, to) = left.remove(0) ?? break
+                while next < left.len() && now - began >= left[next].0 * 1000000 {
+                    let what = left[next].1.clone()
+                    let to = left[next].2
+                    next += 1
                     std.sync.Shared.with_mutex(ear) { mut e =>
                         let l = Line { at: e.line.film(now), since: now, speed: e.line.speed }
                         if what.starts_with("at=") {

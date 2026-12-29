@@ -7,6 +7,7 @@
 namespace peebee.fragment
 
 /// A number to write: where, how many bytes, and what.
+@derive(Copy)
 priv struct Change { at: u64, width: u64, value: u64 }
 
 /// Changes the piece at `path`. False if it isn't as expected, and then nothing is changed.
@@ -49,16 +50,18 @@ priv fn changes(b: [u8]) -> Option<Vec<Change>> {
         let .Some(edts) = peebee.header.inside(b, trak, "edts") else { continue }
         let list = peebee.header.inside(b, edts, "elst")?
         let tkhd = peebee.header.inside(b, trak, "tkhd")?
-        let long = peebee.header.number(b, list.from, 1)? == 1
+        let lb = b[list.from..list.to]
+        let tb = b[tkhd.from..tkhd.to]
+        let long = peebee.header.number(lb, 0, 1)? == 1
         let width: u64 = if long { 8 } else { 4 }
         // One edit, from a place in the track.
-        if peebee.header.number(b, list.from + 4, 4)? != 1 { return .None }
-        let place = list.from + 8 + width
-        let skipped = peebee.header.number(b, place, width)?
+        if peebee.header.number(lb, 4, 4)? != 1 { return .None }
+        let offset = 8 + width
+        let skipped = peebee.header.number(lb, offset, width)?
         if skipped > 0x7fff_ffff { return .None }
-        let id = peebee.header.number(b, tkhd.from + (if peebee.header.number(b, tkhd.from, 1)? == 1 { 20 } else { 12 }), 4)?
+        let id = peebee.header.number(tb, if peebee.header.number(tb, 0, 1)? == 1 { 20 } else { 12 }, 4)?
         back.insert(id, skipped)
-        out.push(Change { at: place, width, value: 0 })
+        if skipped > 0 { out.push(Change { at: list.from + offset, width, value: 0 }) }
     }
     at = moof.from
     while at < moof.to {
@@ -67,12 +70,14 @@ priv fn changes(b: [u8]) -> Option<Vec<Change>> {
         if traf.name != named("traf") { continue }
         let tfhd = peebee.header.inside(b, traf, "tfhd")?
         let tfdt = peebee.header.inside(b, traf, "tfdt")?
-        let skipped = back.get_cloned(peebee.header.number(b, tfhd.from + 4, 4)?) ?? 0
-        let width: u64 = if peebee.header.number(b, tfdt.from, 1)? == 1 { 8 } else { 4 }
-        let time = peebee.header.number(b, tfdt.from + 4, width)?
+        let hb = b[tfhd.from..tfhd.to]
+        let db = b[tfdt.from..tfdt.to]
+        let skipped = back.get_cloned(peebee.header.number(hb, 4, 4)?) ?? 0
+        let width: u64 = if peebee.header.number(db, 0, 1)? == 1 { 8 } else { 4 }
+        let time = peebee.header.number(db, 4, width)?
         // Every stream begins a second in, so there is room.
         if time < skipped { return .None }
-        out.push(Change { at: tfdt.from + 4, width, value: time - skipped })
+        if skipped > 0 { out.push(Change { at: tfdt.from + 4, width, value: time - skipped }) }
     }
     .Some(out)
 }

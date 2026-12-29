@@ -229,6 +229,7 @@ struct Previews {
     coming: Option<u64> = .None
 }
 
+@derive(Copy, Eq)
 struct Sheet { number: u64, picture: u32 }
 /// How many sheets are kept: the one that is shown and the next.
 const SHEETS: u64 = 2
@@ -485,7 +486,8 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     }
     a.player.bitrate = number(s, "Bitrate")
     a.player.session = text(v, "PlaySessionId")
-    if number(s, "RunTimeTicks") > 0 { a.player.length = number(s, "RunTimeTicks").to_f64() / 10000000.0 }
+    let run = time_in(s, "RunTimeTicks")
+    if run > 0 { a.player.length = run.to_f64() / 10000000.0 }
     let stream = text(s, "TranscodingUrl")
     let burn = (a.player.drawn ?? -1) >= 0
     a.player.direct = small || !a.player.converted && (!burn || stream.is_empty()) && truth(s, "SupportsDirectPlay")
@@ -553,7 +555,7 @@ fn App.tracks_here(a: App, source: view std.json.Value) -> Vec<Track> {
     let first: Vec<Track> = []
     let others: Vec<Track> = []
     for t in tracks_in(source) { if t.url.is_empty() && alone { continue } else if t.index == usual { first.push(t.clone()) } else { others.push(t.clone()) } }
-    for t in others { first.push(t.clone()) }
+    first.append_move(move others)
     first
 }
 /// The subtitle to start with: what was chosen for the show, by name and then by language, or else what the settings say,
@@ -1277,7 +1279,7 @@ fn App.apply_subtitle(mut a: App, which: Option<u64>) {
     a.player.line = ""
     a.player.alert = -1.0
     a.player.awake = a.player.at + STAY
-    let (language, name) = if a.player.track is .Some(i) { (likes_of(a.player.tracks[i]), a.player.tracks[i].name.clone()) } else { ("off", "") }
+    let (language, name) = if a.player.track is .Some(i) && a.player.tracks.get_view(i) is .Some(t) { (likes_of(t), t.name.clone()) } else { ("off", "") }
     let chosen = a.show_tracks(a.player.item)
     if chosen.show.is_empty() { a.likes.subtitles = language } else { a.keep_show(ShowTracks { subtitles: language, subtitles_name: name, ..chosen }) }
     a.keep_likes()
@@ -1286,7 +1288,7 @@ fn App.apply_subtitle(mut a: App, which: Option<u64>) {
 }
 
 /// The picture subtitle that is on, or -1.
-fn App.picture(a: App) -> i64 { if a.player.track is .Some(i) && a.player.tracks[i].url.is_empty() { a.player.tracks[i].index } else { -1 } }
+fn App.picture(a: App) -> i64 { if a.player.track is .Some(i) && a.player.tracks.get_view(i) is .Some(t) && t.url.is_empty() { t.index } else { -1 } }
 
 /// Where the words of a subtitle are, or empty if it has none.
 fn words_of(t: view std.json.Value) -> str {
@@ -1295,11 +1297,11 @@ fn words_of(t: view std.json.Value) -> str {
 
 /// Asks for the words of the subtitle that is on.
 fn App.fetch_cues(mut a: App) {
-    let url = if a.player.track is .Some(i) { a.player.tracks[i].url.clone() } else { "" }
+    let url = if a.player.track is .Some(i) && a.player.tracks.get_view(i) is .Some(t) { t.url.clone() } else { "" }
     a.waiting.retain({ w => !(w.want is .Cues) })
     a.held.retain({ w => !(w.want is .Cues) })
     a.failed.retain({ w => !(w.want is .Cues) })
-    if a.player.track is .Some(i) && a.own_words(a.player.tracks[i].index) is .Some(to) { return a.todo.push(.Read { to }) }
+    if a.player.track is .Some(i) && a.player.tracks.get_view(i) is .Some(t) && a.own_words(t.index) is .Some(to) { return a.todo.push(.Read { to }) }
     if !url.is_empty() { a.ask(.Cues, "GET", url, "") }
 }
 
@@ -1329,7 +1331,7 @@ fn App.show_line(mut a: App) {
         } else if c.from > a.player.at && (next < 0.0 || c.from < next) { next = c.from }
     }
     a.player.upper = upper.len()
-    for word in lines { upper.push(word.clone()) }
+    upper.append_move(move lines)
     a.player.line = std.text.join(upper, "\n")
     if !a.player.going || a.player.waiting { a.player.alert = -1.0; return }
     if next >= 0.0 && next != a.player.alert {
@@ -1346,14 +1348,17 @@ pub fn read_vtt(body: str) -> Vec<Cue> {
     let words = ""
     let inside = false
     let top = false
-    for raw in "$body\n\n".split("\n") {
+    for raw in body.split("\n") {
         let l = raw.trim()
         if l.is_empty() {
-            if inside && !words.is_empty() { out.push(Cue { from, to, words: words.clone(), top }) }
+            if inside && !words.is_empty() { out.push(Cue { from, to, words: std.mem.take(mut words), top }) }
             inside = false
         } else if inside {
             let more = plain(l)
-            if !more.is_empty() && !is_drawing(more) { words = if words.is_empty() { more } else { "$words\n$more" } }
+            if !more.is_empty() && !is_drawing(more) {
+                if !words.is_empty() { words.push("\n") }
+                words.push(more)
+            }
         } else {
             let sides = l.split("-->")
             if sides.len() != 2 { continue }
@@ -1371,10 +1376,11 @@ pub fn read_vtt(body: str) -> Vec<Cue> {
             }
             from = begin
             to = end
-            words = ""
+            words.clear()
             inside = true
         }
     }
+    if inside && !words.is_empty() { out.push(Cue { from, to, words, top }) }
     out
 }
 
@@ -1408,14 +1414,21 @@ fn vtt_time(s: str) -> Option<f64> {
 
 /// A line without its tags, such as `<i>`, and with its entities as the letters they mean.
 fn plain(l: str) -> str {
-    let out = ""
-    let parts = l.split("<")
-    for i in 0..parts.len() {
-        let bits = parts[i].split(">")
-        // A "<" that nothing closes is just a character.
-        out = if i == 0 { parts[i].clone() } else if bits.len() < 2 { "$out<${parts[i]}" } else { "$out${parts[i][bits[0].len() + 1..parts[i].len()]}" }
+    let out = if !l.contains("<") { l.clone() } else {
+        let buf = ""
+        let parts = l.split("<")
+        for i in 0..parts.len() {
+            if i == 0 { buf.push(parts[i]) }
+            else if (try parts[i].find(">")) is .Ok(end) { buf.push(parts[i][end + 1..parts[i].len()]) }
+            else {
+                buf.push("<")
+                buf.push(parts[i])
+            }
+        }
+        buf
     }
-    out.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&lrm;", "").replace("&rlm;", "").replace("&amp;", "&").trim()
+    if out.contains("&") { out = out.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&lrm;", "").replace("&rlm;", "").replace("&amp;", "&") }
+    out.trim()
 }
 
 // --- what it looks like -------------------------------------------------------------------------
@@ -1593,6 +1606,7 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
     }
 }
 
+@derive(Copy)
 pub struct SubtitleImage { pub ready: bool = false, pub id: u32 = 0, pub rect: ui.Rect = ui.Rect.zero() }
 
 /// Keep the transcript accessible while the host draws the original track.

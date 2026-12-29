@@ -138,6 +138,22 @@ fn slide(e: ui.InputEvent, row: Carousel) -> ui.Reply<Msg> {
     }
 }
 
+/// How many lines precede "all" on Home, without building the ID grid for every item.
+fn App.home_before(a: App) -> u64 {
+    if !a.search.value.trim().is_empty() { return 0 }
+    let before: u64 = 0
+    let all = a.going_on()
+    if all.len() > a.wide { before += 1 }
+    if !all.is_empty() { before += 2 }
+    if a.shelf("latest") is .Some(s) {
+        if s.items.len() > a.across { before += 1 }
+        let shown = std.num.min(s.items.len(), if a.more_latest { std.u64.MAX } else { a.across })
+        if shown > 0 { before += (shown - 1) / a.across + 1 }
+    }
+    if a.shelf("all") is .Some(s) && !s.items.is_empty() { before += 1 }
+    before
+}
+
 /// The lines of controls in home's list, and how many come before those of everything.
 fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
     let out: Vec<Vec<ui.Id>> = []
@@ -417,7 +433,8 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                         shown_button(mut v, "more-latest", "$label recent", label, false, "", .MoreLatest)
                     }
                 }
-                cards(a, "cards", first(s.items, if a.more_latest { s.items.len() } else { one_row }), 0, std.u64.MAX, 0, t, mut v)
+                let shown = std.num.min(if a.more_latest { s.items.len() } else { one_row }, s.items.len())
+                cards(a, "cards", s.items.view_of()[0..shown], 0, std.u64.MAX, 0, t, mut v)
             }
         }
         let .Some(s) = a.shelf("all") else { return }
@@ -427,14 +444,10 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             heading(mut v, "title", "Everything")
             choices(a, EVERYTHING, t, mut v)
             if s.items.is_empty() { quiet(mut v, "none", "No matches", t) }
-            else {
-                let before = if a.in_list { a.home_lines().1 } else { 0 }
-                cards(a, "films", s.items, a.from, a.upto, before, t, mut v)
-            }
+            else { cards(a, "films", s.items, a.from, a.upto, a.home_before(), t, mut v) }
         }
     } }
 }
-fn first(items: Vec<Item>, n: u64) -> Vec<Item> { items[0..std.num.min(n, items.len())].to_vec() }
 
 /// What people come for: a large picture that goes on playing when it is pressed, with a bar for how far it is.
 /// The name below opens the page.

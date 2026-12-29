@@ -22,9 +22,11 @@ fn has_room(to: str, more: u64, spare: u64) -> bool needs { Drive } {
         let folder = std.ffi.CStr.from_str(std.path.parent(to) ?? "/") catch { std.Malformed { .. } => return true }
         let _ = Drive.space(folder, mut s) catch { std.os.Errno { .. } => return true }
     }
+    let unit = if s.unit > 0 { s.unit } else { s.size }
+    if unit == 0 { return true }
     // Darwin uses 32-bit block counts. f_bavail starts at byte 24.
     let available = if std.os.target() is .MacOs { s.unused & 0xffff_ffff } else { s.free }
-    available * s.unit >= more + spare
+    available.saturating_mul(unit) >= more.saturating_add(spare)
 }
 
 /// Of a film in pieces, `size` is how many there are, and `parts` how many of them are in the first `sure` bytes.
@@ -107,7 +109,9 @@ fn go_on_from(to: str, sure: u64) -> Option<u64> needs { std.sys.Fs } {
 /// Fetches all of the film of `o` into `o.to`, however often the line breaks, until it is here, or isn't wanted any more.
 fn take_along(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>, spare: u64) needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Clock, Drive } {
     if long_of(o.to) > 0 { return say_along(line, ring, o, .Here { size: long_of(o.to) }) }
-    std.sys.Fs.make_dir_all(std.path.parent(o.to) ?? return) ?? return say_along(line, ring, o, .Full)
+    if (try std.path.parent(o.to)) is .Ok(dir) && !dir.is_empty() {
+        std.sys.Fs.make_dir_all(dir) ?? return say_along(line, ring, o, .Full)
+    }
     let known = read_taken(o.to)
     let got: u64 = 0
     if known is .Some(t) { if go_on_from(o.to, t.sure) is .Some(n) { got = n } else { known = .None } }
@@ -163,12 +167,18 @@ fn take_along(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.o
 /// It is whole, and gets its name.
 fn finish(to: str) -> bool needs { std.sys.Fs } {
     if (try std.sys.Fs.rename("$to.part", to)).is_err() { return false }
+    std.sys.Fs.remove("$to.about") ?? ()
+    std.sys.Fs.remove("$to.about.new") ?? ()
     std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(to) ?? ".")) ?? ()
     true
 }
 
 /// Block `o.block` of a film that lies here whole, at the path `o.url`.
 fn put_own(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd) needs { std.sys.Fs, std.sys.Net, peebee.film.JointMemory } {
+    if !wants(line, o) {
+        say_done(line, ring, o, false)
+        return
+    }
     let (size, from) = (long_of(o.url), o.block * peebee.film.BLOCK)
     let bytes = if from < size { bytes_at(o.url, from, std.num.min(size - from, peebee.film.BLOCK)) } else { Option<Vec<u8>>.None }
     std.sync.Shared.with_mutex(line) { mut l => if l.film == o.film {
@@ -205,7 +215,9 @@ const PIECE_MAX: u64 = 268_435_456
 /// player reads like any other. `o.url` leads to the list. After a break it goes on with the first piece that isn't there.
 fn take_parts(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>, spare: u64) needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Clock, Drive } {
     if long_of(o.to) > 0 { return say_along(line, ring, o, .Here { size: long_of(o.to) }) }
-    std.sys.Fs.make_dir_all(std.path.parent(o.to) ?? return) ?? return say_along(line, ring, o, .Full)
+    if (try std.path.parent(o.to)) is .Ok(dir) && !dir.is_empty() {
+        std.sys.Fs.make_dir_all(dir) ?? return say_along(line, ring, o, .Full)
+    }
     read_lists(o, line, ring, nudges)
     let (pieces, ended) = std.sync.Shared.with_mutex(line, { mut l => (std.mem.take(mut l.pieces), if l.film == o.film { l.ended } else { Option<(u64, End)>.None }) })
     if ended is .Some((_, .Refused { status })) { return say_along(line, ring, o, .Refused { status }) }

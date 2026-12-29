@@ -48,8 +48,8 @@ fn Rate.next(mut r: Rate, most: i64, have: i64, now: u64) -> i64 {
         while r.now.to_f64() > last / 2.0 && r.now / 2 >= LEAST_RATE { r.now /= 2 }
         r.since = now
         r.rose = false
-    } else if have >= PLENTY && r.now * 2 <= most && now - r.since >= r.calm && usual / 2.0 >= (r.now * 2).to_f64() {
-        while r.now * 2 <= most && usual / 2.0 >= (r.now * 2).to_f64() { r.now *= 2 }
+    } else if have >= PLENTY && r.now <= most / 2 && now - r.since >= r.calm && usual / 4.0 >= r.now.to_f64() {
+        while r.now <= most / 2 && usual / 4.0 >= r.now.to_f64() { r.now *= 2 }
         r.since = now
         r.rose = true
     }

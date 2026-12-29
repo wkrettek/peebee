@@ -129,7 +129,7 @@ priv fn log(data: str) needs { std.sys.Fs, std.sys.Stdio } {
     let said: Map<str, (i64, str)> = Map.new()
     let waits: Vec<str> = []
     for l in peebee.log.lines(data) {
-        if l.len() < 22 || !l.starts_with("[") { continue }
+        if l.len() < 22 || !l.starts_with("[") || l.byte(20) != ']' || l.byte(21) != ' ' || !std.bytes.of_str(l)[1..20].all({ b => b < 128 }) { continue }
         let when = l[1..20]
         let what = l[22..].strip_prefix("peebee: ") ?? continue
         if waited(what) is .Some(it) {

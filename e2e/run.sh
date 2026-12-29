@@ -90,14 +90,14 @@ case "$what" in
   play) TARGET=peebee node fuzz/play.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
   sound) run sound.test.mjs ;;
-  player) TARGET=peebee CLIENT=native run player.test.mjs ;;
+  player) E2E_FIXTURES=0 TARGET=peebee CLIENT=native run player.test.mjs ;;
   move) TARGET=jellyfin node move.mjs ;;
   swap) TARGET=jellyfin CLIENT=web node swap.mjs ;;
   leave) TARGET=jellyfin node leave.mjs "$@" ;;
   side) TARGET=jellyfin node side.mjs ;;
   peebee) TARGET=peebee run server.test.mjs ;;
   wide) TARGET=peebee CLIENT=native run wide.test.mjs ;;
-  source) run source.test.mjs ;;
+  source) E2E_FIXTURES=0 run source.test.mjs ;;
   chip) TARGET=peebee CLIENT=native run chip.test.mjs ;;
   jellyfin)
     case "${1:-}" in --*) exec node jellyfin.mjs "$1" ;; esac

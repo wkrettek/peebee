@@ -13,7 +13,7 @@ fn read_ass(body: str) -> Vec<Cue> {
             legacy = line == "[V4 Styles]"
             alignment = if legacy { 12 } else { 18 }
         } else if (try line.strip_prefix("PlayResY:")) is .Ok(y) {
-            height = std.num.parse_f64(y.trim()) ?? height
+            if (try std.num.parse_f64(y.trim())) is .Ok(h) && h > 0.0 { height = h }
         } else if (try line.strip_prefix("Format:")) is .Ok(format) {
             let keys = format.split(",")
             for i in 0..keys.len() { if keys[i].trim() == "Alignment" { alignment = i } }
@@ -43,8 +43,10 @@ fn ass_words(text: str, upper: bool, height: f64) -> (str, bool) {
     let position: Option<f64> = .None
     let drawing = false
     let words = ""
-    for part in text.split("{") {
-        if (try part.find("}")) is .Ok(end) {
+    let parts = text.split("{")
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if i > 0 && (try part.find("}")) is .Ok(end) {
             for tag in part[..end].clone().split("\\") {
                 if (try tag.strip_prefix("an")) is .Ok(n) { top = above(n, false) }
                 else if (try tag.strip_prefix("a")) is .Ok(n) && (try std.num.parse_f64(n)).is_ok() { top = above(n, true) }

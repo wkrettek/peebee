@@ -154,10 +154,17 @@ pub fn ask(crews: std.sync.Shared<std.sync.Mutex<Crews>>, queues: Vec<std.sync.C
     std.sync.Shared.with_mutex(crews) { mut c =>
         let .Some(more) = c.take(slot, may_refuse, now) else { return false }
         // Sent before the lock is let go, or the last helper could leave without having seen it.
-        let _ = queues[slot].send(move order)
+        if (move queues[slot].send(move order)).is_err() {
+            c.all[slot].orders -= 1
+            if more { c.all[slot].helpers -= 1 }
+            return false
+        }
         if more {
             peebee.started(errands)
-            let _ = calls.send(slot)
+            if (calls.send(slot)).is_err() {
+                c.all[slot].helpers -= 1
+                let _ = std.sync.Shared.with(errands, { n => n.fetch_sub(1, .AcqRel) })
+            }
         }
         true
     }

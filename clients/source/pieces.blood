@@ -143,6 +143,10 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
     let o = move first
     let from = begins(stretch) * peebee.film.BLOCK
     if o.block < begins(stretch) {
+        if !wants(line, o) {
+            say_done(line, ring, o, false)
+            return .None
+        }
         fill(o, 0, from)
         say_done(line, ring, o, true)
         return .None
@@ -156,12 +160,20 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
     let (n, skip) = (start, at - from)
     let count: u64 = 0
     std.sync.Shared.with_mutex(line) { mut l =>
-        count = l.pieces.len()
-        for m in l.marks { if m.byte >= from && m.byte <= at && at - m.byte <= skip { n = m.piece; skip = at - m.byte } }
-        for m in l.marks { if m.piece == start + 1 && m.byte >= from && m.byte == at + lead(o, from) { n = m.piece; skip = 0; got = m.byte - at } }
-        if l.over is .Some((a, b)) && o.block >= a && o.block < b { count = 0 }
+        if l.film == o.film {
+            count = l.pieces.len()
+            for m in l.marks { if m.byte >= from && m.byte <= at && at - m.byte <= skip { n = m.piece; skip = at - m.byte } }
+            for m in l.marks { if m.piece == start + 1 && m.byte >= from && m.byte == at + lead(o, from) { n = m.piece; skip = 0; got = m.byte - at } }
+            if l.over is .Some((a, b)) && o.block >= a && o.block < b { count = 0 }
+        }
     }
-    if got > 0 { fill(o, 0, from) }
+    if got > 0 {
+        if !wants(line, o) {
+            say_done(line, ring, o, false)
+            return .None
+        }
+        fill(o, 0, from)
+    }
     loop {
         if !wants(line, o) || n >= count && got == 0 {
             if n >= count { ends(line, o, stretch) }
@@ -177,15 +189,21 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
         is_busy(line, .Some((o.film, o.turn)))
         let url = ""
         std.sync.Shared.with_mutex(line) { mut l =>
-            url = l.pieces[n].url.clone()
-            let byte = o.block * peebee.film.BLOCK + got
-            if skip == 0 && l.film == o.film && !l.marks.any({ m => m.byte == byte }) {
-                let rate = if url.contains("&Follows=1") { l.rate.next(most_of(url), l.pieces[n].at_us - l.watched, std.sys.Clock.now()) } else { 0 }
-                let before = l.marks.find_index({ m => m.piece + 1 == n && m.byte >= from && m.byte < byte })
-                l.marks.push(Mark { piece: n, byte, rate, joined: before is .Some(b) && l.marks[b].rate != rate })
+            if l.film == o.film && n < l.pieces.len() {
+                url = l.pieces[n].url.clone()
+                let byte = o.block * peebee.film.BLOCK + got
+                if skip == 0 && !l.marks.any({ m => m.byte == byte }) {
+                    let rate = if url.contains("&Follows=1") { l.rate.next(most_of(url), l.pieces[n].at_us - l.watched, std.sys.Clock.now()) } else { 0 }
+                    let before = l.marks.find_index({ m => m.piece + 1 == n && m.byte >= from && m.byte < byte })
+                    l.marks.push(Mark { piece: n, byte, rate, joined: before is .Some(b) && l.marks[b].rate != rate })
+                }
+                // Asked for again, a piece has to be the same.
+                if l.marks.find_index({ m => m.byte + skip == byte }) is .Some(i) && l.marks[i].rate > 0 { url = with_rate(url, l.marks[i].rate, l.marks[i].joined) }
             }
-            // Asked for again, a piece has to be the same.
-            if l.marks.find_index({ m => m.byte + skip == byte }) is .Some(i) && l.marks[i].rate > 0 { url = with_rate(url, l.marks[i].rate, l.marks[i].joined) }
+        }
+        if url.is_empty() {
+            say_done(line, ring, o, false)
+            return .None
         }
         let whole = false
         // Whether this block lies behind the end of the piece.
@@ -230,7 +248,8 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
                         waited = true
                         came(line, o, so_far, then - begun)
                     }
-                    if next.film != o.film || next.block != o.block + 1 { return .Some(next) }
+                    let same_stretch = next.from is .Pieces { stretch: s, .. } && s == stretch
+                    if next.film != o.film || next.block != o.block + 1 || !same_stretch { return .Some(next) }
                     o = next
                     is_busy(line, .Some((o.film, o.turn)))
                 }
@@ -245,7 +264,8 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
                 say_done(line, ring, o, true)
                 is_busy(line, .None)
                 let next = (try orders.recv()).ok() ?? return .None
-                if next.film != o.film || next.block != o.block + 1 { return .Some(next) }
+                let same_stretch = next.from is .Pieces { stretch: s, .. } && s == stretch
+                if next.film != o.film || next.block != o.block + 1 || !same_stretch { return .Some(next) }
                 o = next
             }
             got = lead(o, from)
