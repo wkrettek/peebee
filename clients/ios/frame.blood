@@ -15,6 +15,7 @@ priv const MOST_TYPED: u32 = 4096
 priv const GRAB_ROW: u32 = 257
 priv const DRAG_ROW: u32 = 258
 priv const RELEASE_ROW: u32 = 259
+priv const REDRAW: u32 = 260
 
 @export("blood_ios_open")
 pub fn open(data: [u8]) -> u64 {
@@ -41,13 +42,11 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         let before = s.surface.window.eph.scroll_clock
         let route = kind
         let sideways = false
-        // Metal retries a missed frame as a resize at the same size.
-        if kind == ui.engine.EV_RESIZE {
-            let size = s.surface.window.vp()
-            if a.to_f32() == size.w * 16.0 && b.to_f32() == size.h * 16.0 {
-                route = ui.engine.EV_TICK
-                s.surface.window.invalidate()
-            } else { s.app.pan = .None }
+        if kind == ui.engine.EV_RESIZE { s.app.pan = .None }
+        // A Metal retry keeps the current gesture. Resuming can resize to the same dimensions.
+        if kind == REDRAW {
+            route = ui.engine.EV_TICK
+            s.surface.window.invalidate()
         }
         if s.app.settle_row(now_ns, reduced) { s.surface.window.invalidate() }
         if kind == GRAB_ROW || kind == ui.engine.EV_DOWN {
@@ -70,6 +69,9 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
             typed(mut s, text, now_ns)
         } else if kind != ui.engine.EV_PREEDIT {
             ui.ios.route_with(mut s.surface.window, mut s.app, ui.engine.HostEvent { kind: route, mods, a, b, t_ns: now_ns }, peebee.app.draw, peebee.app.on)
+        }
+        if route == ui.engine.EV_UP || route == ui.engine.EV_BLUR || route == ui.engine.EV_RESIZE || route == ui.engine.EV_SCROLL {
+            s.app.end_touch()
         }
         s.surface.step_hidden_with(s.app, handle, peebee.app.draw)
         if s.app.follow(mut s.surface.window) {

@@ -1371,6 +1371,12 @@ fn App.come_back(mut a: App) {
     if a.inline_open() && a.in_list { a.aim = was.focus }
 }
 
+/// A finger can leave the player without activating a control.
+pub fn App.end_touch(mut a: App) {
+    a.player.touch = false
+    a.player.waking = false
+}
+
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Coast { return move cmds }
     // Full screen can change between drawing the Escape binding and receiving the key.
@@ -1383,7 +1389,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         a.stop_playing()
     }
     // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
-    let touch = if msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Qualities | .Quality(_) | .Mute | .Volume { .. } | .Faster(_) | .Speeds | .FullScreen | .NextEpisode | .NativePlayer | .Back {
+    let touch = if msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Qualities | .Quality(_) | .Mute | .Volume { .. } | .Faster(_) | .Speeds | .FullScreen | .NextEpisode | .NativePlayer | .WriteReport | .Back {
         std.mem.take(mut a.player.touch)
     } else { false }
     if a.player.waking && (touch || msg is .Drag { .. } | .Slide { .. } | .Undrag | .Volume { .. }) {
