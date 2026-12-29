@@ -339,7 +339,7 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
                 if a.host.chips { out.push([list.child("decoding").child("open")]) }
                 out.push([list.child("out").child("open")])
                 if a.me.admin { for key in ["people", "add", "plugins"] { out.push([list.child(key).child("open")]) } }
-                for key in ["quality", "audio", "subtitles", "caption-size", "skip"] { out.push([list.child(key).child("open")]) }
+                for key in ["quality", "audio", "subtitles", "caption-size", "skip", "next-card"] { out.push([list.child(key).child("open")]) }
                 out.push([list.child("pref-autoplay").child("action")])
             }
         }

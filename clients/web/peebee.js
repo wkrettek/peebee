@@ -96,11 +96,9 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) unseen = setTimeout(tune, 60000)
   else if (tuned && !socket) tune()
 })
-// The next episode also starts in a background tab. Other timers can wait.
-const WAKE_NEXT = 2
 const wakes = []
 function wakeUp() {
-  wakes.forEach((wake, id) => { if (wake?.due && (!document.hidden || id === WAKE_NEXT)) { wakes[id] = null; hear({ Awake: { id } }) } })
+  wakes.forEach((wake, id) => { if (wake?.due && !document.hidden) { wakes[id] = null; hear({ Awake: { id } }) } })
 }
 document.addEventListener('visibilitychange', wakeUp)
 const jobs = {
@@ -182,6 +180,11 @@ function playerMark(slot) {
   icon.setAttribute('class', 'player-mark')
   if (slot > dimMark) icon.setAttribute('opacity', '0.45')
   const number = slot - (slot > dimMark ? dimMark : mark)
+  if (number > 20 && number <= 40) {
+    const ring = drawn(48, `<circle cx="24" cy="24" r="22" fill="none" stroke="#e9a54e" stroke-width="3" pathLength="20" stroke-dasharray="${number - 20} 20" transform="rotate(-90 24 24)"/>`)
+    pictures.set(slot, Object.assign(new Image(), { src: ring, className: 'sign' }))
+    return
+  }
   for (const [width, ...points] of take('app_mark', number) ?? []) {
     const line = svg('polyline')
     if (number === 1 || number === 2) line.setAttribute('stroke', 'black') // Play and pause

@@ -88,30 +88,115 @@ fn App.preferences(mut a: App, source: view std.json.Value) -> bool {
 
 fn App.play_next(mut a: App) {
     if !a.player.next.is_empty() && a.item(a.player.next) is .Some(i) { a.play_on(i) }
-    else if a.player.countdown > 0 { a.stop_playing() }
 }
 
-fn App.count_down(mut a: App) {
-    if a.player.countdown == 0 { return }
-    if a.player.countdown == 1 { return a.play_next() }
-    a.player.countdown -= 1
-    a.todo.push(.Wake { id: WAKE_NEXT, after: 1000 })
+fn App.autoplay_next(a: App) -> bool {
+    a.likes.autoplay && a.player.auto && !a.player.next.is_empty()
 }
 
-fn up_next(a: App, mut v: ui.View<Msg>) {
+fn App.up_next_seconds(a: App) -> u64 {
     let p = a.player
-    v.key(.Escape, ui.Mods {}, .Back)
-    v.key(.Space, ui.Mods {}, .NextEpisode)
-    v.col("up-next", ui.Box { h: .Fill, gap: 16.0, align: .Center, justify: .Center, pad: ui.Insets.all(SIDE), style: v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM)) }) }) { mut v =>
-        heading(mut v, "title", "Up Next")
-        if a.item(p.next) is .Some(i) {
-            let title = if i.spot.is_empty() { i.title.clone() } else { i.spot.clone() }
-            lines(mut v, "episode", title, ui.Font.aligned(18.0, ui.FACE_MEDIUM, .Center), a.player_room(v.width()))
+    let left = p.length - p.at
+    if left <= 0.0 || left > 20.0 || !p.started || p.failed || p.song || p.hide_next || !a.autoplay_next() { return 0 }
+    if !a.queue.is_empty() || a.part_after(p.item).is_some() { return 0 }
+    left.ceil().to_u64()
+}
+
+fn App.choose_next(mut a: App, play: bool) {
+    if a.up_next_seconds() == 0 { return }
+    if !play { a.player.hide_next = true; return }
+    if a.item(a.player.next) is .Some(i) {
+        a.player.at = a.player.length
+        a.play_on(i)
+    }
+}
+
+fn Item.next_info(i: Item) -> (str, str, str) {
+    let (place, title) = if (try i.spot.find(" · ")) is .Ok(n) {
+        (i.spot[..n].clone(), i.spot[n + " · ".len()..i.spot.len()].clone())
+    } else { (i.spot.clone(), i.title.clone()) }
+    let info: Vec<str> = [i.series.clone(), place.clone()]
+    if i.ticks > 0 { info.push(length(i.ticks)) }
+    info.retain { s => !s.is_empty() }
+    (title, place, std.text.join(info, " · "))
+}
+
+/// AVKit covers the app's own player.
+fn App.send_up_next(mut a: App) {
+    let seconds = a.up_next_seconds()
+    if seconds == a.player.shown_next { return }
+    a.player.shown_next = seconds
+    let (title, place, details) = if seconds > 0 && a.item(a.player.next) is .Some(i) { i.next_info() } else { ("", "", "") }
+    a.todo.push(.UpNext { seconds, style: a.likes.next_card.clone(), title, place, details })
+}
+
+fn up_next(a: App, top: f32, controls: f32, mut v: ui.View<Msg>) {
+    let p = a.player
+    let seconds = a.up_next_seconds()
+    let opacity = v.spring("up-next", if seconds > 0 { 1.0 } else { 0.0 }, ui.motion.SWIFT)
+    if seconds == 0 || opacity <= 0.0 || p.choosing != .Nothing || p.offering() || p.looked_at().is_some() { return }
+    let .Some(i) = a.item(p.next) else { return }
+    let edge = std.num.max(12.0, a.player_inset(v.width()))
+    // Keep both targets still while the controls appear under the pointer.
+    let bottom = controls
+    if p.track.is_some() {
+        bottom += 2.0 * p.caption_height(v.width(), v.height(), v.height() < SHORT_PLAYER)
+        if p.video_aspect > 0.0 && v.height() > v.width() {
+            bottom = std.num.max(bottom, (v.height() - v.width() / p.video_aspect) * 0.5)
         }
-        say(mut v, "time", "Starting in ${p.countdown}…", ui.Style {})
-        v.row("actions", ui.Box { w: .Hug, gap: BESIDE }) { mut v =>
-            button(mut v, "cancel", "Cancel", .Back)
-            main_button(mut v, "play", "Play now", .NextEpisode)
+    }
+    let room = v.height() - bottom - top
+    let wide = std.num.min(320.0, v.width() - 2.0 * edge)
+    if room < 56.0 { return }
+    let minimal = a.likes.next_card == "minimal" || room < 116.0 || wide < 250.0
+    let compact = a.likes.next_card == "compact" || room < 170.0
+    let style = v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.76)), radius: 16.0, opacity })
+    v.col("up-next", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets { right: edge, bottom, specified: true } }) { mut v =>
+        if minimal {
+            v.row("small", ui.Box { w: .Hug, pad: ui.Insets.all(8.0), gap: 8.0, style }) { mut v =>
+                v.on_drag({ _ => .None })
+                action_button(mut v, "play", "Next episode in ${seconds}s", .Fixed(166.0), TALL, .Primary, .NextAction { play: true })
+                button(mut v, "hide", "Hide", .NextAction { play: false })
+            }
+            return
+        }
+        let pad: f32 = if compact { 12.0 } else { 16.0 }
+        let width = if compact { std.num.min(wide, 280.0) } else { wide }
+        let text_room = width - 2.0 * pad - (if compact { 60.0 } else { 0.0 })
+        v.row("card", ui.Box { w: .Fixed(width), gap: 12.0, pad: ui.Insets.all(pad), align: .Center, style }) { mut v =>
+            v.on_drag({ _ => .None })
+            if compact { next_dial(seconds, a.host.web(), mut v) }
+            v.col("episode", ui.Box { gap: 6.0 }) { mut v =>
+                let (title, place, info) = i.next_info()
+                let label = if compact { if place.is_empty() { "Up next" } else { "Up next · $place" } } else { "Up next in ${seconds}s" }
+                say(mut v, "time", label, ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(paint(PEANUT)) })
+                let font = ui.Font.sized(if compact { 16.0 } else { 20.0 }, ui.FACE_SEMIBOLD)
+                let name = wrap(mut v, title, font, text_room, 1)
+                say(mut v, "title", name[0], ui.Style { font })
+                if !compact {
+                    let body = ui.Font.sized(14.0, ui.FACE_REGULAR)
+                    let details = wrap(mut v, info, body, text_room, 1)
+                    say(mut v, "details", details[0], ui.Style { font: body, color: .Some(paint(0xc5d3ce)) })
+                    v.spacer("gap", .Fill, .Fixed(2.0))
+                }
+                v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                    action_face(mut v, "play", "Play now", "Play now", "", .Fixed(106.0), TALL, .Primary, .NextAction { play: true }, GO, a.host.web())
+                    button(mut v, "hide", "Hide", .NextAction { play: false })
+                }
+            }
+        }
+    }
+}
+
+fn next_dial(seconds: u64, web: bool, mut v: ui.View<Msg>) {
+    v.stack("dial", ui.Box { w: .Fixed(48.0), h: .Fixed(48.0) }) { mut v =>
+        if web { v.surface("ring", MARK + 20 + seconds.to_u32(), .Fill, .Fill) }
+        else { v.canvas("ring", ui.Size { w: 48.0, h: 48.0 }) { mut c, _ =>
+            let top = -ui.motion.TAU / 4.0
+            c.arc(ui.canvas.Pt.new(24.0, 24.0), 22.0, top, top + ui.motion.TAU * seconds.to_f32() / 20.0, ui.canvas.StrokeStyle { width: 3.0, ink: paint(PEANUT), caps: ui.CAP_ROUND })
+        } }
+        v.col("inside", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            say(mut v, "time", "${seconds}s", ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
         }
     }
 }

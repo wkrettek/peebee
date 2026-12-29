@@ -32,6 +32,7 @@ pub fn event_in(said: str) -> Option<Event> {
         "Copied" => .Some(.Copied { id: text(x, "id"), ok: truth(x, "ok") })
         "Gathered" => .Some(.Gathered { id: text(x, "id"), name: text(x, "name"), system: text(x, "system"), screen: text(x, "screen"), driver: text(x, "driver") })
         "Follow" => .Some(.Follow { trail: listed(x, "trail") })
+        "NextAction" => .Some(.NextAction { play: x.get_view("play")?.as_bool()? })
         "NativeSubtitle" => .Some(.NativeSubtitle)
         "SelectSubtitle" => .Some(.SelectSubtitle { index: x.get_view("index")?.as_i64()? })
         "Remote" => .Some(.Remote { press: remote(x.get_view("press")?)? })
@@ -105,6 +106,7 @@ fn likes_in(kept: str) -> Likes {
         caption_size: SIZES[size_index(size)]
         skip: if skip == 15 || skip == 30 { skip } else { 10 }
         autoplay: if v.get_view("autoplay") is .Some(x) { x.as_bool() ?? true } else { true }
+        next_card: text(v, "next_card")
         peebee_player: truth(v, "peebee_player")
         quality: std.num.max(number(v, "quality"), 0), along: std.num.max(number(v, "along"), 0), details: truth(v, "details")
         unsent: listed(v, "unsent"), decoding: text(v, "decoding")

@@ -30,9 +30,9 @@ test "what was saved comes back the same" {
     let s = Saved { server: "http://nas", token: "t", user: "u", name: "Ann", admin: true, id: "i" }
     assert saved_in(std.json.encode<Saved>(s)) == .Some(s)
     assert saved_in("{broken") is .None
-    let l = likes_in(std.json.encode<Likes>(Likes { volume: 0.25, subtitles: "dan", audio: "eng", skip: 30, autoplay: false }))
-    assert l.volume == 0.25 && l.subtitles == "dan" && l.audio == "eng" && l.skip == 30 && !l.autoplay
+    let l = likes_in(std.json.encode<Likes>(Likes { volume: 0.25, subtitles: "dan", audio: "eng", skip: 30, autoplay: false, next_card: "compact" }))
+    assert l.volume == 0.25 && l.subtitles == "dan" && l.audio == "eng" && l.skip == 30 && !l.autoplay && l.next_card == "compact"
     let old = likes_in("{}")
-    assert old.autoplay && old.skip == 10
+    assert old.autoplay && old.skip == 10 && old.next_card.is_empty()
     assert likes_in("").volume == 1.0
 }

@@ -188,6 +188,7 @@ final class Host {
         case "Subtitles":
             system.subtitle.tracks(d["names"] as? [String] ?? [], selected: d["selected"] as? Int ?? -1,
                                    picture: d["picture"] as? Bool ?? false)
+        case "UpNext": MainActor.assumeIsolated { system.upNext(d) }
         case "Caption": system.subtitle.caption(d["line"] as? String ?? "")
         case "FullScreen": page?.setFullScreen(d["on"] as? Bool ?? false)
         case "Speed": film.setSpeed(d["rate"] as? Float ?? 1)

@@ -20,6 +20,7 @@ func subtitleText(_ strings: [NSAttributedString]) -> String {
 final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
     private weak var player: AVPlayerViewController?
     private let label = UILabel()
+    weak var nextCard: UIView? { didSet { setNeedsLayout() } }
     private let button = UIButton(type: .system)
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(touched))
     private var watches: [NSKeyValueObservation] = []
@@ -155,7 +156,8 @@ final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        !(touch.view is UIControl) && touch.view?.isDescendant(of: button) != true
+        if let nextCard, touch.view?.isDescendant(of: nextCard) == true { return false }
+        return !(touch.view is UIControl) && touch.view?.isDescendant(of: button) != true
     }
 
     // iOS has no transport visibility callback. Follow surface taps and the playback timeout.
@@ -178,7 +180,10 @@ final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
         button.frame = CGRect(x: safe.minX + 21, y: safe.minY + 64, width: 44, height: 44)
         let room = CGSize(width: max(0, safe.width - 32), height: safe.height)
         let size = label.sizeThatFits(room)
-        let frame = subtitleFrame(safe: safe, video: player.videoBounds, size: size)
+        var frame = subtitleFrame(safe: safe, video: player.videoBounds, size: size)
+        if let card = nextCard?.frame, card.intersects(frame) {
+            frame.origin.y = max(safe.minY, card.minY - size.height - 8)
+        }
         label.frame = convert(frame, from: player.view)
     }
 }

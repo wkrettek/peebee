@@ -88,6 +88,7 @@ final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
     private(set) var controller: AVPlayerViewController?
     private(set) var inPicture = false
     let subtitle = SubtitleOverlay()
+    var nextCard: (UIView & UIContentView)?
     private var prepared: AVPlayerViewController?
     private weak var presenter: UIViewController?
 
@@ -127,6 +128,8 @@ final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
         controller = nil
         inPicture = false
         vc.delegate = nil
+        nextCard?.removeFromSuperview()
+        nextCard = nil
         subtitle.detach()
         vc.player = nil
         if vc.presentingViewController != nil && !vc.isBeingDismissed { vc.dismiss(animated: false) }
