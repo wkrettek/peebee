@@ -1342,3 +1342,25 @@ test "APP-27 native captions leave progress neutral until an explicit Off cancel
     a.hear(.Staged { ok: true })
     assert a.player.track.is_none()
 }
+
+test "APP-27 choosing Off saves it even when the preferred track is missing" {
+    for switching in [false, true] {
+        let a = watching(30.0, FILE.replace("\"DefaultSubtitleStreamIndex\":3,", ""))
+        a.host.stages = true
+        a.host.overlays = true
+        a.host.under = true
+        a.likes.subtitles = "eng"
+        a.hear(.Media { now: .Playing, at: 30.0 })
+        heard(mut a)
+        assert a.player.track.is_none()
+        if switching {
+            a.player.tracks.push(Track { index: 4, name: "Disc", url: "", language: "fre" })
+            a.hear(.SelectSubtitle { index: 2 })
+            assert a.player.change.is_some()
+            let _ = a.take()
+        }
+        a.hear(.SelectSubtitle { index: -1 })
+        assert a.player.change.is_none() && a.likes.subtitles == "off"
+        assert a.take().any({ d => d is .Fetch { url, body, .. } && url.ends_with("/Progress") && body.contains("\"SubtitleStreamIndex\":-1") })
+    }
+}

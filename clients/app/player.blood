@@ -1274,7 +1274,8 @@ fn App.subtitle(mut a: App, which: Option<u64>, native: bool = false) {
         a.switch_to(move c)
         if picture != was { return }
     }
-    if which == a.player.track && native == a.player.native_subtitle { return }
+    let save_off = !native && which.is_none() && a.system_player() && a.player.system_controls
+    if which == a.player.track && native == a.player.native_subtitle && !save_off { return }
     a.apply_subtitle(which, native)
     if picture == was || a.player.failed { return }
     a.player.drawn = .Some(picture)
