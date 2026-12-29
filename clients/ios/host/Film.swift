@@ -240,9 +240,13 @@ final class Film: UIView {
                 guard let self, self.player.currentItem === item, let reading = self.reading, self.airPlay else { return }
                 self.play(reading.url.absoluteString, at: self.now, going: reading.going)
             },
-            // Scrubbing in AVKit while paused does not advance our periodic clock.
+            // A second jump while paused or buffering has no periodic clock update.
             NotificationCenter.default.addObserver(forName: AVPlayerItem.timeJumpedNotification, object: item, queue: .main) { [weak self] _ in
-                if let self, self.player.currentItem === item, self.system != nil, self.player.timeControlStatus == .paused { self.say() }
+                guard let self, self.player.currentItem === item, self.system?.controller != nil else { return }
+                if self.player.timeControlStatus == .paused { self.say() }
+                else if self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate, self.waiting.superview != nil {
+                    self.tell("Waiting")
+                }
             },
             NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
                 guard self?.player.currentItem === item else { return }
