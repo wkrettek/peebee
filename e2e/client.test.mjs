@@ -25,7 +25,8 @@ class Door {
     const d = new Door(); d.shut = false; d.log = []; d.queue = []; d.sockets = new Set(); d.met = d.far = 0
     d.http = createServer((req, res) => {
       if (d.shut || d.loses?.test(req.url)) return req.socket.destroy()
-      d.log.push(`${req.method} ${req.url}`); (req.socket.asked ??= []).push(req.url.split('?')[0]); (d.by ??= {})[req.url.split('?')[0]] = req.socket.asked
+      d.log.push(`${req.method} ${req.url}`); (req.socket.asked ??= []).push(req.url.split('?')[0])
+      if (req.url === '/System/Info/Public') d.first ??= req.socket.asked
       if (req.headers.authorization || req.headers['x-emby-authorization'] || req.headers['x-emby-token']) d.identified = true
       if (d.desk && /^\/Peebee\/Report/.test(req.url)) return d.report(req, res)
       // As a proxy does whose server is gone.
@@ -2207,8 +2208,12 @@ scenario('APP-12203 a very large library', async () => {
   assert.equal(lists.length, 1)
   assert.match(lists[0], /[?&]limit=[1-9]\d*\b/i)
   await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); assert.ok(door.packed); assert.ok(door.met - met <= 8, `${door.met - met} connections`)
-  // The first question of all, who the server is, opens the connection that one of the next takes. They go out together.
-  if (CLIENT === 'native') { app = await person.reopen(); await app.see('Movies', { role: 'button' }); assert.ok(door.by['/System/Info/Public'].length > 1, `only ${door.by['/System/Info/Public']}`) }
+  // Home can show saved lists before the first connection is used again.
+  if (CLIENT === 'native') {
+    door.first = null
+    app = await person.reopen(); await app.see('Movies', { role: 'button' })
+    await until('another request on the first connection', () => door.first?.length > 1, 5000)
+  }
 })
 scenario('APP-12204 posters are kept for the next start', async () => {
   const posters = from => door.log.slice(from).filter(l => /Images.Primary/.test(l)).length, start = door.log.length
