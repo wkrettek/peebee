@@ -790,7 +790,7 @@ fn is_id(s: str) -> bool {
 
 fn App.ask(mut a: App, move want: Want, method: str, path: str, body: str) {
     // An answer that comes late must not replace a newer one.
-    if want is .Shelf { .. } | .Views | .People | .Plugins {
+    if want is .Shelf { .. } | .Views | .People | .Plugins | .Inside { .. } | .Collected {
         a.waiting.retain { w => w.want != want }
         a.failed.retain { w => w.want != want }
         a.held.retain { w => w.want != want }

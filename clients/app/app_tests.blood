@@ -241,3 +241,22 @@ test "Return reveals the next form field above a landscape keyboard" {
     let .Some(field) = w.rect_of(w.focused()) else { assert false; return }
     assert field.y >= 0.0 && field.y + field.h <= 177.0
 }
+
+test "a stale playlist reply cannot invite a second copy of the same film" {
+    let a = signed_in()
+    let _ = a.take()
+    a.screens.push(.InLists { id: "f1" })
+    a.sorting = "f1"
+    a.choice = [Among { id: "p1", name: "Mine", kind: .Playlist, known: true }]
+    a.put_in("p1")
+    let (add, _, _, _, _) = request(mut a)
+    a.ask(.Inside { list: "p1" }, "GET", "/Playlists/p1", "")
+    let (old, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: add, status: 204, body: "" })
+    let (latest, _, url, _, _) = request(mut a)
+    assert latest > old && url.ends_with("/Playlists/p1")
+    a.hear(.Reply { id: old, status: 200, body: r#"{"ItemIds":[]}"# })
+    assert a.choice[0].has
+    a.hear(.Reply { id: latest, status: 200, body: r#"{"ItemIds":["f1"]}"# })
+    assert a.choice[0].has && a.choice[0].known
+}

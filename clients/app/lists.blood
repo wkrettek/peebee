@@ -219,7 +219,15 @@ fn App.put_in(mut a: App, list: str) {
     a.ask(.Moved { list: list.clone(), film, to }, if to { "POST" } else { "DELETE" }, path, "")
 }
 fn App.moved_in(mut a: App, list: str, to: bool, status: u64) {
-    if status >= 200 && status <= 299 { return }
+    if status >= 200 && status <= 299 {
+        // A listing requested on the way back may still describe the list before the change.
+        let inside = Want.Inside { list: list.clone() }
+        if a.expects(inside) { a.ask(move inside, "GET", "/Playlists/$list", "") }
+        if a.expects(.Collected) && a.choice.any({ c => c.id == list && c.kind is .Collection }) {
+            a.ask(.Collected, "GET", "/Items/${a.sorting}/Collections?userId=${a.me.user}", "")
+        }
+        return
+    }
     for c in mut a.choice { if c.id == list { c.has = !to } }
     a.note = if status == 0 { "Can't reach the server, so that wasn't saved" } else if status == 403 { "You can't change this list" } else { "That wasn't saved. The server answered with an error ($status)" }
 }
