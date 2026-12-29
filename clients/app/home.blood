@@ -90,13 +90,52 @@ fn wide_across(width: f32) -> (u64, f32) {
     let n = std.num.max(((room + GAP) / (WIDE_MIN + GAP)).to_u64(), 1)
     (n, ((room + GAP) / n.to_f32() - GAP).floor())
 }
+/// Partial card on the left, unspent wheel movement in points, and the transient thumb.
+@derive(Copy)
+struct Glide {
+    part: f32 = 0.0, left: f32 = 0.0, precise: bool = false
+    frame: u64 = 0, until: u64 = 0, queued: bool = false, alpha: f32 = 0.0
+}
+
+fn App.coast(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    if a.glide.until == 0 { return false }
+    let now = scene.now_ns
+    let ms = if a.glide.frame == 0 { 16.0f32 } else { now.saturating_sub(a.glide.frame).to_f32() / 1000000.0 }
+    a.glide.frame = now
+    let moving = a.glide.left != 0.0
+    if moving && (ms > 0.0 || a.glide.precise) {
+        let (across, w) = wide_across(scene.vp().w)
+        let last = a.going_on().len().saturating_sub(across).to_f32()
+        // A trackpad already sends its momentum. Spread wheel detents over a few frames.
+        let by = if a.glide.precise || a.glide.left.abs() < 0.25 { a.glide.left } else { a.glide.left * ms / (40.0 + ms) }
+        let at = std.num.clamp(a.resume_from.to_f32() + a.glide.part + by / (w + GAP), 0.0, last)
+        if at * (w + GAP) < 0.01 { at = 0.0 }
+        a.glide.left = if at == 0.0 || at == last { 0.0 } else { a.glide.left - by }
+        let from = at.floor().to_u64()
+        if from != a.resume_from { a.moved = true }
+        a.resume_from = from
+        a.glide.part = at - from.to_f32()
+    }
+    let before = a.glide.alpha
+    a.glide.alpha = if now < a.glide.until { std.num.min(1.0, before + ms / 90.0) } else { std.num.max(0.0, before - ms / 220.0) }
+    if now >= a.glide.until && a.glide.alpha == 0.0 { a.glide.until = 0; a.glide.frame = 0 }
+    else if !a.glide.queued {
+        a.glide.queued = true
+        scene.later.push(ui.engine.Later<Msg> { due_ns: now + 16_000_000, msg: .Coast })
+    }
+    moving && (ms > 0.0 || a.glide.precise) || before != a.glide.alpha
+}
+
 fn App.resume_start(a: App, count: u64, across: u64) -> u64 {
     std.num.min(a.resume_from, count.saturating_sub(across))
+}
+fn App.resume_end(a: App, count: u64, across: u64) -> u64 {
+    std.num.min(count, a.resume_start(count, across) + across + if a.glide.part > 0.0 { 1 } else { 0 })
 }
 fn App.shows_card(a: App, id: str) -> bool {
     let row = a.going_on()
     let start = a.resume_start(row.len(), a.wide)
-    row.find_index({ i => i.id == id }) is .Some(n) && n >= start && n < start + a.wide
+    row.find_index({ i => i.id == id }) is .Some(n) && n >= start && n < a.resume_end(row.len(), a.wide)
 }
 
 fn carousel_arrow(key: str) -> ui.Id { in_rows().child("resume").child("head").child(key).child("open") }
@@ -104,6 +143,7 @@ fn carousel_arrow(key: str) -> ui.Id { in_rows().child("resume").child("head").c
 fn App.resume_page(mut a: App, from: u64) {
     if a.inline_open() { a.fold_panel() }
     a.resume_from = from
+    a.glide = Glide {}
     if from == 0 && a.focus == carousel_arrow("prev") { a.refocus = carousel_arrow("next") }
     if a.focus == carousel_arrow("next") && from + a.wide >= a.going_on().len() { a.refocus = carousel_arrow("prev") }
 }
@@ -114,12 +154,20 @@ pub enum Carousel { Continue, Season { first: u64, last: u64 } }
 /// A short swipe advances once. A longer gesture travels another card at a time.
 fn swipe_steps(dx: f32) -> u64 { ((dx.abs() + WIDE_MIN - 24.0) / WIDE_MIN).to_u64() }
 
-fn App.slide_row(mut a: App, row: Carousel, dx: f32, at: u64) {
+fn App.slide_row(mut a: App, row: Carousel, dx: f32, at: u64, precise: bool) {
     if row != a.swipe_row || at.saturating_sub(a.swipe_at) > 160_000_000 || dx * a.swipe_dx < 0.0 { a.swipe_dx = 0.0 }
     a.swipe_row = row
     a.swipe_at = at
     let before = swipe_steps(a.swipe_dx)
     a.swipe_dx += dx
+    if row is .Continue && !a.host.ios() {
+        if a.going_on().len() <= a.wide { return }
+        if a.inline_open() { a.fold_panel() }
+        a.glide.left += dx
+        a.glide.precise = precise
+        a.glide.until = at + 600_000_000
+        return
+    }
     let steps = swipe_steps(a.swipe_dx) - before
     if steps == 0 { return }
     if row is .Season { first, last } {
@@ -137,8 +185,8 @@ fn App.slide_row(mut a: App, row: Carousel, dx: f32, at: u64) {
 fn carousel_wheel(mut v: ui.View<Msg>, row: Carousel) { v.on_input({ move e => slide(e, row) }) }
 fn slide(e: ui.InputEvent, row: Carousel) -> ui.Reply<Msg> {
     match e.kind {
-        .Wheel { dx, dy, .. } if dx == 0.0 && e.mods.shift => .Send(Msg.SlideRow { row, dx: dy, at: e.time_ns })
-        .Wheel { dx, dy, .. } => if dx.abs() > dy.abs() { .Send(Msg.SlideRow { row, dx, at: e.time_ns }) } else { .Pass }
+        .Wheel { dx, dy, precise } if dx == 0.0 && e.mods.shift => .Send(Msg.SlideRow { row, dx: dy, at: e.time_ns, precise })
+        .Wheel { dx, dy, precise } => if dx.abs() > dy.abs() { .Send(Msg.SlideRow { row, dx, at: e.time_ns, precise }) } else { .Pass }
         _ => .Pass
     }
 }
@@ -171,14 +219,14 @@ fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
     let start = a.resume_start(all.len(), a.wide)
     if all.len() > a.wide {
         let arrows: Vec<ui.Id> = []
-        if start > 0 { arrows.push(carousel_arrow("prev")) }
+        if start > 0 || a.glide.part > 0.0 { arrows.push(carousel_arrow("prev")) }
         if start + a.wide < all.len() { arrows.push(carousel_arrow("next")) }
         out.push(arrows)
     }
     if !all.is_empty() {
         let (plays, names): (Vec<ui.Id>, Vec<ui.Id>) = ([], [])
-        for n in start..std.num.min(start + a.wide, all.len()) {
-            let card = rows.child("resume").child("cards").child(all[n].key())
+        for n in start..a.resume_end(all.len(), a.wide) {
+            let card = rows.child("resume").child("cards").child("line").child(all[n].key())
             plays.push(card.child("play").child("open"))
             let name = if a.player.on_card && a.player.item == all[n].id { card.child("pending").child("cancel") } else { card.child("name") }
             names.push(name.child("open"))
@@ -462,21 +510,39 @@ fn going_on(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     if all.is_empty() { return }
     let (across, w) = wide_across(v.width())
     let start = a.resume_start(all.len(), across)
+    let part = if start + across < all.len() { a.glide.part } else { 0.0 }
+    let room = v.width() - 2.0 * EDGE
     v.col("resume", ui.Box { gap: 12.0 }) { mut v =>
         v.row("head", ui.Box { gap: 6.0, align: .Center }) { mut v =>
             let font = if v.width() < 360.0 { ui.Font.sized(17.0, ui.FACE_BOLD) } else { TITLE_FONT }
             say(mut v, "title", "Continue watching", ui.Style { font, color: .Some(t.text) })
             v.describe(0, HEADING)
             if all.len() > across {
-                v.space()
                 let last = all.len() - across
-                carousel_button(mut v, "prev", "Previous titles", "‹", .ResumePage(start.saturating_sub(1) / across * across), start > 0)
+                let track = std.num.min(160.0, room - width(mut v, "Continue watching", font) - 2.0 * TALL - 40.0)
+                v.row("position", ui.Box { align: .Center, justify: .Center }) { mut v =>
+                    if track > 24.0 && a.glide.alpha > 0.0 {
+                        let thumb = std.num.max(18.0, track * across.to_f32() / all.len().to_f32())
+                        let left = (track - thumb) * (start.to_f32() + part) / last.to_f32()
+                        let rail = v.style(ui.Style { bg: .Some(t.border), radius: 2.0, opacity: a.glide.alpha })
+                        v.row("track", ui.Box { w: .Fixed(track), h: .Fixed(4.0), style: rail, pad: ui.Insets { left, specified: true } }) { mut v =>
+                            v.rect("thumb", ui.Box { w: .Fixed(thumb), h: .Fill, style: v.style(ui.Style { bg: .Some(t.muted), radius: 2.0 }) })
+                        }
+                    }
+                }
+                let prev = if part > 0.0 { start } else { start.saturating_sub(1) }
+                carousel_button(mut v, "prev", "Previous titles", "‹", .ResumePage(prev / across * across), start > 0 || part > 0.0)
                 carousel_button(mut v, "next", "Next titles", "›", .ResumePage(std.num.min(last, (start / across + 1) * across)), start < last)
             }
         }
-        v.row("cards", ui.Box { gap: GAP }) { mut v =>
-            for n in start..std.num.min(start + across, all.len()) { going_card(a, all[n], w, t, mut v) }
+        // End alignment offsets the entire strip without shrinking either edge card.
+        v.col("cards", ui.Box { align: .End, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.row("line", ui.Box { w: .Fixed(room + part * (w + GAP)), gap: GAP }) { mut v =>
+                for n in start..a.resume_end(all.len(), across) { going_card(a, all[n], w, t, mut v) }
+            }
         }
+        // Keep a swipe going across the gaps. Input handlers also become Tab stops.
+        if a.glide.until > 0 && a.focus.is_none() { carousel_wheel(mut v, .Continue) }
         if a.inline_open() && a.panel.grid == v.scope_id() { inline_details(a, t, mut v) }
     }
 }
@@ -501,11 +567,11 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let h = (w * 9.0 / 16.0).floor()
     let name = if i.series.is_empty() { i.title.clone() } else { i.series.clone() }
     let target = if is_id(i.show) && !i.series.is_empty() { i.show.clone() } else { i.id.clone() }
-    v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
+    v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
         v.stack("play", ui.Box { h: .Fixed(h) }) { mut v =>
             let open = v.scope_id().child("open")
             let here = a.focus == open
-            let hot = v.is_hovered(open)
+            let hot = a.glide.until == 0 && v.is_hovered(open)
             let selected = a.inline_open() && a.panel.grid == in_rows().child("resume") && a.screen() is .Page { id } && id == target
             let face = card_face(here || selected, hot, t, mut v)
             v.button_box("open", "${if i.position > 0 { "Resume" } else { "Play" }} ${i.title}", .Fill, .Fill, face, .Play { id: i.id.clone(), from: i.position })

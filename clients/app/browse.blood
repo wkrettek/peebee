@@ -86,6 +86,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         if a.panel.depth > 0 { a.moved = true; return true }
     }
     if a.inline_open() { a.panel.room = panel_room(scene.vp().w) }
+    let coasting = a.coast(mut scene)
     let aimed = a.take_aim(mut scene)
     if a.report.open { return a.keep_in_view(mut scene) || aimed }
     let was = a.focus
@@ -108,7 +109,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     }
     let drifted = a.adrift
     a.adrift = a.in_list && a.going.is_none() && a.out_of_sight(scene)
-    let redraw = aimed || scrolled || bar_changed || a.in_list != listed || a.adrift != drifted || a.focus != was
+    let redraw = coasting || aimed || scrolled || bar_changed || a.in_list != listed || a.adrift != drifted || a.focus != was
     let (at, tall): (f32, f32) = match a.browsing() {
         .Library { id, name: _ } => (scene.scroll_of(screen_key(a.library_root(id)).child(id)), grid.step)
         .Page { .. } => (scene.scroll_of(page_list()) - ABOVE, EPISODE_H)
@@ -239,6 +240,13 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     a.focus_y = 0.0
     let .Some(it) = scene.rect_of(now) else { return false }
     let .Some(area) = scene.rect_of(list) else { return false }
+    // Tab can enter the sliver of a card left at either edge by the wheel.
+    if a.glide.part > 0.0 && scene.rect_of(in_rows().child("resume").child("cards")) is .Some(row)
+        && it.y >= row.y && it.y < row.y + row.h && (it.x < row.x || it.x + it.w > row.x + row.w) {
+        if it.x > row.x { a.resume_from += 1 }
+        a.glide = Glide {}
+        a.moved = true
+    }
     // Above the list, so not in it.
     if it.y + it.h <= area.y { return false }
     let y = it.y - area.y + scene.scroll_of(list)
@@ -409,6 +417,7 @@ fn App.step(mut a: App, way: Way) -> bool {
         if count > a.wide {
             let start = a.resume_start(count, a.wide)
             if way == .Right && at + 1 == a.wide && start + a.wide < count || way == .Left && at == 0 && start > 0 {
+                a.glide = Glide {}
                 a.resume_from = if way == .Right { start + 1 } else { start - 1 }
                 a.going = a.home_lines().0[line][at]
                 a.going_line = line
@@ -566,7 +575,17 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
             } else {
                 let all = a.going_on()
                 let start = a.resume_start(all.len(), a.wide)
-                for n in start..std.num.min(all.len(), start + a.wide) { need.push(all[n].glimpse()) }
+                let end = a.resume_end(all.len(), a.wide)
+                for n in start..end { need.push(all[n].glimpse()) }
+                // Warm the next page in both directions. Keep visited stills when the cache fills.
+                if !a.host.ios() {
+                    let nearby = std.num.max(2, a.wide)
+                    for n in 0..all.len() {
+                        if n >= start && n < end { continue }
+                        let path = all[n].glimpse()
+                        if n + nearby >= start && n < end + nearby || a.pictures.contains("$path${a.wide_size()}") { need.push(path) }
+                    }
+                }
                 if a.shelf("latest") is .Some(s) {
                     let count = if a.more_latest { s.items.len() } else { std.num.min(across, s.items.len()) }
                     for n in 0..count { need.push(s.items[n].poster.clone()) }
