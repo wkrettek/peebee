@@ -5,27 +5,15 @@
  * notices nothing. Only a driver that crashes or hangs takes the helper along. A helper with a chip that died must not be
  * started again for this film. The app respawns the CPU-only decoder then.
  *
- * No driver is trusted. It is loaded before the sandbox closes, and then can't start programs, reach the network, or change
- * files. It has more freedom than the plain helper's decoders all the same, because nobody knows what each driver calls. */
+ * No driver is trusted. Landlock restricts reads to system and driver paths before the driver is loaded (so driver init
+ * threads inherit it), and seccomp then blocks starting programs, reaching the network, or changing files across every thread.
+ * It has more freedom than the plain helper's decoders all the same, because nobody knows what each driver calls. */
 #ifndef PEEBEE_FILM_CHIP_H
 #define PEEBEE_FILM_CHIP_H
-#include <fcntl.h>
-#include <linux/audit.h>
-#include <linux/filter.h>
-#include <linux/seccomp.h>
 #include <stdlib.h>
-#include <sys/prctl.h>
-#include <sys/syscall.h>
 #include <libavutil/hwcontext.h>
 #include "../va_shim.h"
-
-#if defined(__x86_64__) && !defined(__ILP32__)
-#define CHIP_AUDIT_ARCH AUDIT_ARCH_X86_64
-#elif defined(__aarch64__)
-#define CHIP_AUDIT_ARCH AUDIT_ARCH_AARCH64
-#else
-#error "The chip sandbox needs an audited native syscall ABI"
-#endif
+#include "confine.h"
 
 /* Nothing that a chip does for one picture takes this long. */
 enum { CHIP_PATIENCE_MS = 1500 };
@@ -137,108 +125,5 @@ static unsigned chip_fetch(const AVFrame *from, uint8_t *to, unsigned size, unsi
     av_frame_free(&slot);
     if (rc < 0) { chip_give_up(); return 0; }
     return took;
-}
-
-/* Newer than some systems' headers. */
-#ifndef SYS_fchmodat2
-#define SYS_fchmodat2 452
-#endif
-#ifndef SYS_setxattrat
-#define SYS_setxattrat 463
-#define SYS_removexattrat 466
-#endif
-#ifndef SYS_file_setattr
-#define SYS_file_setattr 469
-#endif
-
-#define CHIP_DENY BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM)
-#define CHIP_NO(name) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_##name, 0, 1), CHIP_DENY
-/* What an opened file may not be: written to, made, or cut. */
-#define CHIP_READS(name, place) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_##name, 0, 4), \
-    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[place])), \
-    BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, O_WRONLY | O_RDWR | O_CREAT | O_TRUNC, 1, 0), \
-    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW), CHIP_DENY
-
-/* A driver may do anything but what is listed here. */
-static int confine_chip(void) {
-    const struct sock_filter rules[] = {
-        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, CHIP_AUDIT_ARCH, 1, 0), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
-        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-        /* The other numbers for the same calls. */
-        BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 0, 1), CHIP_DENY,
-        CHIP_NO(execve), CHIP_NO(execveat), CHIP_NO(ptrace), CHIP_NO(process_vm_readv), CHIP_NO(process_vm_writev), CHIP_NO(pidfd_getfd),
-        CHIP_NO(socket), CHIP_NO(connect), CHIP_NO(bind), CHIP_NO(listen), CHIP_NO(accept), CHIP_NO(accept4), CHIP_NO(sendmsg), CHIP_NO(sendmmsg),
-        /* These do what is forbidden here without asking. */
-        CHIP_NO(io_uring_setup), CHIP_NO(io_uring_enter), CHIP_NO(io_uring_register),
-        CHIP_NO(openat2), CHIP_NO(open_by_handle_at), CHIP_NO(truncate), CHIP_NO(renameat), CHIP_NO(renameat2),
-        CHIP_NO(unlinkat), CHIP_NO(mkdirat), CHIP_NO(mknodat), CHIP_NO(linkat), CHIP_NO(symlinkat),
-        CHIP_NO(fchmod), CHIP_NO(fchmodat), CHIP_NO(fchown), CHIP_NO(fchownat),
-        CHIP_NO(setxattr), CHIP_NO(lsetxattr), CHIP_NO(fsetxattr), CHIP_NO(removexattr), CHIP_NO(lremovexattr), CHIP_NO(fremovexattr), CHIP_NO(utimensat),
-        CHIP_NO(fchmodat2), CHIP_NO(setxattrat), CHIP_NO(removexattrat), CHIP_NO(file_setattr),
-        /* Legacy syscalls present on x86_64 but omitted on aarch64. */
-#ifdef SYS_creat
-        CHIP_NO(creat),
-#endif
-#ifdef SYS_rename
-        CHIP_NO(rename),
-#endif
-#ifdef SYS_unlink
-        CHIP_NO(unlink),
-#endif
-#ifdef SYS_rmdir
-        CHIP_NO(rmdir),
-#endif
-#ifdef SYS_mkdir
-        CHIP_NO(mkdir),
-#endif
-#ifdef SYS_mknod
-        CHIP_NO(mknod),
-#endif
-#ifdef SYS_link
-        CHIP_NO(link),
-#endif
-#ifdef SYS_symlink
-        CHIP_NO(symlink),
-#endif
-#ifdef SYS_chmod
-        CHIP_NO(chmod),
-#endif
-#ifdef SYS_chown
-        CHIP_NO(chown),
-#endif
-#ifdef SYS_lchown
-        CHIP_NO(lchown),
-#endif
-#ifdef SYS_utime
-        CHIP_NO(utime),
-#endif
-#ifdef SYS_utimes
-        CHIP_NO(utimes),
-#endif
-#ifdef SYS_futimesat
-        CHIP_NO(futimesat),
-#endif
-        /* Other programs of the same person. */
-        CHIP_NO(kill), CHIP_NO(tkill), CHIP_NO(rt_sigqueueinfo), CHIP_NO(rt_tgsigqueueinfo), CHIP_NO(pidfd_open), CHIP_NO(pidfd_send_signal),
-        CHIP_NO(mount), CHIP_NO(umount2), CHIP_NO(unshare), CHIP_NO(setns), CHIP_NO(chroot), CHIP_NO(pivot_root), CHIP_NO(bpf), CHIP_NO(perf_event_open),
-        CHIP_NO(userfaultfd), CHIP_NO(keyctl), CHIP_NO(add_key), CHIP_NO(request_key),
-        CHIP_NO(setpriority), CHIP_NO(sched_setaffinity), CHIP_NO(sched_setattr), CHIP_NO(sched_setparam), CHIP_NO(sched_setscheduler), CHIP_NO(ioprio_set),
-        /* The C library asks for its own limits this way, with 0 as the process. */
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prlimit64, 0, 4), BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW), CHIP_DENY,
-        /* abort() signals its own process this way. */
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_tgkill, 0, 4), BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned)getpid(), 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW), CHIP_DENY,
-        CHIP_READS(openat, 2),
-#ifdef SYS_open
-        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-        CHIP_READS(open, 1),
-#endif
-        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-    };
-    struct sock_fprog program = { sizeof rules / sizeof rules[0], (struct sock_filter *)rules };
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1L, 0L, 0L, 0L)) return -1;
-    return syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &program) == 0 ? 0 : -1;
 }
 #endif

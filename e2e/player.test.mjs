@@ -2,8 +2,8 @@
 import { after, before } from 'node:test'
 import { player as test } from './shard.mjs'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, talking, until } from './lib.mjs'
@@ -530,4 +530,46 @@ test('APP-3230 the quality follows the line, where that is switched on', { timeo
     // The film says its second, and begins anew every 20 s.
     const said = room.marks().map(m => m.second), jumps = said.slice(1).map((n, i) => (n - said[i] + 20) % 20); assert.ok(said.length > 30, `${said}`); assert.ok(jumps.every(n => n === 1), `${said}`)
   }) } finally { door.always({}); look?.close(); await other.leave() }
+})
+
+test('APP-8150 embedded decoder cache-file fallback handles unusable dir, stale cache pruning, corruption, and mid-session deletion', { timeout: 90000 }, async () => {
+  const client = process.env.PEEBEE_CLIENT ?? process.env.PEEBEE_NATIVE ?? new URL('../build/peebee-client', import.meta.url).pathname
+  const base = mkdtempSync(join(tmpdir(), 'cache-fb-'))
+  const badRt = join(base, 'rt-bad'), cacheRoot = join(base, 'cache'), cacheDir = join(cacheRoot, 'peebee')
+  mkdirSync(join(badRt, 'peebee'), { recursive: true }); chmodSync(join(badRt, 'peebee'), 0o770)
+  mkdirSync(cacheDir, { recursive: true }); chmodSync(cacheDir, 0o700)
+  const stale = join(cacheDir, 'peebee-decode-00000000000000000000000000000000'); writeFileSync(stale, 'old', { mode: 0o500 })
+  const fbEnv = { ...process.env, PEEBEE_DECODER_NO_MEMFD: '1', XDG_RUNTIME_DIR: badRt, XDG_CACHE_HOME: cacheRoot, HOME: base }
+  const saved = Object.fromEntries(['PEEBEE_DECODER_NO_MEMFD', 'XDG_RUNTIME_DIR', 'XDG_CACHE_HOME'].map(k => [k, process.env[k]]))
+  const two = new Person(door.url); let a
+  try {
+    // 1. CLI exec_embedded fallback: skips group-writable XDG_RUNTIME_DIR/peebee, extracts 0500 into XDG_CACHE_HOME/peebee, and prunes stale sibling.
+    const k1 = spawnSync(client, ['--kinds'], { env: fbEnv, encoding: 'utf8', timeout: 15000 })
+    assert.equal(k1.status, 0, k1.stderr); assert.ok(JSON.parse(k1.stdout).video.includes('h264'))
+    assert.ok(!existsSync(stale), 'stale peebee-decode-* file was not pruned')
+    const files = readdirSync(cacheDir).filter(f => f.startsWith('peebee-decode-'))
+    assert.equal(files.length, 1, `expected 1 cached decoder in ${cacheDir}, got ${files}`)
+    const cached = join(cacheDir, files[0])
+    assert.equal(statSync(cached).mode & 0o777, 0o500, 'cached decoder must be 0500')
+    // 2. Corrupted cached file of the same size must be detected by byte comparison and rewritten.
+    chmodSync(cached, 0o700)
+    const orig = readFileSync(cached), corrupt = Buffer.from(orig); corrupt[0] ^= 0xff; corrupt[corrupt.length - 1] ^= 0xff
+    writeFileSync(cached, corrupt); chmodSync(cached, 0o500)
+    const k2 = spawnSync(client, ['--kinds'], { env: fbEnv, encoding: 'utf8', timeout: 15000 })
+    assert.equal(k2.status, 0, k2.stderr); assert.ok(readFileSync(cached).equals(orig), 'corrupted cache file was not rewritten')
+    // 3. Real peebee-client GUI start_embedded -> spawn_from_cache + mid-session deletion recovery.
+    rmSync(cached)
+    process.env.PEEBEE_DECODER_NO_MEMFD = '1'; process.env.XDG_RUNTIME_DIR = badRt; process.env.XDG_CACHE_HOME = cacheRoot
+    a = await two.open(); await a.fill('Name', USER); await a.fill('Password', PASS); await a.click('Sign in', 'button')
+    await a.click('Films', 'button'); await a.click(named('h264.mp4'), 'button'); await a.click('Play', 'button')
+    await until('plays via cache fallback', async () => await a.position() > 1.0, 15000)
+    assert.ok(existsSync(cached) && readFileSync(cached).equals(orig), 'GUI did not create verified cache file')
+    await a.key('Escape'); await a.see('Play', { role: 'button' })
+    rmSync(cached)
+    await a.click('Play', 'button'); await until('replays after cache deletion', async () => await a.position() > 1.5, 15000)
+    assert.ok(existsSync(cached) && readFileSync(cached).equals(orig), 'GUI did not recreate deleted cache file mid-session')
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v
+    await two.leave(); rmSync(base, { recursive: true, force: true })
+  }
 })
