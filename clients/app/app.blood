@@ -395,7 +395,7 @@ pub enum Msg {
     /// Shows the genres from this line on.
     MoreGenres(u64)
     /// First title in Continue watching.
-    ResumePage(u64), SlideRow { row: Carousel, dx: f32, at: u64 }
+    ResumePage(u64), SlideRow { row: Carousel, dx: f32, at: u64, precise: bool }, Coast
     /// Turns a flag of an item over.
     Flip { id: str, what: Flag }
     /// Brings back the place in a film that the last press lost.
@@ -528,7 +528,7 @@ pub struct App {
     /// How many cards fit side by side and the width of the picture to ask for.
     across: u64 = 1, card_w: f32 = CARD_W
     /// The same for the wide pictures on home, and the first one shown.
-    wide: u64 = 1, resume_from: u64 = 0
+    wide: u64 = 1, resume_from: u64 = 0, glide: Glide = Glide {}
     swipe_row: Carousel = .Continue, swipe_dx: f32 = 0.0, swipe_at: u64 = 0
     /// Set while the list has to go to its end once all films are in.
     to_end: bool = false
@@ -971,6 +971,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.ours = false
     a.panel = Panel {}
     a.resume_from = 0
+    a.glide = Glide {}
     a.to_end = false
     a.first = false
     a.finding = false
@@ -1352,6 +1353,7 @@ fn App.come_back(mut a: App) {
 }
 
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Coast { return move cmds }
     // Full screen can change between drawing the Escape binding and receiving the key.
     if msg is .PlayerEscape && (!a.full || a.player.choosing != .Nothing || a.report.open) { msg = .Back }
     if !(msg is .Reveal(_)) { a.moved = true }
@@ -1601,7 +1603,8 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Only(what) => a.show_part(what)
         .MoreGenres(line) => a.more_genres = line
         .ResumePage(from) => a.resume_page(from)
-        .SlideRow { row, dx, at } => a.slide_row(row, dx, at)
+        .SlideRow { row, dx, at, precise } => a.slide_row(row, dx, at, precise)
+        .Coast => {}
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }

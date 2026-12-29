@@ -807,10 +807,13 @@ scenario('APP-10 APP-12208 APP-12209 home shows only rows that have something', 
   } else {
     const card = await app.see('Resume Long Drift', { role: 'button' })
     app.x11('mousemove', '--window', app.win, Math.round(card.x + card.w / 2), Math.round(card.y + card.h / 2), 'click', 7)
-    await app.see('Play Fin Tales S01E02', { role: 'button' })
+    const edge = async () => { const c = await app.find('Resume Long Drift', 'button'); return c && c.x + c.w }
+    await until('a single wheel step', async () => Math.abs(await edge() - card.x - card.w + 24) < 1, 3000)
     assert.equal(await recent(), y)
-    app.x11('click', 6)
-    await app.see('Resume Long Drift', { role: 'button' })
+    app.x11('click', '--repeat', 22, '--delay', 20, 7)
+    await until('the last card', async () => Math.abs((await app.find('Play Fin Tales S01E02', 'button'))?.x - card.x) < 1, 3000)
+    app.x11('click', '--repeat', 22, '--delay', 20, 6)
+    await until('the first card', async () => Math.abs(await edge() - card.x - card.w) < 1, 3000)
   }
   await tabTo('Resume Long Drift'); await app.key('up')
   await until('the enabled arrow', async () => (await focused())?.name === 'Next titles', 3000)
