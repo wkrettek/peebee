@@ -568,6 +568,13 @@ scenario('APP-5320 Home begins with what there is to watch', async () => {
   if (CLIENT === 'web') await app.resize(360, 640)
   await app.click(FEEDBACK, 'button'); await feedbackForm(); await app.click('Cancel', 'button')
   if (CLIENT === 'web') await app.resize(1280, 720)
+  await tabTo('Skip interval'); await app.key('enter'); await app.see('Skip interval', { role: 'heading' })
+  await app.key('escape')
+  await until('focus back on the setting', async () => (await focused())?.name === 'Skip interval', 3000)
+  await app.key('enter'); await tabTo('15 seconds'); await app.key('enter')
+  await until('focus back after a choice', async () => (await focused())?.name === 'Skip interval', 3000)
+  await app.key('home')
+  await until('the first setting in view', async () => (await app.find('Change password', 'button'))?.y > 0, 3000)
   // Back leads through it, and not past it.
   await app.click('Users', 'button'); await app.see('Users', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Settings', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
 })
@@ -891,7 +898,11 @@ scenario('APP-1115 playlists and collections', async () => {
   } finally { for (const id of made) await api.del(`/Items/${id}`) }
 })
 scenario('APP-13 search as you type', async () => {
-  await home(); await app.fill('Search', 'tren'); await app.see('Deep Trench', { role: 'button' })
+  await home(); await library('Movies'); await tabTo('Search')
+  assert.ok(await app.find('Movies', 'heading'))
+  await app.type('e'); await app.see('Fin Tales', { role: 'button' })
+  assert.deepEqual((await app.buttons()).filter(b => FILMS.includes(b) || b === 'Fin Tales'), ['Fin Tales', ...FILMS.filter(b => /e/i.test(b))])
+  await app.fill('Search', 'tren'); await app.see('Deep Trench', { role: 'button' })
   await until('only the match', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === 'Deep Trench')
   await app.fill('Search', 'fin tales'); await app.see('Fin Tales', { role: 'button' })
   assert.deepEqual((await app.buttons()).filter(b => b.startsWith('Fin Tales')), ['Fin Tales'])
@@ -1011,6 +1022,9 @@ scenario('APP-16 a show lists its seasons and episodes', async () => {
   const show = links.at(-1)
   assert.ok(links.length === 2 && show.y + show.h <= (await app.see('Season 1 · Episode 2')).y)
   await app.clickAt(show.x + show.w / 2, show.y + show.h / 2); await app.see('Season 1', { role: 'heading' })
+  await app.resize(1000, 640); await tabTo('Fin Tales S02E01')
+  await app.key('enter'); await app.see('Fin Tales S02E01', { role: 'heading' }); await app.key('escape')
+  await until('the episode title back in view with focus', async () => (await focused())?.name === 'Fin Tales S02E01', 3000)
   await app.click('Back', 'button'); await app.see('Shows', { role: 'heading' })
 })
 scenario('APP-10 APP-12207 going on with a show', async () => {
@@ -1323,11 +1337,21 @@ scenario('APP-1117 a film goes into a list and out of it', async () => {
     assert.equal(await on('Mine'), false); assert.equal(await on('Qxbox (collection)'), true); assert.equal(await app.find('Not mine'), undefined)
     await app.click('Mine', 'switch'); await until('it is in', async () => (await inside(mine)).join() === `${reef},${Id}` && await on('Mine')); await app.click('Mine', 'switch'); await until('it is out', async () => (await inside(mine)).join() === reef && !await on('Mine'))
     await app.click('Qxbox (collection)', 'switch'); await until('it is out of the collection', async () => (await inside(set)).join() === reef)
-    await app.fill('New playlist', 'Tonight'); await app.click('Make playlist', 'button'); await until('the new one', async () => await app.find('Tonight', 'switch') && await on('Tonight'))
+    door.holdReply = /^\/Playlists$/
+    await app.fill('New playlist', 'Tonight'); await app.click('Make playlist', 'button')
+    await until('the playlist to be made', () => door.queue.length, 5000)
+    await app.fill('New playlist', 'Secret'); door.open()
+    await until('the new one', async () => await app.find('Tonight', 'switch') && await on('Tonight'))
     const list = (await api.items('recursive=true&includeItemTypes=Playlist')).Items.find(i => i.Name === 'Tonight').Id; made.push(list); assert.deepEqual(await inside(list), [Id])
-    await app.click('Only I can see it', 'switch'); await app.fill('New playlist', 'Secret'); await app.click('Make playlist', 'button'); await until('the private one', async () => await app.find('Secret', 'switch') && await on('Secret'))
+    assert.equal((await app.find('New playlist', 'textbox')).value, 'Secret')
+    await app.click('Only I can see it', 'switch'); await app.click('Make playlist', 'button'); await until('the private one', async () => await app.find('Secret', 'switch') && await on('Secret'))
     const secret = (await api.items('recursive=true&includeItemTypes=Playlist')).Items.find(i => i.Name === 'Secret').Id; made.push(secret); assert.deepEqual([(await kid.get(`/Playlists/${secret}`)).status, (await kid.get(`/Playlists/${list}`)).status], [404, 200])
     door.cut(); await app.click('Mine', 'switch'); await app.see("Can't reach the server, so that wasn't saved"); assert.equal(await on('Mine'), false); door.mend()
+    door.holdReply = /\/Playlists\/.+\/Items\?ids=/
+    await app.click('Mine', 'switch'); await until('the change to be made', () => door.queue.length, 5000)
+    await app.key('escape'); await app.click('Blue Reef', 'button'); await app.see('Blue Reef', { role: 'heading' })
+    await app.click('Add to a list', 'button'); await app.see('Lists for Blue Reef', { role: 'heading' })
+    assert.equal(await on('Mine'), true); assert.equal(await on('Tonight'), false); door.open()
     // Who isn't an administrator has no collections there.
     await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Back', 'button'); await out(); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await film('Red Tide'); await app.click('Add to a list', 'button')
     assert.equal(await on('Not mine'), false); assert.equal(await app.find('Mine'), undefined); assert.equal(await app.find('Qxbox (collection)'), undefined)
@@ -2172,6 +2196,12 @@ scenario('APP-1226 a lost place comes back', async () => {
   if (small) assert.deepEqual(await narrow('Play', 'Undo'), small)
   await app.click('Undo', 'button'); await app.see('Resume from 1:40', { role: 'button', ms: 1500 }); await app.see('Mark watched', { role: 'button' }); await until('the place on the server', async () => (await at()).join() === 'false,100'); assert.equal(await app.find('Undo'), undefined)
   if (CLIENT === 'web') await app.resize(1280, 720)
+  door.loses = /UserPlayedItems/
+  await app.click('Mark watched', 'button'); await app.see("Can't reach the server")
+  assert.ok(await app.find('Resume from 1:40', 'button')); door.mend()
+  await app.click('Try again', 'button'); await app.see('Undo', { role: 'button' })
+  await until('the retry to mark it watched', async () => (await at())[0])
+  await app.click('Undo', 'button'); await until('the place after retry', async () => (await at()).join() === 'false,100')
   // "Play" where "Resume" was meant.
   await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves(); await app.click('Back', 'button'); await app.see('Started from the beginning. You were at 1:40.')
   if (CLIENT === 'web') {

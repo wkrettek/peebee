@@ -173,8 +173,8 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     }
     let aimed = !id.is_none() && !(scene.rect_of(id) is .None)
     if aimed {
-        // Focus rejects fields outside the viewport. Reveal the field first.
-        let list = a.form_list()
+        // Reveal the field or the episode we came back to before asking for focus.
+        let list = if a.inline_open() && !a.report.open { a.list() } else { a.form_list() }
         if !list.is_none() && id == a.aim && scene.rect_of(id) is .Some(field) && scene.rect_of(list) is .Some(area) {
             let above = field.y - area.y
             let below = field.y + field.h - area.y - area.h

@@ -197,7 +197,9 @@ fn App.got_collected(mut a: App, sets: Vec<Item>) {
     for c in a.choice { if c.kind is .Collection { all.push(c.id.clone()) } }
     for list in all { a.learn(list, sets.any({ s => s.id == list })) }
 }
-fn App.changes_list(a: App, list: str) -> bool { a.expects(.Moved { list: list.clone(), to: true }) || a.expects(.Moved { list: list.clone(), to: false }) }
+fn App.changes_list(a: App, list: str) -> bool {
+    a.expects(.Moved { list: list.clone(), film: a.sorting.clone(), to: true }) || a.expects(.Moved { list: list.clone(), film: a.sorting.clone(), to: false })
+}
 
 /// Shows the change at once, and undoes it if the server refuses. A second press waits for the first.
 fn App.put_in(mut a: App, list: str) {
@@ -211,7 +213,7 @@ fn App.put_in(mut a: App, list: str) {
     a.held.retain { w => !(w.want is .Collected) && w.want != .Inside { list: list.clone() } }
     let film = a.sorting.clone()
     let path = if a.choice[at].kind is .Collection { "/Collections/$list/Items?ids=$film" } else if to { "/Playlists/$list/Items?ids=$film&userId=${a.me.user}" } else { "/Playlists/$list/Items?entryIds=$film" }
-    a.ask(.Moved { list: list.clone(), to }, if to { "POST" } else { "DELETE" }, path, "")
+    a.ask(.Moved { list: list.clone(), film, to }, if to { "POST" } else { "DELETE" }, path, "")
 }
 fn App.moved_in(mut a: App, list: str, to: bool, status: u64) {
     if status >= 200 && status <= 299 { return }

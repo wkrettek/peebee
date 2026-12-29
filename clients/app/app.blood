@@ -277,7 +277,7 @@ enum Want {
     /// The lists that there are, whether this person may change one, what is in it, and the collections that a film is in.
     Lists, MayChange { list: str }, Inside { list: str }, Collected
     /// A film going into a list or out of it, and a new list.
-    Moved { list: str, to: bool }, MadeList, DeletedList { list: str }
+    Moved { list: str, film: str, to: bool }, MadeList, DeletedList { list: str }
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
     /// The ordinary news of where the film is, and where somebody just jumped to.
@@ -1123,7 +1123,10 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .Limited && status != 401 { return a.limited(status) }
     if w.want is .ChangedPlugin && status != 401 { return a.changed_plugin(status) }
     if w.want is .Plugins && !(a.screen() is .Plugins) && status != 401 { return }
-    if w.want is .Moved { list, to } && status != 401 { return a.moved_in(list, to, status) }
+    if w.want is .Moved { list, film, to } && status != 401 {
+        if a.screen() is .InLists { id } && id == film { a.moved_in(list, to, status) }
+        return
+    }
     // It isn't theirs any more, which the list's own page says. That isn't the end of their sign-in, or the next answer says so too.
     if w.want is .DeletedList { .. } && status == 401 { return a.enter() }
     if w.want is .DeletedList { list } && (status >= 200 && status <= 299 || status == 404) { return a.list_gone(list) }
@@ -1248,7 +1251,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Inside { list } => a.got_inside(list, listed(v, "ItemIds"))
             .Collected => a.got_collected(items_in(v))
             .MadeList => {
-                a.list_name.set("")
+                let made = std.json.decode<NewList>(w.body)?
+                if made.ids.contains(a.sorting) && a.list_name.value.trim() == made.name { a.list_name.set("") }
                 a.enter()
             }
             .Views => {
@@ -1344,6 +1348,7 @@ fn App.come_back(mut a: App) {
     a.focus = was.focus
     a.focus_y = was.y
     a.placed()
+    if a.inline_open() && a.in_list { a.aim = was.focus }
 }
 
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -1362,7 +1367,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         a.player.waking = msg is .Drag { .. } || msg is .Volume { done: false, .. }
         return move cmds
     }
-    if a.inline_open() && msg is .Open(_) | .OpenSettings | .MoreLatest | .Search(_) | .StopSearching | .Choices(_) | .Only(_) | .SortBy { .. } | .Card { .. } {
+    if a.inline_open() && msg is .Open(_) | .OpenSettings | .MoreLatest | .StopSearching | .Choices(_) | .Only(_) | .SortBy { .. } | .Card { .. } {
         let close = msg is .Card { id, grid, .. } && grid == a.panel.grid && a.screen() is .Page { id: current } && id == current
         a.fold_panel()
         if close { return move cmds }
@@ -1470,6 +1475,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SavePassword => a.save_password()
         .Back if a.password.open => a.password = PasswordForm {}
         .EditPreference(p) => {
+            a.leave_place()
             a.preference = .Some(move p)
             if !a.focus.is_none() { a.refocus = a.list().child("in").child("option-0").child("open") }
         }
@@ -1482,7 +1488,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.likes.autoplay = !a.likes.autoplay
             a.keep_likes()
         }
-        .Back if a.preference.is_some() => a.preference = .None
+        .Back if a.preference.is_some() => { a.preference = .None; a.come_back() }
         .Back if a.confirming_out => a.confirming_out = false
         .SignOut if a.has_downloads() => {
             a.confirming_out = true
@@ -1550,8 +1556,8 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .GoHome => a.home_shortcut(false)
         .FocusSearch => a.home_shortcut(true)
         .MoreLatest => a.more_latest = !a.more_latest
-        .Search(c) => {
-            let _ = a.search.apply_change(c)
+        .Search(c) => if a.search.apply_change(c) is .Changed {
+            if a.inline_open() { a.fold_panel() }
             a.choices = .Closed
             if a.screen() is .Library { .. } { a.home_shortcut(true) } else { a.look() }
         }
