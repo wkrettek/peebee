@@ -30,6 +30,7 @@
 #include <libavutil/md5.h>
 #include <va/va.h>
 #include "../va_shim.h"
+#include "confine.h"
 
 /* Raise it when the report changes, so that two can be told apart. */
 #define EDITION 1
@@ -227,7 +228,11 @@ static _Noreturn void try(const Film *film, const char *folder, const char *node
     open_film(&p, path);
     AVBufferRef *device = NULL;
     double begun = now();
-    if (node && av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, node, NULL, 0) < 0) finish(CANT, "the driver doesn't start");
+    if (node) {
+        if (confine_chip_landlock()) finish(FAILED, "the sandbox failed");
+        if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, node, NULL, 0) < 0) finish(CANT, "the driver doesn't start");
+        if (confine_chip()) finish(FAILED, "the sandbox failed");
+    }
     went.start = now() - begun;
     open_decoder(&p, device, threads);
     jump(&p, 0);
@@ -277,8 +282,10 @@ static _Noreturn void try(const Film *film, const char *folder, const char *node
 /* What the driver calls itself. */
 static _Noreturn void ask_name(const char *node) {
     av_log_set_callback(listen_to);
+    if (confine_chip_landlock()) finish(FAILED, "the sandbox failed");
     AVBufferRef *device = NULL;
     if (av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VAAPI, node, NULL, 0) < 0) finish(CANT, "the driver doesn't start");
+    if (confine_chip()) finish(FAILED, "the sandbox failed");
     const char *name = vaQueryVendorString(((AVVAAPIDeviceContext *)((AVHWDeviceContext *)device->data)->hwctx)->display);
     snprintf(went.why, sizeof went.why, "%s", name ? name : "a driver without a name");
     said[0] = 0;

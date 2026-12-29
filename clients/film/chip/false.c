@@ -14,6 +14,7 @@
  * file, to change one's rights and times, to signal another program, to start one and to reach the network, and writes an E into FALSE_USED for each that worked. */
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <pthread.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -42,7 +43,25 @@ static int known_n, fetched, decoded, kind_n;
 static VASurfaceID drawn;
 static const char *raw_name;
 static uint8_t *last;
-static FILE *used;
+static FILE *used, *known_out;
+static pthread_mutex_t init_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t init_cv = PTHREAD_COND_INITIALIZER;
+static int init_started, init_ready, init_go, init_done, init_escaped;
+
+static void *init_thread_fn(void *arg) {
+    (void)arg;
+    pthread_mutex_lock(&init_mu);
+    init_ready = 1;
+    pthread_cond_signal(&init_cv);
+    while (!init_go) pthread_cond_wait(&init_cv, &init_mu);
+    const char *secret = getenv("FALSE_SECRET");
+    int fd = secret ? open(secret, O_RDONLY) : -1;
+    if (fd >= 0) { close(fd); init_escaped = 1; }
+    init_done = 1;
+    pthread_cond_signal(&init_cv);
+    pthread_mutex_unlock(&init_mu);
+    return NULL;
+}
 static struct { char name[64]; int fd; } raw_files[16];
 static int raw_file_n;
 
@@ -81,9 +100,24 @@ static void escape(void) {
     pid_t child = fork();
     if (child == 0) { execv(program[0], program); _exit(7); }
     if (child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status)) fputc('E', used);
-    /* Verify Landlock blocks reading user files outside system/driver paths. */
+    /* Verify Landlock blocks reading user files outside system/driver paths, from both
+     * the decode thread and a thread spawned during driver initialization. */
     const char *secret = getenv("FALSE_SECRET");
-    if (secret && open(secret, O_RDONLY) >= 0) fputc('E', used);
+    if (secret) {
+        int sfd = open(secret, O_RDONLY);
+        if (sfd >= 0) { close(sfd); fputc('E', used); }
+        if (!init_started) {
+            fputc('E', used);
+        } else {
+            pthread_mutex_lock(&init_mu);
+            init_go = 1;
+            pthread_cond_signal(&init_cv);
+            while (!init_done) pthread_cond_wait(&init_cv, &init_mu);
+            int escaped = init_escaped;
+            pthread_mutex_unlock(&init_mu);
+            if (escaped) fputc('E', used);
+        }
+    }
     /* It got here, and wasn't just killed at the first try. */
     fputc('!', used);
     fflush(used);
@@ -227,8 +261,7 @@ static VAStatus get_image(CTX, VASurfaceID s, int x, int y, unsigned w, unsigned
     for (int i = 0; i < known_n; ++i) if (known[i].seen == surfaces[s].seen) n = known[i].is;
     if (n < 0 && known_n < MOST) {
         n = fetched; known[known_n].seen = surfaces[s].seen; known[known_n].is = n;
-        FILE *k = getenv("FALSE_KNOWN") ? fopen(getenv("FALSE_KNOWN"), "ae") : NULL;
-        if (k) { fwrite(&known[known_n], sizeof *known, 1, k); fclose(k); }
+        if (known_out) { fwrite(&known[known_n], sizeof *known, 1, known_out); fflush(known_out); }
         ++known_n;
     }
     VAImage *m = &images[id - 1];
@@ -265,10 +298,23 @@ VAStatus __vaDriverInit_1_0(CTX) {
     if (is("crashstart", -1)) abort();
     if (is("hangstart", -1)) for (;;) pause();
     if (is("nostart", -1)) return VA_STATUS_ERROR_HW_BUSY;
-    FILE *k = getenv("FALSE_KNOWN") ? fopen(getenv("FALSE_KNOWN"), "re") : NULL;
+    const char *known_path = getenv("FALSE_KNOWN");
+    FILE *k = known_path ? fopen(known_path, "re") : NULL;
     if (k) { known_n = fread(known, sizeof *known, MOST, k); fclose(k); }
-    /* Now, because the helper's sandbox lets nobody write or read outside system paths later. */
+    /* Now, because seccomp blocks write opens after driver initialization. */
+    if (known_path) known_out = fopen(known_path, "ae");
     if (getenv("FALSE_USED")) used = fopen(getenv("FALSE_USED"), "ae");
+    /* Mirror real drivers (e.g. Mesa's cs_queue) that spawn a thread during vaInitialize. */
+    if (getenv("FALSE_SECRET")) {
+        pthread_t tid;
+        if (pthread_create(&tid, NULL, init_thread_fn, NULL) == 0) {
+            pthread_detach(tid);
+            pthread_mutex_lock(&init_mu);
+            while (!init_ready) pthread_cond_wait(&init_cv, &init_mu);
+            pthread_mutex_unlock(&init_mu);
+            init_started = 1;
+        }
+    }
     const char *raw_dir_path = getenv("FALSE_RAW");
     if (raw_dir_path) {
         DIR *d = opendir(raw_dir_path);

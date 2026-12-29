@@ -249,8 +249,8 @@ They talk in messages of 128 bytes over a socket, as `film.h` says. `core.blood`
 when a decoder has to go) and touches no file, clock or socket. `message.blood` holds every field of a message against its limits
 before anyone counts with it, because a damaged film can take the decoder over. `joint.c` owns the shared memory and starts and stops the
 decoder. `clients/tryout/` makes random jumps with all of it but without a window, and looks at every picture:
-`e2e/run.sh film`. On Linux, unless somebody chose the processor, the app passes `--chip`, which `dlopen`s `libva`/`libdrm` via `va_shim.c`,
-restricts reads to system/driver paths with Landlock (`confine_chip_landlock`, blocking `$HOME`), and applies the driver seccomp filter (`confine_chip`). If `libva` is missing or the driver crashes/hangs, the app respawns the CPU-only
+`e2e/run.sh film`. On Linux, unless somebody chose the processor, the app passes `--chip`, which first applies Landlock (`confine_chip_landlock`, blocking `$HOME` while single-threaded so driver-created threads inherit it), `dlopen`s `libva`/`libdrm` via `va_shim.c`,
+and applies the driver seccomp filter (`confine_chip` with `TSYNC`). `--check-chip` runs under the same Landlock + seccomp sandbox. If `libva` is missing or the driver crashes/hangs, the app respawns the CPU-only
 decoder under the strict allowlist sandbox (`confine_film`) until the app starts again. With `PEEBEE_TRACE=1` the app says when each step of a jump happens.
 
 `clients/icon/` has the icon. `peebee.svg` is the one to draw in. `favicon.svg` has fewer, thicker layers,

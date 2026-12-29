@@ -75,6 +75,7 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
       // The false driver has one file for each decoder and width, so each film has its turn.
       mkdirSync(join(dir, `of-${name}`)); run('ffmpeg', ['-v', 'error', '-y', '-i', f, '-fps_mode', 'passthrough', '-pix_fmt', 'nv12', '-f', 'rawvideo', join(dir, `of-${name}`, `${name.startsWith('open') ? 'h264' : name.split('.')[0]}-${W}.raw`)])
       writeFileSync(join(dir, 'films.txt'), `film|${name}|${name}|${W}|${H}|8|${N}\n${sums.join('\n')}\n`)
+      writeFileSync(join(dir, `of-${name}`, 'known'), '')
       const said = spawnSync(join(build, 'peebee-client'), ['--check-chip', dir, '/dev/null'], { encoding: 'utf8', env: { PATH: process.env.PATH, LD_PRELOAD: driver, LIBVA_DRIVERS_PATH: build, LIBVA_DRIVER_NAME: 'false', FALSE_RAW: join(dir, `of-${name}`), FALSE_KNOWN: join(dir, `of-${name}`, 'known'), FALSE_CHIP: 'right' } }).stdout; assert.match(said, /Chip 1: 1 of 1 kinds of film right/, said)
     }
   })
@@ -87,7 +88,7 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
   /// Random jumps with the driver in this mood. `fetched` is how many pictures the driver gave, which it writes down itself.
   // As the app does it: the chip gets one try for each film, and after that it is the plain helper.
   const start = (name, mood, extraEnv = '') => {
-    const at = join(dir, `of-${name}`), used = join(at, 'used'); rmSync(used, { force: true })
+    const at = join(dir, `of-${name}`), used = join(at, 'used'); writeFileSync(used, '')
     writeFileSync(helper, `#!/bin/sh\n[ ! -e '${at}/started' ] || exec '${client}' --decode\n: > '${at}/started'\n${extraEnv}LD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${client}' --decode --chip\n`, { mode: 0o755 }); rmSync(join(at, 'started'), { force: true })
     return () => existsSync(used) ? readFileSync(used, 'latin1') : ''
   }
@@ -117,7 +118,7 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
   // The whole app, with the false driver beside it.
   test('APP-1360 APP-1361 APP-1362 the app takes the chip by itself, and the processor if somebody wants that or the driver fails', { timeout: 120000 }, async () => {
     const own = join(dir, 'app'), at = join(dir, 'of-h264.mp4'), used = join(at, 'used'), films = join(dir, 'films'), chipWrap = join(own, 'chip-decoder'); mkdirSync(own); mkdirSync(join(films, 'Chip'), { recursive: true }); copyFileSync(join(dir, 'h264.mp4'), join(films, 'Chip/Chip.mp4'))
-    const driven = mood => { rmSync(used, { force: true }); writeFileSync(chipWrap, mood === 'missing' ? '#!/bin/sh\nexit 127\n' : `#!/bin/sh\nLD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${client}' --decode --chip\n`); chmodSync(chipWrap, 0o755) }
+    const driven = mood => { writeFileSync(used, ''); writeFileSync(chipWrap, mood === 'missing' ? '#!/bin/sh\nexit 127\n' : `#!/bin/sh\nLD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${client}' --decode --chip\n`); chmodSync(chipWrap, 0o755) }
     const from = () => existsSync(used) ? readFileSync(used).length : 0, was = process.env.PEEBEE_DECODER_CHIP; process.env.PEEBEE_DECODER_CHIP = chipWrap; driven('right')
     const server = await Server.fresh(), person = new Person(server.url); let app
     try {
@@ -134,7 +135,7 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
       }
       const choose = async to => { await app.click('Settings', 'button'); while (!await app.find(to)) await app.click('Video decoding', 'button'); await app.click('Back', 'button') }
       assert.match(await says(), /^Decoded by: graphics chip/); assert.ok(from() > 20, `${from()} pictures from the chip`)
-      await choose('Processor'); rmSync(used); assert.match(await says(), /^Decoded by: processor(?!,)/); assert.equal(from(), 0)
+      await choose('Processor'); writeFileSync(used, ''); assert.match(await says(), /^Decoded by: processor(?!,)/); assert.equal(from(), 0)
       // It is remembered.
       app = await person.reopen(); assert.match(await says(), /^Decoded by: processor(?!,)/); assert.equal(from(), 0)
       await choose('Automatic'); for (const mood of ['crash:20', 'missing']) { driven(mood); app = await person.reopen(); assert.match(await says(), /^Decoded by: processor, the driver .* failed or is missing/, mood) }

@@ -532,7 +532,7 @@ test('APP-3230 the quality follows the line, where that is switched on', { timeo
   }) } finally { door.always({}); look?.close(); await other.leave() }
 })
 
-test('APP-1360 embedded decoder cache-file fallback handles unusable dir, stale cache pruning, corruption, and mid-session deletion', { timeout: 90000 }, async () => {
+test('APP-8150 embedded decoder cache-file fallback handles unusable dir, stale cache pruning, corruption, and mid-session deletion', { timeout: 90000 }, async () => {
   const client = process.env.PEEBEE_CLIENT ?? process.env.PEEBEE_NATIVE ?? new URL('../build/peebee-client', import.meta.url).pathname
   const base = mkdtempSync(join(tmpdir(), 'cache-fb-'))
   const badRt = join(base, 'rt-bad'), cacheRoot = join(base, 'cache'), cacheDir = join(cacheRoot, 'peebee')
