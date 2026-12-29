@@ -322,6 +322,7 @@ fn App.ask_stream(mut a: App, changing: bool = false) {
     a.player.early = false
     a.waiting.retain { w => w.id != joined }
     a.disregard { want => want is .Stream }
+    a.failed.retain { w => !(w.want is .Stream) }
     a.player.stalls = Stalls {}
     let drawn: Option<i64> = if a.player.change is .Some(c) { .Some(c.picture) } else { a.player.drawn }
     let burn = drawn is .Some(index) && index >= 0
@@ -902,7 +903,7 @@ fn App.fill_screen(mut a: App, on: bool) {
 
 pub fn App.controls_shown(a: App) -> bool {
     let p = a.player
-    p.song || p.failed || !p.going && p.awake >= 0.0 || p.choosing != .Nothing || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
+    p.song || p.failed || !p.going && p.awake >= 0.0 || p.choosing != .Nothing || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty() && !a.reconnecting()
 }
 
 /// What the desktop or the browser may tell about the film that is open.
@@ -1548,7 +1549,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             v.decorative()
             if !p.failed && !a.host.ios() { v.spacer("footer", .Fill, .Fixed(a.controls_height(v.width()))) }
         }
-        let floating = !p.offering() && (!shown || !p.failed && p.choosing == .Nothing && a.note.is_empty() && (a.host.overlays || p.change.is_none()))
+        let floating = !p.offering() && (!shown || !p.failed && p.choosing == .Nothing && (a.note.is_empty() || a.reconnecting()) && (a.host.overlays || p.change.is_none()))
         let gap = if v.height() < SHORT_PLAYER { 4.0 } else { SIDE }
         let top = a.safe.top + HIT + 2.0 * BAR_PAD + gap
         let bar_height = a.controls_height(v.width())
@@ -1589,7 +1590,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 caption_rows(a, mut v, layout.rows, 0, layout.upper, true, layout.size)
                 let below_picture = p.video_aspect > 0.0 && v.height() > v.width() && layout.upper == 0
                 v.col("between", ui.Box { h: if below_picture { .Fixed(layout.free) } else { .Fill }, align: .Center, justify: .Center }) { mut v =>
-                    if loading && !tight { buffering(t, mut v) }
+                    if loading && !tight { buffering(a, t, mut v) }
                 }
                 if seek is .Some(at) {
                     v.col("peek", ui.Box { h: .Fixed(0.0), justify: .End }) { mut v =>
@@ -1602,7 +1603,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             if tight {
                 // With no room between cues, use the title area even if the bars have faded.
                 v.col("status", ui.Box { align: .Center, pad: ui.Insets { top: a.safe.top + BAR_PAD } }) { mut v =>
-                    buffering(t, mut v)
+                    buffering(a, t, mut v)
                 }
             }
         }
@@ -1620,10 +1621,10 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-fn buffering(t: ui.Theme, mut v: ui.View<Msg>) {
+fn buffering(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     v.row("buffering", ui.Box { w: .Hug, align: .Center, gap: 12.0, pad: ui.Insets.xy(18.0, 12.0), style: v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.9)), radius: ROUND }) }) { mut v =>
         ui.kit.spinner(mut v, "spinner", 22.0, t.accent)
-        say(mut v, "wait", "Loading", ui.Style { color: .Some(t.text), font: ui.Font.sized(17.0, ui.FACE_MEDIUM) })
+        say(mut v, "wait", if a.reconnecting() { "Reconnecting…" } else { "Loading" }, ui.Style { color: .Some(t.text), font: ui.Font.sized(17.0, ui.FACE_MEDIUM) })
         v.describe(0, STATUS)
     }
 }
@@ -1666,7 +1667,7 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, seek: Option<f64>, mut v: 
             v.space()
         } else if (p.waiting && (!floating || p.line.is_empty()) || a.awaiting_video()) && !p.offering() && p.choosing == .Nothing {
             v.space()
-            buffering(t, mut v)
+            buffering(a, t, mut v)
             if a.awaiting_video() { button(mut v, "cancel", "Cancel", .Back) }
             v.space()
         }
@@ -1674,7 +1675,7 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, seek: Option<f64>, mut v: 
             on_black(a, mut v, "switching", "Preparing subtitles…", 14.0)
         }
         // One way to try again is enough.
-        if !p.failed { note(a, t, mut v) }
+        if !p.failed && !a.reconnecting() { note(a, t, mut v) }
         // A preview grows upwards from just above the captions without displacing them.
         v.col("peek", ui.Box { h: .Fixed(0.0), justify: .End }) { mut v =>
             if (!floating || p.line.is_empty()) && seek is .Some(at) {

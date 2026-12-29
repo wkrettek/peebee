@@ -24,7 +24,10 @@ class Door {
   static async open(target, port = 0) {
     const d = new Door(); d.shut = false; d.log = []; d.queue = []; d.sockets = new Set(); d.met = d.far = 0
     d.http = createServer((req, res) => {
-      if (d.shut || d.loses?.test(req.url)) return req.socket.destroy()
+      if (d.shut || d.loses?.test(req.url)) {
+        if (req.url.includes('/PlaybackInfo')) d.droppedStream = true
+        return req.socket.destroy()
+      }
       d.log.push(`${req.method} ${req.url}`); (req.socket.asked ??= []).push(req.url.split('?')[0])
       if (req.url === '/System/Info/Public') d.first ??= req.socket.asked
       if (req.headers.authorization || req.headers['x-emby-authorization'] || req.headers['x-emby-token']) d.identified = true
@@ -86,7 +89,7 @@ class Door {
   /// Keeps requests whose address looks like this waiting, until `open`.
   hold(what) { this.held = what }
   open() { this.held = this.holdReply = null; for (const go of this.queue.splice(0)) go() }
-  cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
+  cut() { this.shut = true; this.droppedStream = false; for (const s of this.sockets) s.destroy() }
   mend() { this.shut = this.lost = this.mute = false; this.far = 0; this.loses = this.grows = this.desk = this.dropReply = null }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
@@ -215,7 +218,7 @@ scenario('APP-2863 what is watched on another device shows on the open page', as
   await app.click('Unfavourite', 'button'); await app.click('Favourite', 'button'); await app.click('Unfavourite', 'button'); await sleep(1500); await app.see('Favourite', { role: 'button' }) // sleep: every answer and what the server tells
 })
 scenario('APP-2860 a page goes on by itself when the server is back', async () => {
-  await home(); door.cut(); await app.click('Movies', 'button'); await app.see("Can't reach the server"); await app.see('Try again', { role: 'button' })
+  await home(); door.cut(); await app.click('Movies', 'button'); await app.see("Can't reach the server")
   const goes = async words => { door.mend(); await app.see('Red Tide', { role: 'button' }); await until('the note to go', async () => !await app.find(words) && !await app.find('Try again'), 5000) }
   await goes("Can't reach the server"); await app.click('Back', 'button'); await app.see('Movies', { role: 'button' })
   // With a proxy in front, somebody answers, but not the server.
@@ -807,10 +810,13 @@ scenario('APP-10 APP-12208 APP-12209 home shows only rows that have something', 
   } else {
     const card = await app.see('Resume Long Drift', { role: 'button' })
     app.x11('mousemove', '--window', app.win, Math.round(card.x + card.w / 2), Math.round(card.y + card.h / 2), 'click', 7)
-    await app.see('Play Fin Tales S01E02', { role: 'button' })
+    const edge = async () => { const c = await app.find('Resume Long Drift', 'button'); return c && c.x + c.w }
+    await until('a single wheel step', async () => Math.abs(await edge() - card.x - card.w + 24) < 1, 3000)
     assert.equal(await recent(), y)
-    app.x11('click', 6)
-    await app.see('Resume Long Drift', { role: 'button' })
+    app.x11('click', '--repeat', 22, '--delay', 20, 7)
+    await until('the last card', async () => Math.abs((await app.find('Play Fin Tales S01E02', 'button'))?.x - card.x) < 1, 3000)
+    app.x11('click', '--repeat', 22, '--delay', 20, 6)
+    await until('the first card', async () => Math.abs(await edge() - card.x - card.w) < 1, 3000)
   }
   await tabTo('Resume Long Drift'); await app.key('up')
   await until('the enabled arrow', async () => (await focused())?.name === 'Next titles', 3000)
@@ -1543,7 +1549,7 @@ scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
     // Somebody who presses on at once gets the last one.
     await chooseSubtitle(words); await chooseSubtitle('Off'); await drawn(false); await moves(); assert.equal(await app.find('In words'), undefined)
     // Whoever changes his mind while the server is away gets the last one too, and nothing that was asked for before it.
-    door.cut(); await chooseSubtitle(picture); await app.see('Try again', { role: 'button', ms: 15000 })
+    door.cut(); await chooseSubtitle(picture); await until('a dropped playback request', () => door.droppedStream, 15000)
     // The browser can report a network failure before the app hears about it. Wait for both fetches to reject.
     if (CLIENT === 'web') await app.page.evaluate(() => {
       const ask = window.fetch, pending = window.subtitleRequests = new Set(['/Subtitles/', '/PlaybackInfo'])
@@ -1558,7 +1564,7 @@ scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
     })
     await chooseSubtitle(words)
     if (CLIENT === 'web') await app.page.waitForFunction(() => !window.subtitleRequests.size, null, { timeout: 15000 })
-    const n = door.log.length; door.mend(); await app.click('Try again', 'button').catch(() => {}); await app.see('In words', { ms: 10000 }); await drawn(false); await moves()
+    const n = door.log.length; door.mend(); await app.see('In words', { ms: 10000 }); await drawn(false); await moves()
     assert.equal(door.log.slice(n).filter(l => /PlaybackInfo/.test(l)).length, CLIENT === 'native' ? 0 : 1, 'only a change of video needs another stream')
   } finally { await api.del('/Library/VirtualFolders?name=Discs'); rmSync(dir, { recursive: true, force: true }) }
 }, 90000)
@@ -1899,22 +1905,24 @@ scenario('APP-28 APP-5321 a film that cannot be played says so, and why if its f
     writeFileSync(f, readFileSync(`${MEDIA}/movies/Blue Reef (2021)/Blue Reef (2021).mp4`)); await app.click('Try again', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves(); await app.click('Back', 'button')
   } finally { await api.del('/Library/VirtualFolders?name=Lost&refreshLibrary=true') }
 })
-scenario('APP-1990 a film that failed can be tried again', async () => {
-  await home(); await film('Red Tide'); door.lost = true; await app.click('Play', 'button'); await app.see("Can't play this", { ms: 20000 })
-  door.mend(); await app.click('Try again', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await shows('Red Tide'); await moves()
+scenario('APP-1990 a film starts automatically when the server returns', async () => {
+  await home(); await film('Red Tide'); door.lost = true; await app.click('Play', 'button')
+  const message = await app.see('Reconnecting…', { ms: 20000 }), { width, height } = await app.size()
+  near(message.x + message.w / 2, width / 2, 24, 'reconnection status')
+  assert.ok(Math.abs(message.y + message.h / 2 - height / 2) < height / 6)
+  door.mend(); await app.see('Pause', { role: 'button', ms: 20000 }); await shows('Red Tide'); await moves()
+  await app.gone('Reconnecting…')
   assert.equal(await app.find("Can't play this"), undefined)
 })
 scenario('APP-1991 a list that did not come is not passed over', async () => {
   door.loses = /\/Items\/Latest/; await home(); await app.see('Movies', { role: 'button' })
   await app.see("Can't reach the server", { ms: 20000 })
-  // Keep the automatic check (APP-2860) from winning the race with the button.
+  // Delay the automatic check to observe the missing row.
   door.holdReply = /\/System\/Info\/Public/
   await until('the check for the server', () => door.queue.length, 10000)
   await app.see("Can't reach the server"); assert.equal(await app.find('Recently added'), undefined)
   const n = door.log.length
-  // Linux checks the server's identity on the same line before sending the new request.
-  door.mend(); await app.click('Try again', 'button'); await app.gone('Try again', 3000)
-  door.open(); await app.see('Recently added', { role: 'heading' }); await app.gone("Can't reach the server")
+  door.mend(); door.open(); await app.see('Recently added', { role: 'heading' }); await app.gone("Can't reach the server")
   assert.ok(door.log.slice(n).some(l => /\/Items\/Latest/.test(l)))
 })
 /// Whether there are light words in the bar at the bottom, against a dark blue film.

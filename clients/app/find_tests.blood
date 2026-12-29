@@ -212,6 +212,29 @@ test "two presses while it makes sure of the server are still one change at a ti
     assert sent_by(mut a).filter({ q => q.1.contains("/UserPlayedItems/") }).len() == 1
 }
 
+test "APP-2860 staggered read failures wait for the next recovery timer" {
+    let a = lone(SAVED)
+    let server: Vec<(str, str, str)> = [("http://nas:8096", "aa", "den")]
+    answer(mut a, server)
+    let reads = sent_by(mut a)
+    a.hear(.Reply { id: reads[0].0, status: 0, body: "" })
+    answer(mut a, server)
+    let first = sent_by(mut a)[0]
+    a.hear(.Reply { id: first.0, status: 0, body: "" })
+    a.hear(.Reply { id: reads[1].0, status: 0, body: "" })
+    answer(mut a, server)
+    let second = sent_by(mut a)
+    assert second.len() == 1 && second[0].1 == reads[1].1
+    a.hear(.Reply { id: second[0].0, status: 0, body: "" })
+    assert sent_by(mut a).is_empty() && a.dozing
+    a.hear(.Awake { id: WAKE_BACK })
+    answer(mut a, server)
+    let retried = sent_by(mut a)
+    assert retried.len() == 2
+    for q in retried { a.hear(.Reply { id: q.0, status: 0, body: "" }) }
+    assert sent_by(mut a).is_empty() && a.dozing
+}
+
 // Only what was read is asked for again. A film marked twice does no harm, but a second person or library would.
 test "a change that got no answer isn't sent again by itself" {
     let a = signed_in()
@@ -310,7 +333,55 @@ test "when restoring, connection failures get a grace period" {
     early.hear(.Awake { id: WAKE_START })
     assert early.note.is_empty() && early.signed_in() && early.trusts()
     a.hear(.Awake { id: WAKE_START })
-    assert screen_of(a).contains("button Try again")
+    assert screen_of(a).contains("alert Can't reach the server") && a.reconnecting()
+}
+
+test "APP-1544 playback resumes on the new port of the same server" {
+    let a = signed_in()
+    a.host.server = ""
+    a.me.id = "aa"
+    a.known = true
+    let _ = a.take()
+    press(mut a, .Play { id: "f1", from: ticks(42.0) })
+    let (id, _, _, _, original) = request(mut a)
+    a.hear(.Reply { id, status: 0, body: "" })
+    for _ in 0..2 {
+        let _ = a.take()
+        a.hear(.Awake { id: WAKE_BACK })
+        answer(mut a, [])
+        answer(mut a, [])
+        assert a.failed.len() == 1
+    }
+    a.hear(.Awake { id: WAKE_BACK })
+    // The saved address can answer during discovery after missing the first probe.
+    let same = a.clone()
+    answer(mut same, [])
+    answer(mut same, [("http://s", "aa", "den")])
+    let resumed = sent_by(mut same)
+    assert resumed.len() == 1 && resumed[0].1.starts_with("http://s/Items/f1/PlaybackInfo")
+    assert same.trusts() && same.failed.is_empty()
+    answer(mut a, [("http://s", "bb", "other")])
+    answer(mut a, [("http://s:8098", "aa", "den")])
+    let (_, method, url, auth, body) = request(mut a)
+    assert method == "POST" && url.starts_with("http://s:8098/Items/f1/PlaybackInfo")
+    assert auth.contains("tok") && body == original && a.failed.is_empty() && !a.stranger
+    assert a.waiting.filter({ w => w.want is .Stream }).len() == 1
+}
+
+test "APP-1990 leaving a film while its server is away cancels the pending start" {
+    let a = watching(42.0, FILE)
+    a.host.server = ""
+    a.me.id = "aa"
+    a.known = false
+    let _ = a.take()
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    answer(mut a, [])
+    answer(mut a, [])
+    assert a.reconnecting() && screen_of(a).contains("status Reconnecting…")
+    press(mut a, .Back)
+    a.hear(.Awake { id: WAKE_BACK })
+    answer(mut a, [("http://s", "aa", "den")])
+    assert !a.expects(.Stream) && !a.player.open
 }
 
 test "APP-28 iOS can retry after the saved server disappears during playback" {
