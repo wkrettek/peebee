@@ -53,9 +53,10 @@ packages() {
   for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
   [ -z "$missing" ] && return
   if [ "${PEEBEE_CI:-}" = packages ] || [ "${PEEBEE_CI:-}:${FETCH_BUILD_DEBS:-}" = build:true ]; then
+    : "${RUNNER_TEMP:?}"
     update_packages
     # A failed cache restore may leave a partial archive.
-    rm -f "$RUNNER_TEMP"/packages/*.deb
+    rm -f "$RUNNER_TEMP"/packages/*.deb "$RUNNER_TEMP"/packages/partial/*
     mkdir -p "$RUNNER_TEMP/packages/partial"
     # shellcheck disable=SC2086
     $sudo apt-get install -y -qq $quick --download-only -o "Dir::Cache::archives=$RUNNER_TEMP/packages" $missing
@@ -65,8 +66,11 @@ packages() {
     # APT already resolved dependencies. Keep it as a fallback for different runner images.
     if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
       # shellcheck disable=SC2086
-      $sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-unsafe-io -G --install \
-        "$RUNNER_TEMP"/packages/*.deb && dpkg -s $missing >/dev/null && return
+      if $sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-unsafe-io -G --install \
+        "$RUNNER_TEMP"/packages/*.deb && dpkg -s $missing >/dev/null; then
+        if [ "${FETCH_BUILD_DEBS:-}" = true ]; then echo 'cache_debs=true' >> "$GITHUB_OUTPUT"; fi
+        return
+      fi
       # dpkg may have unpacked packages before a dependency failed.
       repair="--fix-broken --no-remove"
     fi

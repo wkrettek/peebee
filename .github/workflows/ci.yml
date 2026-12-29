@@ -64,10 +64,11 @@ jobs:
         if: steps.verified.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: "${{ runner.temp }}/packages/*.deb", key: "${{ steps.inputs.outputs.debs }}" }
-      - if: steps.verified.outputs.cache-hit != 'true'
+      - id: setup
+        if: steps.verified.outputs.cache-hit != 'true'
         run: tools/setup.sh clients
         env: { PEEBEE_CI: build, FETCH_BUILD_DEBS: "${{ steps.debs.outputs.cache-hit != 'true' }}" }
-      - if: github.event_name == 'push' && steps.verified.outputs.cache-hit != 'true' && steps.debs.outputs.cache-hit != 'true'
+      - if: github.event_name == 'push' && steps.setup.outputs.cache_debs == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: "${{ runner.temp }}/packages/*.deb", key: "${{ steps.inputs.outputs.debs }}" }
       # What Blood compiled for main, so that only the change is compiled here. A pull request reads it and never writes it.
