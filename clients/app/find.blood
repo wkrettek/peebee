@@ -217,6 +217,7 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
                 a.picked = a.me.server.clone()
                 a.remember()
                 a.trust()
+                if a.away { a.retry_reads() }
             } else {
                 a.note = if a.stranger { "Server identity changed" } else { "Can't reach the server" }
                 if !a.player.started && a.held.any({ w => w.want is .Stream }) {
@@ -225,7 +226,7 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
                         if a.own_file(a.player.item) is .Some(_) { a.start_alone() } else { a.cannot_play(a.note.clone()) }
                     } else if !a.stranger { a.player.waiting = true }
                 }
-                if a.held.get_cloned(0) is .Some(w) { a.failed.push(w) }
+                if a.held.get_cloned(0) is .Some(w) && !a.failed.any({ f => f.id == w.id }) { a.failed.push(w) }
                 a.away = true
             }
             a.found = []
@@ -323,8 +324,17 @@ fn App.awake(mut a: App) {
 }
 
 fn App.came_back(mut a: App, status: u64, body: str) {
+    if !a.misses() { return }
     let got = server_in(a.me.server, status, body)
-    if !a.misses() || !(got is .Some(f) && (!a.asks_server() || a.me.id.is_empty() || a.servers.matches(a.me, f))) { return }
+    if a.asks_server() && !a.me.id.is_empty() && !(got is .Some(f) && a.servers.matches(a.me, f)) {
+        a.known = false
+        a.stranger = got.is_some()
+        return a.hunt_for(.Moved, a.me.server, a.me.server)
+    }
+    if got.is_some() { a.retry_reads() }
+}
+
+fn App.retry_reads(mut a: App) {
     a.away = false
     let missing = std.mem.take(mut a.failed)
     a.note = ""

@@ -281,6 +281,31 @@ test "when restoring, connection failures get a grace period" {
     assert screen_of(a).contains("alert Can't reach the server") && a.reconnecting()
 }
 
+test "APP-1544 playback resumes on the new port of the same server" {
+    let a = signed_in()
+    a.host.server = ""
+    a.me.id = "aa"
+    a.known = true
+    let _ = a.take()
+    press(mut a, .Play { id: "f1", from: ticks(42.0) })
+    let (id, _, _, _, original) = request(mut a)
+    a.hear(.Reply { id, status: 0, body: "" })
+    for _ in 0..2 {
+        let _ = a.take()
+        a.hear(.Awake { id: WAKE_BACK })
+        answer(mut a, [])
+        answer(mut a, [])
+        assert a.failed.len() == 1
+    }
+    a.hear(.Awake { id: WAKE_BACK })
+    answer(mut a, [("http://s", "bb", "other")])
+    answer(mut a, [("http://s:8098", "aa", "den")])
+    let (_, method, url, auth, body) = request(mut a)
+    assert method == "POST" && url.starts_with("http://s:8098/Items/f1/PlaybackInfo")
+    assert auth.contains("tok") && body == original && a.failed.is_empty()
+    assert a.waiting.filter({ w => w.want is .Stream }).len() == 1
+}
+
 test "APP-1990 leaving a film while its server is away cancels the pending start" {
     let a = watching(42.0, FILE)
     a.host.server = ""
