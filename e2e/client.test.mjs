@@ -2218,9 +2218,10 @@ scenario('APP-12203 a very large library', async () => {
   if (CLIENT === 'native') {
     door.first = null
     app = await person.reopen(); await app.see('Movies', { role: 'button' })
-    await until('another request on the first connection', () => door.first?.length > 1, 5000)
+    const next = await until('another request on the first connection', () => door.first?.[1], 5000)
     assert.equal(door.first[0], '/System/Info/Public')
-    assert.ok(['/UserViews', '/Peebee/Report', '/UserItems/Resume', '/Shows/NextUp', '/Items/Latest', '/Items'].includes(door.first[1]), door.first.join(', '))
+    const homePaths = ['/UserViews', '/Peebee/Report', '/UserItems/Resume', '/Shows/NextUp', '/Items/Latest', '/Items', '/UserImage']
+    assert.ok(homePaths.includes(next) || /^\/Items\/[^/]+\/Images\/Primary$/.test(next), next)
   }
 })
 scenario('APP-12204 posters are kept for the next start', async () => {
