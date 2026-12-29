@@ -33,11 +33,17 @@ pub struct Plan {
     pub joined: bool = false
     /// What the addresses in a playlist end with.
     pub query: str
+    pub start_ticks: i64 = 0
+}
+
+/// Only the playlists and the MP4 header need the resume point. Every piece already has its number.
+pub fn Plan.playlist_query(p: Plan) -> str {
+    if p.recipe.mp4 && p.start_ticks > 0 { "${p.query}&StartTimeTicks=${p.start_ticks}" } else { p.query.clone() }
 }
 
 pub enum Order {
-    /// The app is about to play from `at`, in microseconds. Starting now saves it a wait.
-    Prepare { plan: Plan, at: i64 }
+    /// The app is about to play. Starting now saves it a wait.
+    Prepare(Plan)
     /// `small` if the app takes it compressed.
     Playlist { plan: Plan, small: bool }
     /// The list that points to the playlist, in the words for a copied or for an encoded picture. Only here is
@@ -307,6 +313,12 @@ priv fn Stream.pieces(s: Stream, count: u64) -> u64 { if s.copy { count } else {
 priv fn Stream.mp4(s: Stream) -> bool { s.plan.recipe.mp4 && s.copy }
 priv fn Stream.ending(s: Stream) -> str { if s.mp4() { "mp4" } else { "ts" } }
 
+priv fn Stream.resume_piece(s: Stream) -> u64 {
+    let n: u64 = 0
+    while n + 1 < s.cuts.len() && s.cuts[n + 1] <= s.plan.start_ticks / 10 { n += 1 }
+    n
+}
+
 /// Every line repeats the query, so for a long film this is 2 MB, or a hundredth of that when it is `small`.
 priv fn Stream.playlist(s: Stream, small: bool) -> http.Response {
     let longest: i64 = 0
@@ -317,7 +329,7 @@ priv fn Stream.playlist(s: Stream, small: bool) -> http.Response {
     let ending = s.ending()
     let out = std.bytes.Bytes.with_capacity(256 + s.cuts.len() * (40 + ending.len() + s.plan.query.len()))
     out.push_str("#EXTM3U\n#EXT-X-VERSION:${if s.mp4() { "7" } else { "3" }}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:${(longest + 999999) / 1000000}\n#EXT-X-MEDIA-SEQUENCE:0\n")
-    if s.mp4() { out.push_str("#EXT-X-MAP:URI=\"hls1/main/-1.mp4?${s.plan.query}\"\n") }
+    if s.mp4() { out.push_str("#EXT-X-MAP:URI=\"hls1/main/-1.mp4?${s.plan.playlist_query()}\"\n") }
     for i in 0..s.cuts.len() {
         let lasts = (if i + 1 < s.cuts.len() { s.cuts[i + 1] } else { s.end }) - s.cuts[i]
         out.push_str("#EXTINF:${seconds(lasts)},\nhls1/main/$i.$ending?${s.plan.query}\n")
@@ -508,10 +520,9 @@ priv fn Media.stream(mut m: Media, move plan: Plan) -> u64 needs { std.sys.Clock
 
 priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>, launches: std.sync.Channel<Launch>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     match move order {
-        .Prepare { plan, at } => {
+        .Prepare(plan) => {
             let i = m.stream(move plan)
-            let n: u64 = 0
-            while n + 1 < m.streams[i].cuts.len() && m.streams[i].cuts[n + 1] <= at { n += 1 }
+            let n = m.streams[i].resume_piece()
             let _ = m.want(i, n, launches)
         }
         .Playlist { plan, small } => {
@@ -527,7 +538,7 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
             let .Some(w) = move waiter else { return }
             if !m.streams[i].mp4() { return m.refuse(move w, 404) }
             // Any piece has it, so take one that is there, or the next that will be.
-            let n = m.streams[i].made.find_index({ done => done }) ?? std.num.min(if m.streams[i].run is .Some(r) { r.next } else { m.streams[i].asked ?? 0 }, m.streams[i].cuts.len() - 1)
+            let n = m.streams[i].made.find_index({ done => done }) ?? std.num.min(if m.streams[i].run is .Some(r) { r.next } else { m.streams[i].asked ?? m.streams[i].resume_piece() }, m.streams[i].cuts.len() - 1)
             if m.streams[i].made[n] { return m.reply(move w, head(m.streams[i], n)) }
             m.streams[i].waiting.push(Waiting { n, since: m.now, waiter: move w, head: true })
             if m.want(i, n, launches) is .Never { m.give_up(i, 503) }

@@ -798,6 +798,19 @@ describe('choosing how to play', 60000, ({ test, before }) => {
     assert.deepEqual(server.segmentFiles().filter(file => !before.has(file)), [])
     await segment(api, segments[segments.length >> 1])
   })
+  test('HLS-10 a prepared MP4 header starts the stream at the resume point', { skip: TARGET !== 'peebee' }, async () => {
+    const profile = { ...BROWSER, TranscodingProfiles: [HLS, { ...HLS, Container: 'mp4', VideoCodec: 'h264,hevc', AudioCodec: 'aac,ac3,eac3' }] }
+    const source = await pick(api, (await api.movie('Deep Trench')).Id, profile, { IsPlayback: false, StartTimeTicks: 100000000 })
+    const { text, main, lengths } = await open(api, source.TranscodingUrl)
+    const head = new URL(text.match(/#EXT-X-MAP:URI="([^"]+)"/)[1], server.url + main)
+    const old = new Set(server.segmentFiles())
+    await segment(api, head.pathname + head.search)
+    const made = server.segmentFiles().filter(f => !old.has(f) && f.endsWith('.mp4'))
+    let end = 0
+    const n = lengths.findIndex(seconds => (end += seconds) > 10)
+    assert.ok(made.some(f => f.endsWith(`/${n}.mp4`)))
+    assert.ok(!made.some(f => f.endsWith('/0.mp4')))
+  })
   test('PICK-1 a playable file is played directly', async () => {
     const s = await pick(api, (await api.movie('Red Tide')).Id)
     assert.deepEqual([s.SupportsDirectPlay, s.TranscodingUrl], [true, undefined]); assert.ok(s.session)

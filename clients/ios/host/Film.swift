@@ -37,11 +37,17 @@ final class Film: UIView {
 
     /// What an iPhone decodes, as Jellyfin's DeviceProfile. HEVC and Dolby sound have been in every one since iOS 17.
     static func abilities() -> [String: Any] {
-        let av1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
+        let video = "h264,hevc" + (VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) ? ",av1" : "")
+        let audio = "aac,ac3,eac3"
+        func stream(_ container: String, _ codecs: String) -> [String: String] {
+            ["Container": container, "Type": "Video", "Protocol": "hls", "Context": "Streaming",
+             "VideoCodec": codecs, "AudioCodec": audio, "MaxAudioChannels": "6"]
+        }
         return [
             "Name": "Peebee iOS",
-            "DirectPlayProfiles": [["Container": "mp4,m4v,mov", "Type": "Video", "VideoCodec": "h264,hevc" + (av1 ? ",av1" : ""), "AudioCodec": "aac,mp3,ac3,eac3,flac,alac"]],
-            "TranscodingProfiles": [["Container": "ts", "Type": "Video", "Protocol": "hls", "Context": "Streaming", "VideoCodec": "h264", "AudioCodec": "aac", "MaxAudioChannels": "2"]],
+            "DirectPlayProfiles": [["Container": "mp4,m4v,mov", "Type": "Video", "VideoCodec": video, "AudioCodec": audio + ",mp3,flac,alac"]],
+            // Jellyfin uses the first profile for forced conversion. Keep H.264 as the fallback.
+            "TranscodingProfiles": [stream("ts", "h264"), stream("mp4", video)],
             "CodecProfiles": [["Type": "Video", "Codec": "h264", "Conditions": [
                 ["Condition": "LessThanEqual", "Property": "VideoLevel", "Value": "52", "IsRequired": false],
                 ["Condition": "LessThanEqual", "Property": "VideoBitDepth", "Value": "8", "IsRequired": false],

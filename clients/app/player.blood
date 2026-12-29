@@ -306,6 +306,7 @@ fn App.ask_stream(mut a: App, changing: bool = false) {
     let burn = drawn is .Some(index) && index >= 0
     let as_it_is = !a.player.converted && !burn
     let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded && !burn}${a.most()},\"DeviceProfile\":$can}"
+    if a.player.encoded && a.host.overlays && a.host.under { body = "{\"AllowAudioStreamCopy\":false,${body[1..body.len()]}" }
     if drawn is .Some(n) { body = "{\"SubtitleStreamIndex\":$n,${body[1..body.len()]}" }
     let audio = if changing && a.host.overlays { a.player.selected_sound() } else { a.player.wish }
     if audio >= 0 { body = "{\"AudioStreamIndex\":$audio,${body[1..body.len()]}" }
@@ -681,12 +682,12 @@ fn App.media(mut a: App, now: Playback, at: f64) {
         if std.mem.take(mut a.player.prepared) {
             a.player.started = false
             a.ask_stream()
-        } else if a.player.direct || a.player.repacked && !a.player.encoded {
+        } else if a.player.direct || !a.player.encoded && (a.player.repacked || a.host.overlays && a.host.under) {
             // It said it could play this, and can't. The server has other ways: first a stream with the film's
             // own picture, and then one with a picture that every device can show.
             // Jellyfin's streams with the film's own picture don't begin where their list says, so no jump finds its place.
             if !a.player.direct || !a.ours { a.player.encoded = true }
-            if a.player.direct { a.player.converted = true }
+            a.player.converted = true
             a.player.started = false
             a.ask_stream()
         } else { a.cannot_play() }

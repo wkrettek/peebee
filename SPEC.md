@@ -629,7 +629,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-7 | A picture that the device can decode is copied into the stream, not encoded again. |
 | HLS-8 | Going back to an earlier place works, and so does asking for pieces in any order. |
 | HLS-9 | A device that takes AV1, HEVC or VP9 in fragmented MP4, but can't play the file, gets the picture as it is, wherever it lists that. So do Opus, FLAC and the sounds of MPEG-TS. The playlist has `#EXT-X-MAP`, and the list before it names the tracks and says whether they are HDR. |
-| HLS-10 | Each piece of such a stream is at its own place in the film, also when it is asked for first. No picture is early or late, whatever order the film keeps them in. |
+| HLS-10 | Each piece of such a stream is at its own place in the film, also when it is asked for first. No picture is early or late, whatever order the film keeps them in. If the MP4 header arrives first, start copying at the saved position. |
 | HLS-11 | Without such a device, or above its limit, the picture becomes H.264. |
 | HLS-12 | A stream of an HDR film (HDR10 or HLG) says that it is ordinary video, in BT.709. |
 | HLS-1340 | `peebee --check-video` tries what the graphics chip of this computer can do. It makes films of its own, one of each common kind, converts each in software and in every way that the chip might do it, and prints for each how fast it was and whether the right pictures came out, or why it failed. It names no files and no people, works without a chip too, and leaves nothing behind. |
@@ -1010,7 +1010,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-1691 | A jump of 10 seconds, with a key or a button, shows the picture and the time of the place it goes to, for as long as the controls stay. |
 | APP-1692 | Until the server has made the pictures, and for a film that has none, there is the time alone. Pictures around the place where the film starts are asked for once it plays, and the next ones when the pointer comes near them, but not those that it only flies over. |
 | APP-1693 | Subtitles, and the time above the time line, are on a dark box, so they can be read over a white picture too. |
-| APP-60 | A film with AV1, HEVC or VP9 keeps its own picture on a device that can show it, also when only its sound or its kind of file has to be converted. If it can't be shown after all, it is converted. A browser on an ordinary screen needs an HDR picture converted even when it can decode the film (DIFF-779). |
+| APP-60 | A film with AV1, HEVC or VP9 keeps its own picture on a device that can show it, also when only its sound or its kind of file has to be converted. If it can't be shown after all, it is converted. A browser on an ordinary screen needs an HDR picture converted even when it can decode the film (DIFF-779). On iPhone offer fragmented MP4 for compatible HEVC with AAC, AC-3 or E-AC-3. Respect bandwidth limits and subtitle burn-in. On iOS a failed copied stream may retry once with both audio and video copying disabled. |
 
 ### Using it
 

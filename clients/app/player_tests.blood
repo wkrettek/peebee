@@ -81,6 +81,21 @@ test "a file that will not play after all is converted, once" {
     assert a.screen() == .Home && !a.player.open
 }
 
+test "APP-60 a failed iPhone stream retries once without copying video or audio" {
+    let a = watching(5.0, STREAM)
+    a.host.overlays = true
+    a.host.under = true
+    let _ = a.take()
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    let (id, _, _, _, body) = request(mut a)
+    assert body.contains("\"AllowVideoStreamCopy\":false") && body.contains("\"AllowAudioStreamCopy\":false")
+    assert body.contains("\"EnableDirectPlay\":false") && body.contains("\"StartTimeTicks\":50000000")
+    a.hear(.Reply { id, status: 200, body: STREAM })
+    let _ = a.take()
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    assert a.player.failed && !a.expects(.Stream)
+}
+
 test "an advancing clock without a picture retries once with decoded video at the resume position" {
     for source in [FILE, STREAM] {
         let a = watching(233.0, source)
