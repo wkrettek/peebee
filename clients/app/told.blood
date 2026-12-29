@@ -19,7 +19,8 @@ pub fn event_in(said: str) -> Option<Event> {
         "Nearby" => .Some(.Nearby { addresses: listed(x, "addresses") })
         "StageTimedOut" => .Some(.StageTimedOut)
         "Staged" => .Some(.Staged { ok: truth(x, "ok") })
-        "Media" => .Some(.Media { now: playback(text(x, "now"))?, at: real(x, "at") })
+        "Buffered" => .Some(.Buffered { end: real(x, "end") })
+        "Media" => .Some(.Media { now: playback(text(x, "now"))?, at: real(x, "at"), end: real(x, "end", -1.0) })
         "Film" => .Some(.Film { id: whole(x, "id").to_u32(), w: real(x, "w").to_f32(), h: real(x, "h").to_f32() })
         "Moved" => .Some(.Moved)
         "Touched" => .Some(.Touched)
@@ -34,7 +35,7 @@ pub fn event_in(said: str) -> Option<Event> {
         "NativeSubtitle" => .Some(.NativeSubtitle)
         "SelectSubtitle" => .Some(.SelectSubtitle { index: x.get_view("index")?.as_i64()? })
         "Remote" => .Some(.Remote { press: remote(x.get_view("press")?)? })
-        "Picture" => .Some(.Picture { url: text(x, "url"), id: whole(x, "id").to_u32() })
+        "Picture" => .Some(.Picture { url: text(x, "url"), id: whole(x, "id").to_u32(), pixels: whole(x, "pixels") })
         _ => .None
     }
 }
@@ -51,17 +52,16 @@ pub fn host_in(said: str) -> Option<Host> {
     })
 }
 
-/// Starts `a` over with JSON bytes for [[Host]], and marks `scene` to draw again.
-pub fn App.start_bytes(mut a: App, mut scene: ui.Scene<Msg>, data: [u8]) -> bool {
-    let host = host_in(std.text.from_utf8_slice(data) ?? "") ?? return false
-    a = App.start(move host)
-    scene.invalidate()
-    true
+/// Starts the app from the host's JSON.
+pub fn App.start_bytes(data: [u8]) -> Option<App> {
+    let host = host_in(std.text.from_utf8_slice(data) ?? return .None)?
+    .Some(App.start(move host))
 }
 
-/// Tells `a` an [[Event]] from JSON bytes, and marks `scene` to draw again.
-pub fn App.hear_bytes(mut a: App, mut scene: ui.Scene<Msg>, data: [u8]) -> bool {
-    let e = event_in(std.text.from_utf8_slice(data) ?? "") ?? return false
+/// An HTTP reply carries its body directly. Other events arrive as JSON.
+pub fn App.hear_bytes(mut a: App, mut scene: ui.Scene<Msg>, data: [u8], reply: Option<(u64, u64)> = .None) -> bool {
+    let e: Event = if reply is .Some((id, status)) { .Reply { id, status, body: std.text.from_utf8_lossy(data) } }
+        else { event_in(std.text.from_utf8_slice(data) ?? "") ?? return false }
     a.hear(move e)
     scene.invalidate()
     true
@@ -149,5 +149,5 @@ fn remote(v: std.json.Value) -> Option<Remote> {
     }
 }
 
-fn real(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
+fn real(v: std.json.Value, key: str, fallback: f64 = 0.0) -> f64 { if v.get_view(key) is .Some(x) { x.as_f64() ?? fallback } else { fallback } }
 fn whole(v: std.json.Value, key: str) -> u64 { std.num.max(number(v, key), 0).to_u64() }

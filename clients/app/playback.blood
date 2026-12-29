@@ -393,7 +393,7 @@ fn menu_option(a: App, mut v: ui.View<Msg>, key: str, name: str, label: MenuLabe
     let gold = paint(PEANUT)
     let style = v.style(ui.Style {
         color: .Some(ui.Color.clear()), bg: .Some(if on { paint(0x302f23) } else { ui.Color.clear() }), radius: 8.0
-        border: .Some(gold.with_alpha(0.65)), border_w: if on && a.host.overlays && a.host.under { 1.0 } else { 0.0 }
+        border: .Some(gold.with_alpha(0.65)), border_w: if on && a.host.ios() { 1.0 } else { 0.0 }
         hover_bg: .Some(look().surface), pressed_bg: .Some(look().border)
         focus_for: v.scope_id().child(key).child("open")
     })

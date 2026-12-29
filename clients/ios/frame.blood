@@ -1,5 +1,4 @@
-/// The iPhone's side of the app: what `host/` calls. The four `blood_ios_*` functions are what Blood's
-/// own `BloodViewController` expects. The `app_*` ones are the same as in `web/frame.blood`.
+/// The iPhone host and BloodViewController call the shared app here.
 namespace peebee.ios
 
 struct State {
@@ -7,16 +6,16 @@ struct State {
     surface: ui.ios.Surface<peebee.app.Msg>
     /// Text waiting for the host to copy it out.
     out: str = ""
-    caption: str = ""
 }
 
 /// The most a box may hold, in bytes.
 priv const MOST_TYPED: u32 = 4096
 
 @export("blood_ios_open")
-pub fn open(_saved: [u8]) -> u64 {
+pub fn open(data: [u8]) -> u64 {
+    let app = peebee.app.App.start_bytes(data) ?? return 0
     std.hot.box_new<State>(State {
-        app: peebee.app.App.start(peebee.app.Host { server: "", client: "", device: "", device_id: "", version: "", saved: "" })
+        app
         surface: ui.ios.Surface.new<peebee.app.Msg>(256, .Dark)
     })
 }
@@ -40,6 +39,10 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         } else if kind != ui.engine.EV_PREEDIT {
             ui.ios.route_with(mut s.surface.window, mut s.app, ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, peebee.app.draw, peebee.app.on)
         }
+        if kind == ui.engine.EV_DOWN && showing(s) {
+            s.app.hear(.Touched)
+            s.surface.window.invalidate()
+        }
         s.surface.step_hidden_with(s.app, handle, peebee.app.draw)
         if s.app.follow(mut s.surface.window) {
             s.surface.window.invalidate()
@@ -50,7 +53,11 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
             }
         }
         s.surface.show_single_line(handle, 0.0, 0)
-        let requests = s.surface.requests(if ui.engine.current_field(s.surface.window, s.surface.window.focused()) is .Some(_) { MOST_TYPED } else { 0 }, false)
+        let field = ui.engine.current_field(s.surface.window, s.surface.window.focused())
+        let requests = s.surface.requests(if field.is_some() { MOST_TYPED } else { 0 }, false)
+        // The two free bits below the editor size go to peebee_stepped.
+        if showing(s) { requests |= 64 }
+        if field.is_some() && peebee.app.secret_field(s.surface.window) { requests |= 128 }
         // Scrolled in BloodViewController. Stop coasting at either end of the list.
         if kind == ui.engine.EV_SCROLL && before != s.surface.window.eph.scroll_clock { requests | 32u32 } else { requests }
     }
@@ -83,45 +90,28 @@ priv fn difference(old: [u8], new: [u8]) -> Option<(u64, u64, str)> {
 }
 priv fn inside(b: u8) -> bool { b & 0xc0 == 0x80 }
 
-/// Starts the app over with what the host knows, as JSON for [[peebee.app.Host]].
-@export("app_start")
-pub fn start(handle: u64, data: [u8]) -> bool { std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.start_bytes(mut s.surface.window, data) }) ?? false }
+@export("app_crop")
+pub fn crop(w: u64, h: u64, width: u64, height: u64, turned: bool) -> peebee.app.Crop {
+    if turned { peebee.app.crop(h, w, width, height) } else { peebee.app.crop(w, h, width, height) }
+}
 
 /// Tells the app that something happened, as JSON for [[peebee.app.Event]].
 @export("app_hear")
 pub fn hear(handle: u64, data: [u8]) -> bool { std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.hear_bytes(mut s.surface.window, data) }) ?? false }
 
+/// Takes an HTTP reply without wrapping the body in JSON.
+@export("app_reply")
+pub fn reply(handle: u64, id: u64, status: u64, data: [u8]) -> bool {
+    std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.hear_bytes(mut s.surface.window, data, .Some((id, status))) }) ?? false
+}
+
 /// Readies what the app wants done, as a JSON list, and gives its length. Empty lists give 0.
 @export("app_todo")
-pub fn todo(handle: u64) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let all = s.app.take()
-    if s.caption != s.app.player.line || all.any({ d => d is .NativePlayer }) {
-        s.caption = s.app.player.line.clone()
-        all.push(.Caption { line: s.caption.clone() })
-    }
-    peebee.app.todo_json(all, mut s.out)
-}
+pub fn todo(handle: u64) -> u32 { std.hot.try_with_box_mut<State, u32>(handle, { mut s => peebee.app.todo_json(s.app.take(), mut s.out) }) ?? 0 }
 
-@export("app_showing")
-pub fn showing(handle: u64) -> bool {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
-    defer { std.hot.box_put<State>(handle, move s) }
+priv fn showing(s: State) -> bool {
     for p in s.surface.window.surfaces() { if p.visible && p.slot_id == peebee.app.FILM { return true } }
     false
-}
-
-/// Readies the box that is being typed in, as a JSON list of one [[peebee.app.Seen]] or none, and gives its length.
-@export("app_typing")
-pub fn typing(handle: u64) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    if ui.engine.current_field(s.surface.window, s.surface.window.focused()) is .None { return 0 }
-    let one: Vec<peebee.app.Seen> = []
-    for x in peebee.app.seen(s.surface.window) { if x.focused && x.role == "textbox" { one.push(x.clone()) } }
-    s.out = std.json.encode<Vec<peebee.app.Seen>>(one)
-    s.out.len().to_u32()
 }
 
 /// Copies out what the last of the calls above readied.

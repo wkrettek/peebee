@@ -236,7 +236,7 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
         a.panel.steps = REVEAL_STEPS
         a.scrolling = true
     }
-    let visible = if a.resume_from > 0 && a.host.overlays && a.host.under && (key == "resume" || key == "next") && a.shelf(key).is_some() {
+    let visible = if a.resume_from > 0 && a.host.ios() && (key == "resume" || key == "next") && a.shelf(key).is_some() {
         let row = a.going_on()
         let first = a.resume_start(row.len(), a.wide)
         if first < row.len() { row[first].id.clone() } else { "" }
@@ -257,7 +257,7 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
     if !a.whole.is_empty() { a.start_whole() }
     if again { a.enter() }
     a.put_place_right(key)
-    if a.host.overlays && a.host.under && a.screen() is .Page { id } && key == "page/$id" {
+    if a.host.ios() && a.screen() is .Page { id } && key == "page/$id" {
         if a.ready == id && a.item(id) is .Some(i) && !a.ready_for(id, i.position) {
             a.drop_following()
             a.ask_ready()
@@ -274,7 +274,7 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
 /// What is known about an item: its own page's answer if that is in, or else any list it is in.
 pub fn App.item(a: App, id: str) -> Option<Item> {
     if a.shelf("page/$id") is .Some(s) && !s.items.is_empty() { return .Some(s.items[0].clone()) }
-    if a.host.overlays && a.host.under && a.shelf("resume") is .Some(s) {
+    if a.host.ios() && a.shelf("resume") is .Some(s) {
         for i in s.items { if i.id == id { return .Some(i.clone()) } }
     }
     for s in a.shelves { for i in s.items { if i.id == id { return .Some(i.clone()) } } }

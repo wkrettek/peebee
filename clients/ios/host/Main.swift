@@ -87,8 +87,7 @@ final class PlayerViewController: BloodViewController {
 final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
     private(set) var controller: AVPlayerViewController?
     private(set) var inPicture = false
-    private let subtitle = SubtitleOverlay()
-    var selectSubtitle: (Int?) -> Void = { _ in }
+    let subtitle = SubtitleOverlay()
     private var prepared: AVPlayerViewController?
     private weak var presenter: UIViewController?
 
@@ -116,13 +115,11 @@ final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
         presenter = page
         controller = vc
         film.system = self
-        subtitle.attach(to: vc, select: selectSubtitle)
+        subtitle.attach(to: vc) { index in
+            if let index { Host.shared.hear(["SelectSubtitle": ["index": index]]) }
+            else { Host.shared.hear("NativeSubtitle") }
+        }
         page.present(vc, animated: false)
-    }
-
-    func caption(_ line: String) { subtitle.caption(line) }
-    func subtitles(_ names: [String], selected: Int, picture: Bool = false) {
-        subtitle.tracks(names, selected: selected, picture: picture)
     }
 
     func close() {

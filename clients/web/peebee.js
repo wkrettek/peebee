@@ -12,11 +12,11 @@ const encoder = new TextEncoder(), decoder = new TextDecoder()
 const words = document.getElementById('words'), access = document.getElementById('access')
 
 let ui, send, announce = () => {}
-// Hands JSON to one of the app's functions.
-function give(fn, value) {
-  const bytes = encoder.encode(JSON.stringify(value)), at = ui.exports.blood_alloc(Math.max(bytes.length, 1), 16) >>> 0
+// HTTP bodies go straight to the app. Other events are JSON.
+function give(fn, value, ...args) {
+  const bytes = encoder.encode(fn === 'app_reply' ? value : JSON.stringify(value)), at = ui.exports.blood_alloc(Math.max(bytes.length, 1), 16) >>> 0
   new Uint8Array(ui.exports.memory.buffer, at, bytes.length).set(bytes)
-  try { return ui.exports[fn](ui.handle, at, bytes.length) } finally { ui.exports.blood_free(at, Math.max(bytes.length, 1)) }
+  try { return ui.exports[fn](ui.handle, ...args, at, bytes.length) } finally { ui.exports.blood_free(at, Math.max(bytes.length, 1)) }
 }
 // Takes the JSON that one of them has ready, or null.
 function take(fn, ...args) {
@@ -32,6 +32,7 @@ function take(fn, ...args) {
 
 const screenSize = () => `${innerWidth}x${innerHeight} of ${window.screen.width}x${window.screen.height}`
 const hear = event => { if (!ui.dead) { give('app_hear', event); send() } }
+const reply = ({ id, status, body }) => { if (!ui.dead) { give('app_reply', body, BigInt(id), BigInt(status)); send() } }
 let mine = read('peebee.saved') // The sign-in that this tab has.
 let leaving = false // A request made while the page closes has to outlive it.
 const film = player(document.getElementById('picture'), hear)
@@ -60,7 +61,7 @@ function prepareStop() {
     worker.onerror = () => { channel.ready = false }
     channel.port.onmessage = ({ data }) => {
       if (data === 'ready') channel.ready = true
-      else hear({ Reply: data }) // The browser may bring the page back.
+      else reply(data) // The browser may bring the page back.
     }
     stop = channel
   } catch { /* If workers are blocked the tab can still try. */ }
@@ -117,7 +118,7 @@ const jobs = {
       text = await res.text()
       status = res.status
     } catch { status = 0 }
-    hear({ Reply: { id, status, body: text } })
+    reply({ id, status, body: text })
   },
   Wake({ id, after }) {
     clearTimeout(wakes[id]?.timer)

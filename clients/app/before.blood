@@ -70,7 +70,7 @@ fn App.is_old(a: App, key: str) -> bool { a.shelf(key) is .Some(s) && s.old }
 /// Somebody goes on with a film by a list that may be old.
 fn App.guess_place(mut a: App, item: str, from: f64) {
     if from <= 0.0 { return }
-    let phone = a.host.overlays && a.host.under
+    let phone = a.host.ios()
     let key = if phone && a.expects(.Shelf { key: "page/$item" }) { "page/$item" } else { "resume" }
     if !a.is_old(key) && !(phone && a.expects(.Shelf { key: key.clone() })) { return }
     if a.item(item) is .Some(i) && (i.position.to_f64() / 10000000.0 - from).abs() < 1.0 { a.player.guess = .Some((key, from)) }

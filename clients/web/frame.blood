@@ -47,11 +47,23 @@ pub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32
 
 /// Starts the app over with what the page knows, as JSON for [[peebee.app.Host]].
 @export("app_start")
-pub fn app_start(handle: u64, data: [u8]) -> bool { std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.start_bytes(mut s.surface.win, data) }) ?? false }
+pub fn app_start(handle: u64, data: [u8]) -> bool {
+    std.hot.try_with_box_mut<State, bool>(handle, { mut s =>
+        s.app = peebee.app.App.start_bytes(data) ?? return false
+        s.surface.win.invalidate()
+        true
+    }) ?? false
+}
 
 /// Tells the app that something happened, as JSON for [[peebee.app.Event]].
 @export("app_hear")
 pub fn app_hear(handle: u64, data: [u8]) -> bool { std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.hear_bytes(mut s.surface.win, data) }) ?? false }
+
+/// Takes an HTTP reply without wrapping the body in JSON.
+@export("app_reply")
+pub fn app_reply(handle: u64, id: u64, status: u64, data: [u8]) -> bool {
+    std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.hear_bytes(mut s.surface.win, data, .Some((id, status))) }) ?? false
+}
 
 /// Readies what the app wants done, as a JSON list, and gives its length. Empty lists give 0.
 @export("app_todo")
