@@ -86,15 +86,19 @@ for (const name of FILMS) {
   }))
 }
 
-test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
-  const n = door.log.length; door.lists.length = 0
-  await app.click('screen recording', 'button')
+const waitForPlay = async () => {
   let previous
   await until('Play to settle inside the window', async () => {
-    const play = await app.find('Play', 'button'), settled = play && play.y === previous && play.y + play.h <= SIZE.height
+    const play = await app.find('Play', 'button'), settled = play && play.y === previous && play.y >= 0 && play.y + play.h <= SIZE.height
     previous = play?.y
     return settled
   }, 5000)
+}
+
+test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
+  const n = door.log.length; door.lists.length = 0
+  await app.click('screen recording', 'button')
+  await waitForPlay()
   eye.seen.length = 0; door.next({}); door.next({ late: 2000 }); await app.click('Play', 'button')
   // The first piece is enough for the first picture.
   await until('a picture', () => eye.seen.some(s => s.top >= 0), 10000); assert.ok(!door.log.slice(n).filter(l => /hls1/.test(l.path))[1]?.status, 'it waited for the second piece')
@@ -447,13 +451,19 @@ test('APP-3518 a film that the server converts', { timeout: 90000 }, async () =>
   await leave()
 })
 
+const playTongues = async () => {
+  // The player can fetch the file as soon as the film's page opens.
+  const n = door.log.length
+  await app.click('Tongues', 'button'); await room.listen(); await room.further(100); await waitForPlay()
+  eye.seen.length = 0; await app.click('Play', 'button')
+  return n
+}
+
 test('APP-34951 a film is heard in the language of the person, and as the file that it is', { timeout: 30000 }, async () => {
   const usual = (await api.get('/Users/Me')).json.Configuration, set = c => api.post(`/Users/Configuration?userId=${api.userId}`, { ...usual, ...c })
   const id = (await api.movie('Tongues')).Id
   const heard = async () => {
-    // The player can fetch the file as soon as the film's page opens.
-    const n = door.log.length
-    await app.click('Tongues', 'button'); await room.listen(); await room.further(100); await app.click('Play', 'button')
+    const n = await playTongues()
     try {
       await room.further(3200)
       const requests = door.log.slice(n).filter(l => l.path.toLowerCase().includes(`/${id}/`))
@@ -467,17 +477,21 @@ test('APP-34951 a film is heard in the language of the person, and as the file t
   } finally { await set({}) }
 })
 test('APP-34953 another sound track while the film plays', { timeout: 30000 }, async () => {
-  const [german, english] = (await api.items('recursive=true&searchTerm=Tongues&fields=MediaStreams')).Items[0].MediaStreams.filter(m => m.Type === 'Audio').map(m => m.DisplayTitle.replace(/ - Default$/, '')), at = () => Number(process.hrtime.bigint())
-  await app.click('Tongues', 'button'); eye.seen.length = 0; await room.listen(); await room.further(100); const n = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
+  const film = (await api.items('recursive=true&searchTerm=Tongues&fields=MediaStreams')).Items[0]
+  const [german, english] = film.MediaStreams.filter(m => m.Type === 'Audio').map(m => m.DisplayTitle.replace(/ - Default$/, '')), at = () => Number(process.hrtime.bigint())
+  const n = await playTongues()
+  await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   try {
-    await room.further(1500); const files = door.log.slice(n).length; await app.click('Audio', 'button'); await app.click(german, 'button'); const says = at(); await room.further(4200); await app.click('Audio', 'button'); await app.click(english, 'button')
+    await room.further(1500)
+    assert.ok(door.log.slice(n).some(l => l.path.toLowerCase().includes(`/${film.Id}/`) && l.given > 0), 'received bytes for Tongues')
+    await app.click('Audio', 'button'); await app.click(german, 'button'); const says = at(); await room.further(4200); await app.click('Audio', 'button'); await app.click(english, 'button')
     const tone = at(), recording = 1700
     // A freeze on the last switch has no next picture to measure the gap against.
     await room.further(recording)
     await until('a picture past the English recording', () => eye.seen.findLast(s => s.top >= 0)?.t >= tone / 1e6 + recording, 5000)
     // The number that the change cut off can't be understood.
     const seen = eye.seen.filter(s => s.top >= 0), marks = room.marks().filter(m => m.at < tone - 6e8 || m.at > tone + 5e8), off = marks.map(m => { const s = seen.find(s => s.top === m.second * 24); return s ? Math.round(m.at / 1e6 - s.t) : NaN })
-    assert.ok(files > 0 && marks.length >= 3 && marks[0].at < says + 1.6e9 && marks.at(-1).at < tone + 5e8, JSON.stringify(marks.map(m => [m.second, (m.at - says) / 1e6]))); assert.deepEqual(off.filter(o => !(Math.abs(o) < 60)), [], `${off}`)
+    assert.ok(marks.length >= 3 && marks[0].at < says + 1.6e9 && marks.at(-1).at < tone + 5e8, JSON.stringify(marks.map(m => [m.second, (m.at - says) / 1e6]))); assert.deepEqual(off.filter(o => !(Math.abs(o) < 60)), [], `${off}`)
     const x = room.heard(), quiet = t => { const i = Math.round((t - room.zero) / 1e9 * 48000); return !x.slice(i, i + 4800).some(v => Math.abs(v) > .02) }; assert.ok(!quiet(says + 5e8), 'German is late'); assert.ok(!quiet(tone + 5e8), 'English is late')
     for (let i = 1; i < seen.length; i++) {
       const a = seen[i - 1], b = seen[i], gap = b.t - a.t
