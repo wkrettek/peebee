@@ -1661,7 +1661,10 @@ scenario('APP-5304 the server\'s token', async () => {
     const [w, h] = CLIENT === 'web' ? [320, 568] : [480, 640]
     await app.resize(w, h)
     // The browser can clip the exposed bounds to the viewport. Check against the form itself.
-    const field = await app.see('GitHub token', { role: 'textbox' })
+    const field = await until('the token field in the resized window', async () => {
+      const box = await app.find('GitHub token', 'textbox')
+      return box && box.x >= 0 && box.x + box.w <= w && box
+    }, 10000)
     for (const name of ['Save', 'Remove the token', 'Cancel']) {
       const c = await app.see(name, { role: 'button' })
       assert.ok(c.x >= field.x - 1 && c.y >= 0 && c.x + c.w <= field.x + field.w + 1 && c.y + c.h <= h, `${name} fits the form at ${w} × ${h}`)
