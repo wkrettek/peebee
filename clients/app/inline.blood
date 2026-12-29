@@ -17,6 +17,7 @@ fn App.inline_open(a: App) -> bool {
 }
 
 fn App.browsing(a: App) -> Screen {
+    if a.player.on_card { return .Home }
     if a.inline_open() { a.screens[a.panel.depth - 1].clone() } else { a.screen() }
 }
 

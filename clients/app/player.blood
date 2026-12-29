@@ -130,8 +130,8 @@ pub struct Player {
     previous: str = "", album: str = "", artist: str = "", cover: str = ""
     /// Nobody was there to say which one that is.
     unsaid: bool = false
-    /// Where it began, if that came from a list that may be old. Otherwise -1.
-    guess: f64 = -1.0
+    /// The shelf being refreshed and the position we took from it.
+    guess: Option<(str, f64)> = .None
     /// Where the film is, or will be once it has started or jumped.
     pub at: f64 = 0.0
     buffered: f64 = 0.0
@@ -139,9 +139,11 @@ pub struct Player {
     /// Whether it should be moving. What the button offers is the opposite.
     pub going: bool = true
     waiting: bool = false
+    on_card: bool = false
     unseen: f64 = -1.0
     stalls: Stalls = Stalls {}
     pub failed: bool = false
+    failure: str = ""
     /// Its file isn't on the server any more, or not now.
     pub missing: bool = false
     /// Whether the server was asked for it.
@@ -239,7 +241,12 @@ struct Sheet { number: u64, picture: u32 }
 /// How many sheets are kept: the one that is shown and the next.
 const SHEETS: u64 = 2
 
-fn ticks(seconds: f64) -> i64 { (seconds * 10000000.0).to_i64() }
+// A resume position must match its preparation after conversion to seconds and back.
+fn ticks(seconds: f64) -> i64 { (seconds * 10000000.0 + 0.5).to_i64() }
+
+fn App.awaiting_video(a: App) -> bool {
+    a.host.overlays && a.host.under && a.player.open && !a.player.started && !a.player.failed && !a.player.song
+}
 
 fn App.play(mut a: App, item: str, from: f64) {
     let i = a.item(item) ?? Item { id: item.clone(), title: "", kind: "" }
@@ -248,8 +255,10 @@ fn App.play(mut a: App, item: str, from: f64) {
     a.missed = !a.failed.is_empty()
     a.failed = []
     a.leave_place()
+    let home = a.screen() is .Home
     a.screens.push(.Player)
     a.open_film(i, from)
+    a.player.on_card = home && a.awaiting_video() && a.shows_card(item)
     a.guess_place(item, from)
 }
 
@@ -291,26 +300,27 @@ fn App.selected_quality(a: App) -> i64 {
 }
 
 /// The quality that somebody chose, for the server.
-fn App.most(a: App) -> str {
+fn App.most(a: App, quality: i64) -> str {
     // A chosen quality is for films only.
-    let chosen = if a.player.song { 0 } else { a.selected_quality() }
+    let chosen = if a.player.song { 0 } else { quality }
     if chosen <= 0 && a.ours { return "" }
     ",\"MaxStreamingBitrate\":${if chosen > 0 { chosen } else { NO_LIMIT }}"
 }
 /// Asks the server how to play the film on this device.
 fn App.ask_stream(mut a: App, changing: bool = false) {
-    a.player.joining = 0
+    let joined = std.mem.take(mut a.player.joining)
     if !changing { a.cancel_change() }
     if !a.player.open { return }
     // An answer that is still on its way is for something else.
     a.player.early = false
-    a.waiting.retain { w => !(w.want is .Stream) }
+    a.waiting.retain { w => w.id != joined && !(w.want is .Stream) }
+    a.held.retain { w => !(w.want is .Stream) }
     a.player.stalls = Stalls {}
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let drawn: Option<i64> = if a.player.change is .Some(c) { .Some(c.picture) } else { a.player.drawn }
     let burn = drawn is .Some(index) && index >= 0
     let as_it_is = !a.player.converted && !burn
-    let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded && !burn}${a.most()},\"DeviceProfile\":$can}"
+    let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded && !burn}${a.most(a.selected_quality())},\"DeviceProfile\":$can}"
     if a.player.encoded && a.host.overlays && a.host.under { body = "{\"AllowAudioStreamCopy\":false,${body[1..body.len()]}" }
     if drawn is .Some(n) { body = "{\"SubtitleStreamIndex\":$n,${body[1..body.len()]}" }
     let audio = if changing && a.host.overlays { a.player.selected_sound() } else { a.player.wish }
@@ -395,7 +405,7 @@ fn App.ask_how(mut a: App, id: str) {
     let sound = if a.usual.item == id { "\"MediaSourceId\":\"${a.usual.source}\",\"AudioStreamIndex\":${a.usual.sound}," } else { "" }
     let convert = a.screen() is .Page { .. } || a.host.overlays
     let from = if a.screen() is .Home && a.laying == id { a.laying_at } else if a.screen() is .Page { .. } && a.item(id) is .Some(i) { i.position } else { 0 }
-    a.ask(.Readied { id: id.clone(), quality: a.likes.quality, at: from }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"IsPlayback\":false,\"StartTimeTicks\":$from,\"EnableTranscoding\":$convert${a.most()},\"DeviceProfile\":$can}")
+    a.ask(.Readied { id: id.clone(), quality: a.likes.quality, at: from }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"IsPlayback\":false,\"StartTimeTicks\":$from,\"EnableTranscoding\":$convert${a.most(a.likes.quality)},\"DeviceProfile\":$can}")
 }
 fn App.got_ready(mut a: App, item: str, at: i64, v: std.json.Value) {
     // On its page, on Home when it is this one's turn, or behind the episode before it.
@@ -456,14 +466,16 @@ fn App.finish_preparation(mut a: App, status: u64, body: str) {
     } else { a.ask_stream() }
 }
 
+const PLAY_DENIED: str = "Ask the server administrator for playback access."
+
 /// A saved picture subtitle must not prevent an otherwise playable film from starting.
-fn App.no_stream(mut a: App) {
+fn App.no_stream(mut a: App, reason: str = "Ask the server administrator to check video conversion.") {
     if a.player.tracks.is_empty() && (a.player.drawn ?? -1) >= 0 {
         a.player.drawn = .Some(-1)
         a.player.subtitle_unavailable = true
         return a.ask_stream()
     }
-    a.cannot_play()
+    a.cannot_play(reason)
 }
 
 /// The server's answer about how to play it.
@@ -471,6 +483,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     let server = a.me.server.clone()
     if !a.player.open { return }
     let (early, was, heard) = (std.mem.take(mut a.player.early), a.player.source.clone(), a.player.tongue)
+    if text(v, "ErrorCode") == "NotAllowed" { return a.cannot_play(PLAY_DENIED) }
     let list = v.get_view("MediaSources")
     let .Some(all) = list else { return a.no_stream() }
     let .Some(s) = all.at_view(0) else { return a.no_stream() }
@@ -503,6 +516,10 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     if early && a.host.overlays && a.host.under && a.how.any({ k => k.item == a.player.item && k.tag != text(s, "ETag") }) {
         let item = a.player.item.clone()
         a.how.retain { k => k.item != item }
+        a.player.tracks = []
+        a.player.clear_cues()
+        a.waiting.retain { w => !(w.want is .Cues) }
+        a.held.retain { w => !(w.want is .Cues) }
     } else if early && a.player.direct && a.player.source == was && a.player.tongue == heard && (tongue < 0 || tongue == heard) { return }
     let url = if a.player.direct && a.player.song {
         "$server/Audio/${a.player.item}/stream?static=true&mediaSourceId=${a.player.source}&ApiKey=${a.me.token}"
@@ -521,6 +538,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     if a.host.loud { a.todo.push(.Volume { level: a.volume() }) }
     if a.host.quick { a.todo.push(.Speed { rate: if a.player.song { 1.0 } else { a.likes.speed } }) }
     a.player.started = true
+    a.player.on_card = false
     a.player.tongue = tongue
     a.player.tongues = if small { [] } else { tongues_in(s) }
     a.player.laid = false
@@ -626,13 +644,16 @@ fn App.looked_for_file(mut a: App, item: str, status: u64) {
     a.cannot_play()
 }
 
-fn App.cannot_play(mut a: App) {
+fn App.cannot_play(mut a: App, reason: str = "Check your connection or try a lower quality in Settings.") {
     if !a.player.open { return }
     // Whatever was known of it, the server is asked first from now on.
     let item = a.player.item.clone()
     a.how.retain { k => k.item != item }
     a.player.early = false
     a.player.failed = true
+    a.player.guess = .None
+    a.player.on_card = false
+    a.player.failure = reason.clone()
     a.player.going = false
     a.player.waiting = false
     a.player.line = ""
@@ -643,6 +664,8 @@ fn App.cannot_play(mut a: App) {
 /// the way, such as playing the file as it is, gets another chance too.
 fn App.play_again(mut a: App) {
     if !a.player.open || !a.player.failed { return }
+    a.waiting.retain { w => !(w.want is .There { .. }) }
+    a.held.retain { w => !(w.want is .There { .. }) }
     // It gets a new session from the server, so the old one ends.
     if a.player.told { a.ask(.Ignored, "POST", "/Sessions/Playing/Stopped", a.player.report()) }
     a.player.told = false
@@ -717,7 +740,11 @@ fn App.media(mut a: App, now: Playback, at: f64) {
         a.look_for_file()
         return
     }
-    if at >= 0.0 { a.player.at = at }
+    if at >= 0.0 {
+        // AVKit can jump without sending the in-app seek command.
+        if a.system_player() && (at - a.player.at).abs() > 1.0 { a.player.guess = .None }
+        a.player.at = at
+    }
     if a.note.starts_with("Couldn't switch ") && at >= a.player.awake { a.note = "" }
     a.player.waiting = now is .Waiting
     match now {
@@ -845,11 +872,12 @@ fn App.end_film(mut a: App) -> bool {
     if told && a.packed(a.player.item) is .Some(_) { a.note_place() }
     if told { a.left_at(a.player.item.clone(), ticks(a.player.at)) }
     for s in a.player.previews.sheets { if s.picture != 0 { a.todo.push(.Drop { id: s.picture }) } }
+    let joined = a.player.joining
     a.player = Player {}
     a.note = ""
     a.failed = []
-    a.waiting.retain({ w => !(w.want is .Stream | .Cues | .Previews | .Next | .Follows { .. }) })
-    a.held.retain({ w => !(w.want is .Stream | .Cues | .Previews | .Next | .Follows { .. }) })
+    a.waiting.retain({ w => w.id != joined && !(w.want is .Stream | .There { .. } | .Cues | .Previews | .Next | .Follows { .. }) })
+    a.held.retain({ w => !(w.want is .Stream | .There { .. } | .Cues | .Previews | .Next | .Follows { .. }) })
     a.todo.push(.Stop)
     if told { a.ask(.Stopped, "POST", "/Sessions/Playing/Stopped", last) }
     missed && !told
@@ -859,14 +887,16 @@ fn App.end_film(mut a: App) -> bool {
 fn App.closing(mut a: App) {
     a.give_back_now()
     if !a.player.open { return }
+    if !a.player.told && a.awaiting_video() { return a.stop_playing() }
     if !a.player.told { return }
     a.player.told = false
     a.player.told_at = a.player.at
     a.note_place()
+    if a.host.overlays && a.host.under { a.left_at(a.player.item.clone(), ticks(a.player.at)) }
     a.player.going = false
     let body = a.player.report()
     a.todo.push(.Pause)
-    a.ask(.Ignored, "POST", "/Sessions/Playing/Stopped", body)
+    a.ask(if a.host.overlays && a.host.under { .Stopped } else { .Ignored }, "POST", "/Sessions/Playing/Stopped", body)
 }
 
 /// Has the host fill the screen, or stop that.
@@ -967,6 +997,7 @@ fn App.jump(mut a: App, to: f64) { a.jump_near(to, 0.0) }
 fn App.jump_near(mut a: App, to: f64, loose: f64) {
     if !a.player.open { return }
     if a.player.failed { return }
+    a.player.guess = .None
     a.player.stalls = Stalls {}
     a.player.unseen = -1.0
     a.player.at = a.player.within(to)
@@ -1286,14 +1317,18 @@ fn App.subtitle(mut a: App, which: Option<u64>, native: bool = false) {
     a.ask_stream()
 }
 
+fn Player.clear_cues(mut p: Player) {
+    p.cues = []
+    p.script = .None
+    p.overlay = SubtitleImage {}
+    p.line = ""
+    p.alert = -1.0
+}
+
 fn App.apply_subtitle(mut a: App, which: Option<u64>, native: bool = false) {
     a.player.native_subtitle = native
     a.player.track = which
-    a.player.cues = []
-    a.player.script = .None
-    a.player.overlay = SubtitleImage {}
-    a.player.line = ""
-    a.player.alert = -1.0
+    a.player.clear_cues()
     a.player.awake = a.player.at + STAY
     if native { return a.fetch_cues() }
     let (language, name) = if a.player.track is .Some(i) && a.player.tracks.get_view(i) is .Some(t) { (likes_of(t), t.name.clone()) } else { ("off", "") }
@@ -1588,21 +1623,23 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
             let what = if p.song { "song" } else if a.item(p.item) is .Some(i) && i.kind == "Episode" { "episode" } else { "film" }
             say(mut v, "cannot", if p.missing { "This $what's file is missing" } else { "Can't play this" }, ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
             v.describe(0, ALERT)
-            if p.missing {
+            if p.missing || a.host.overlays && a.host.under {
                 let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
-                let why = wrap(mut v, "It may have been moved or deleted, or its drive isn't connected.", font, a.player_room(v.width()), 4)
+                let reason = if p.missing { "It may have been moved or deleted, or its drive isn't connected." } else { p.failure }
+                let why = wrap(mut v, reason, font, a.player_room(v.width()), 4)
                 v.col("why", ui.Box { w: .Fill, align: .Center }) { mut v => for n in 0..why.len() { say(mut v, "line-$n", why[n], ui.Style { font }) } }
             }
             button(mut v, "once more", "Try again", .PlayAgain)
             if a.reports() { button(mut v, "tell", BUTTON, .WriteReport) }
             v.space()
-        } else if p.waiting && !p.offering() && p.choosing == .Nothing {
+        } else if (p.waiting || a.awaiting_video()) && !p.offering() && p.choosing == .Nothing {
             v.space()
             v.row("buffering", ui.Box { w: .Hug, align: .Center, gap: 12.0, pad: ui.Insets.xy(18.0, 12.0), style: v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.9)), radius: ROUND }) }) { mut v =>
                 ui.kit.spinner(mut v, "spinner", 22.0, t.accent)
                 say(mut v, "wait", "Loading", ui.Style { color: .Some(t.text), font: ui.Font.sized(17.0, ui.FACE_MEDIUM) })
                 v.describe(0, STATUS)
             }
+            if a.awaiting_video() { button(mut v, "cancel", "Cancel", .Back) }
             v.space()
         }
         if shown && !a.host.overlays && p.change.is_some() && a.note.is_empty() && p.choosing == .Nothing {
