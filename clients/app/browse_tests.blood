@@ -109,6 +109,17 @@ test "APP-10 Continue watching moves by points and keeps its stills while scroll
     assert a.follow(mut w) && a.glide.alpha == 1.0
     w.input_with(mut a, .Tick { now_ns: a.glide.until + 230_000_000 }, draw, on)
     assert a.follow(mut w) && a.glide.alpha == 0.0
+    // With the heading scrolled away, the top bar leads directly to the first card.
+    assert scroll(mut w, a.list(), 86.0)
+    w.invalidate()
+    frame(mut a, mut w, 150, [])
+    let tabs = w.routing.displayed.tabs
+    let at = tabs.find_index({ t => t.owner.key == cards.bits }) ?? 0
+    assert at > 0 && tabs[at - 1].owner.key != carousel_arrow("next").bits
+    w.input_with(mut a, .Focus { id: ui.Id { bits: tabs[at - 1].owner.key } }, draw, on)
+    frame(mut a, mut w, 151, [])
+    frame(mut a, mut w, 152, [.Tab])
+    assert w.focused() == first
 }
 
 test "a film page offers to resume, until it is marked watched" {

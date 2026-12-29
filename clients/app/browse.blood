@@ -194,7 +194,11 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     if passed {
         // The handle comes last. Shift+Tab from the first control wraps past it.
         let shift = if handle { !scene.routing.displayed.tabs.is_empty() && scene.routing.displayed.tabs[0].owner.key == a.here.bits }
-            else if strip { a.here != carousel_arrow("prev") && a.here != carousel_arrow("next") }
+            else if strip {
+                let tabs = scene.routing.displayed.tabs
+                let at = tabs.find_index({ t => t.owner.key == scene.focused().bits }) ?? 0
+                !tabs.is_empty() && tabs[(at + 1) % tabs.len()].owner.key == a.here.bits
+            }
             else { a.here == back }
         let _ = scene.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift } }, draw, on)
     }
