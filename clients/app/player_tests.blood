@@ -153,6 +153,8 @@ test "a film that failed can be tried again, from where it was" {
     assert !a.player.failed && a.screen() == .Player
     let asked = wishes(mut a)
     assert asked[0] == "http://s/Sessions/Playing/Stopped 420000000" && asked[1].contains("PlaybackInfo")
+    for w in a.waiting.clone() { if w.want is .There { .. } { a.hear(.Reply { id: w.id, status: 404, body: "" }) } }
+    assert !a.player.failed
     // Pressed twice, it counts once.
     press(mut a, .PlayAgain)
     assert a.take().is_empty()
@@ -739,7 +741,13 @@ test "APP-4730 iOS prepares only the first Continue Watching title and resumes i
         assert a.expects(.Stream) == !hls
         if !hls {
             let .Some(check) = a.waiting.find({ w => w.want == .Stream }) else { assert false; return }
-            a.hear(.Reply { id: check.id, status: 200, body: answer.replace("v1", "v2") })
+            let old = a.waiting.find({ w => w.want is .Cues })
+            a.player.line = "Old caption"
+            let replacement = answer.replace("v1", "v2").replace("English", "Italian").replace("/en.vtt", "/it.vtt")
+            a.hear(.Reply { id: check.id, status: 200, body: replacement })
+            assert a.player.line.is_empty() && a.player.tracks[0].name == "Italian"
+            assert a.waiting.any({ w => w.want is .Cues && w.path == "/it.vtt" })
+            if old is .Some(w) { assert !a.waiting.any({ q => q.id == w.id }) }
             assert a.take().any({ d => d is .Play { hls: false, .. } })
         }
     }
@@ -913,6 +921,15 @@ test "a new setting for sound also counts for what was got ready before" {
     a.prefer(.Audio(""))
     press(mut a, .Play { id: "e1", from: 0 })
     assert !a.player.started && a.player.wish == -1
+}
+
+test "APP-34957 prepare the next episode at the saved quality during a pending change" {
+    let a = two_episodes()
+    let _ = a.take()
+    a.likes.quality = 4000000
+    a.player.change = .Some(StreamChange { picture: -1, quality: 2000000 })
+    a.ask_how("e2")
+    assert request(mut a).4.contains("\"MaxStreamingBitrate\":4000000")
 }
 
 test "APP-34957 the next episode is got ready when somebody reaches for the controls or the end is near, once" {
@@ -1292,6 +1309,89 @@ test "APP-20 stay in the selected iOS player when retrying a missing picture" {
     a.hear(.Reply { id, status: 200, body: STREAM })
     assert a.take().any({ d => d is .NativePlayer })
     assert a.likes.peebee_player
+}
+
+test "APP-2863 returning to Home refreshes progress without losing the visible card" {
+    let a = at_home()
+    a.host.overlays = true
+    a.host.under = true
+    a.host.readies = true
+    let body = r#"[{"Id":"f1","Name":"Red Tide","Type":"Movie","RunTimeTicks":4000000000,"UserData":{"PlaybackPositionTicks":700000000}},{"Id":"f2","Name":"Blue","Type":"Movie","ImageTags":{"Primary":"art"}}]"#
+    a.ask_onward()
+    for (id, _, path) in asked(mut a) { a.hear(.Reply { id, status: 200, body: if path.contains("/Resume") { body.replace("700000000", "1000000000") } else { "[]" } }) }
+    let (warm, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: warm, status: 200, body: STREAM })
+    assert a.take().any({ d => d is .Ready { at, .. } && at == 100.0 })
+    press(mut a, .ResumePage(1))
+    let art = a.going_on()[1].glimpse()
+    let .Some(event) = event_in(r#""Foreground""#) else { assert false; return }
+    a.hear(move event)
+    let jobs = asked(mut a)
+    assert jobs.len() == 2 && a.resume_from == 1 && a.going_on()[1].glimpse() == art
+    for (id, _, path) in jobs { a.hear(.Reply { id, status: 200, body: if path.contains("/Resume") { body.clone() } else { "[]" } }) }
+    let refresh = a.take()
+    assert a.resume_from == 1 && a.going_on()[1].glimpse() == art && a.going_on()[0].position == ticks(70.0)
+    assert refresh.any({ d => d is .Unready })
+    let .Some(probe) = asked_how(a).get_cloned(0) else { assert false; return }
+    assert probe.body.contains("\"StartTimeTicks\":700000000")
+    a.hear(.Reply { id: probe.id, status: 200, body: STREAM })
+    assert a.take().any({ d => d is .Ready { at, .. } && at == 70.0 })
+    a.hear(.Foreground)
+    let late = asked(mut a)
+    press(mut a, .ResumePage(0))
+    press(mut a, .Play { id: "f1", from: ticks(70.0) })
+    assert a.take().any({ d => d is .Play { at, .. } && at == 70.0 })
+    a.hear(.Media { now: .Playing, at: 130.0 })
+    heard(mut a)
+    a.hear(.Remote { press: .Stop })
+    for (id, _, path) in late { if path.contains("/Resume") { a.hear(.Reply { id, status: 200, body: body.clone() }) } }
+    assert a.going_on()[0].position == ticks(130.0)
+}
+
+test "APP-20 cancelling a pending iOS card detaches its preparation before a second tap" {
+    let a = at_home()
+    a.host.overlays = true
+    a.host.under = true
+    a.host.readies = true
+    let position: i64 = 1_000_640_000
+    a.stock("resume", [Item { id: "f1", title: "Red Tide", kind: "Movie", ticks: ticks(400.0), position }], 0)
+    let (old, _, _, _, _) = request(mut a)
+    press(mut a, .Play { id: "f1", from: position })
+    let pending = screen_of(a)
+    assert pending.contains("button Cancel") && pending.contains("status Loading Red Tide")
+    assert pending.contains("heading Continue watching")
+    press(mut a, .Play { id: "f1", from: position })
+    assert a.player.joining == old
+    press(mut a, .Back)
+    let _ = a.take()
+    press(mut a, .Play { id: "f1", from: position })
+    let (fresh, _, _, _, _) = request(mut a)
+    assert fresh > old
+    a.hear(.Reply { id: old, status: 200, body: STREAM })
+    a.hear(.Awake { id: WAKE_PREPARE + old })
+    assert a.take().is_empty() && !a.player.started
+    a.hear(.Closing)
+    a.hear(.Reply { id: fresh, status: 200, body: FILE })
+    assert a.screen() == .Home && !a.take().any({ d => d is .Play { .. } | .NativePlayer })
+}
+
+test "APP-28 an invalid playback response offers a retry for that title at the same position" {
+    let a = at_home()
+    a.host.overlays = true
+    a.host.under = true
+    press(mut a, .Show("f1"))
+    let _ = a.take()
+    press(mut a, .Play { id: "f1", from: ticks(100.0) })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: "broken" })
+    let error = screen_of(a)
+    assert error.contains("heading Red Tide") && error.contains("button Try again") && error.contains("button Back")
+    assert error.contains("text The server sent an invalid reply. Try again.")
+    press(mut a, .PlayAgain)
+    let (retry, _, _, _, body) = request(mut a)
+    assert body.contains("\"StartTimeTicks\":1000000000")
+    a.hear(.Reply { id: retry, status: 200, body: STREAM })
+    assert a.take().any({ d => d is .Play { at, .. } && at == 100.0 })
 }
 
 test "APP-27 a native caption choice keeps the saved language and waits for picture switches" {

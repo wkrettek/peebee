@@ -69,17 +69,23 @@ fn App.keep_libraries(mut a: App) {
 fn App.is_old(a: App, key: str) -> bool { a.shelf(key) is .Some(s) && s.old }
 /// Somebody goes on with a film by a list that may be old.
 fn App.guess_place(mut a: App, item: str, from: f64) {
-    if from > 0.0 && a.is_old("resume") && a.item(item) is .Some(i) && (i.position.to_f64() / 10000000.0 - from).abs() < 1.0 { a.player.guess = from }
+    if from <= 0.0 { return }
+    let phone = a.host.overlays && a.host.under
+    let key = if phone && a.expects(.Shelf { key: "page/$item" }) { "page/$item" } else { "resume" }
+    if !a.is_old(key) && !(phone && a.expects(.Shelf { key: key.clone() })) { return }
+    if a.item(item) is .Some(i) && (i.position.to_f64() / 10000000.0 - from).abs() < 1.0 { a.player.guess = .Some((key, from)) }
 }
 /// Now it is known where they were. The film goes there, unless they moved in it themselves.
-fn App.put_place_right(mut a: App) {
-    let from = a.player.guess
-    a.player.guess = -1.0
-    if !a.player.open || from < 0.0 { return }
-    let .Some(s) = a.shelf("resume") else { return }
+fn App.put_place_right(mut a: App, key: str) {
+    let .Some((which, from)) = a.player.guess else { return }
+    if which != key { return }
+    a.player.guess = .None
+    let .Some(s) = a.shelf(key) else { return }
     for i in s.items { if i.id == a.player.item {
         let to = i.position.to_f64() / 10000000.0
-        if (to - from).abs() > 1.0 { a.jump(to) }
+        if (to - from).abs() <= 1.0 { return }
+        a.jump(to)
+        if a.awaiting_video() { a.ask_stream() }
         return
     } }
 }

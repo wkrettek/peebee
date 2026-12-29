@@ -94,6 +94,15 @@ fn App.rested(mut a: App) {
     }
 }
 
+// A stop or Undo asks for the page once the server has the new position.
+fn App.saving_place(a: App) -> bool { a.returning.is_some() || a.expects(.Stopped) || a.expects(.Returned) }
+
+fn App.foreground(mut a: App) {
+    if !a.signed_in() || a.player.open || a.saving_place() { return }
+    if a.browsing() is .Home { a.ask_onward() }
+    if a.screen() is .Page { .. } { a.enter() }
+}
+
 /// One message of the server.
 fn App.told(mut a: App, text: str) {
     let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return }

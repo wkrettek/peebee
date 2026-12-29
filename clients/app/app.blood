@@ -149,6 +149,8 @@ pub enum Event {
     FullScreen { on: bool }
     /// The window is closing. Do what [[App.take]] then gives before it does.
     Closing
+    /// The app returned from the background and may have missed progress on another device.
+    Foreground
     /// Go on from this screen to each of these, as [[App.trail]] names them.
     Follow { trail: Vec<str> }
     /// Someone used a media key, the lock screen or a headset.
@@ -680,6 +682,7 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.player.awake = a.player.at + STAY
         }
         .FullScreen { on } => a.full = on
+        .Foreground => a.foreground()
         .Closing => {
             a.closing()
             // There is no time left to wait for an answer.
@@ -1062,8 +1065,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     // It plays from this device, and goes on without the server, or starts without it.
     if status == 0 && w.want is .Stream && a.own_file(a.player.item) is .Some(_) { return a.start_alone() }
-    if status == 0 && w.want is .Stream && !a.player.started && a.host.overlays && a.host.under {
-        return a.cannot_play()
+    if status == 0 && w.want is .Stream && a.awaiting_video() {
+        return a.cannot_play("Check your connection to the server and try again.")
     }
     // Then the film only starts a little later.
     if w.want is .Readied { .. } && status != 200 && status != 401 {
@@ -1153,7 +1156,10 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             // The password box keeps what was typed, because it may well be right.
             a.note = "Too many tries. Wait a little, then try again."
         } else if w.want is .Stream {
-            if status == 400 || status == 403 { a.no_stream() } else { a.cannot_play() }
+            if status == 403 { a.no_stream(PLAY_DENIED) }
+            else if status == 400 { a.no_stream() }
+            else if status == 404 { a.cannot_play("This title is unavailable. Go back and choose another title.") }
+            else { a.cannot_play("The server couldn't start playback. Try again later.") }
         } else if w.want is .Folder { .. } && status == 404 {
             a.note = "Check the server’s access to this folder"
             if w.want is .Folder { path } { a.adding.closed = home_in(path) }
@@ -1243,6 +1249,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 for v in a.views { for s in mut a.screens { if s is .Library { id: of, name } && of == v.id && name != v.name { s = .Library { id: v.id.clone(), name: v.name.clone() } } } }
             }
             .Shelf { key } => {
+                let progress = key == "resume" || key == "next" || key.starts_with("page/") || key.starts_with("show/")
+                if progress && a.host.overlays && a.host.under && a.saving_place() { return }
                 let total = if w.path.ends_with("&limit=$FIRST") { number(v, "TotalRecordCount") } else { 0 }
                 a.stock_page(key, items_in(v), id, total)
                 a.keep_list(key, w.path, body)
@@ -1277,9 +1285,9 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         }
     } catch {
         std.json.Bad { .. } | std.NotFound { .. } => {
+            if stream && !a.player.started { return a.cannot_play("The server sent an invalid reply. Try again.") }
             if !pack_smaller.is_empty() && a.carrying == pack_smaller { a.carrying = "" }
             if !pack_how.is_empty() { a.leave_behind(pack_how) }
-            if stream && !a.player.started { return a.cannot_play() }
             a.note = "Unexpected server response"
         }
     }
@@ -1322,6 +1330,11 @@ fn App.come_back(mut a: App) {
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if !(msg is .Reveal(_)) { a.moved = true }
     a.refocus = ui.Id.none()
+    // Another choice on Home cancels the pending title. Repeated taps keep the same request.
+    if a.player.on_card && !(msg is .Back | .Hover { .. } | .Unhover | .Stayed { .. } | .Look | .Arrive { .. } | .Reveal(_) | .Settle { .. }) {
+        if msg is .Play { id, .. } && id == a.player.item { return move cmds }
+        a.stop_playing()
+    }
     // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
     let touch = if msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Qualities | .Quality(_) | .Mute | .Volume { .. } | .Faster(_) | .Speeds | .FullScreen | .NextEpisode | .Back {
         std.mem.take(mut a.player.touch)

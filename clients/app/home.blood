@@ -93,6 +93,11 @@ fn wide_across(width: f32) -> (u64, f32) {
 fn App.resume_start(a: App, count: u64, across: u64) -> u64 {
     std.num.min(a.resume_from, count.saturating_sub(across))
 }
+fn App.shows_card(a: App, id: str) -> bool {
+    let row = a.going_on()
+    let start = a.resume_start(row.len(), a.wide)
+    row.find_index({ i => i.id == id }) is .Some(n) && n >= start && n < start + a.wide
+}
 
 fn carousel_arrow(key: str) -> ui.Id { in_rows().child("resume").child("head").child(key).child("open") }
 
@@ -175,7 +180,8 @@ fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
         for n in start..std.num.min(start + a.wide, all.len()) {
             let card = rows.child("resume").child("cards").child(all[n].key())
             plays.push(card.child("play").child("open"))
-            names.push(card.child("name").child("open"))
+            let name = if a.player.on_card && a.player.item == all[n].id { card.child("pending").child("cancel") } else { card.child("name") }
+            names.push(name.child("open"))
         }
         out.push(plays)
         out.push(names)
@@ -514,6 +520,17 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
                     progress(a, w - 24.0, std.num.min(i.position.to_f32() / i.ticks.to_f32(), 1.0), t, mut v)
                 }
             }
+        }
+        if a.player.on_card && a.player.item == i.id {
+            v.row("pending", ui.Box { h: .Fixed(UNDER_H), align: .Center, gap: 8.0 }) { mut v =>
+                ui.kit.spinner(mut v, "spinner", 18.0, t.accent)
+                let cancel = button_width(mut v, "Cancel")
+                let label = std.text.join(wrap(mut v, "Loading ${i.title}", BUTTON_FONT, w - cancel - 36.0, 2), "\n")
+                v.text_box("loading", label, .Fill, .Fixed(UNDER_H), v.style(ui.Style { font: lettered(BUTTON_FONT, label), color: .Some(t.text) }))
+                v.describe(0, STATUS)
+                action_button(mut v, "cancel", "Cancel", .Fixed(cancel), UNDER_H, .Quiet, .Back)
+            }
+            return
         }
         v.stack("name", ui.Box { h: .Fixed(UNDER_H) }) { mut v =>
             // In a browser `ui` shows it here by itself.
