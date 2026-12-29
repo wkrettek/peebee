@@ -2,7 +2,7 @@
 namespace peebee.app
 
 @derive(Eq)
-pub enum Preference { Quality(i64), Audio(str), Subtitles(str), CaptionSize(i64), Skip(i64) }
+pub enum Preference { Quality(i64), Audio(str), Subtitles(str), CaptionSize(i64), Skip(i64), NextCard(str) }
 
 fn App.has_downloads(a: App) -> bool {
     if a.bag.is_empty() { return false }
@@ -36,6 +36,7 @@ fn Preference.title(p: Preference) -> str {
         .Subtitles(_) => "Subtitle language"
         .CaptionSize(_) => "Subtitle size"
         .Skip(_) => "Skip interval"
+        .NextCard(_) => "Next episode style"
     }
 }
 
@@ -44,6 +45,7 @@ fn Preference.label(p: Preference) -> str {
         .Quality(rate) => rate_name(rate)
         .CaptionSize(size) => "$size%"
         .Skip(seconds) => "$seconds seconds"
+        .NextCard(style) => match style { "compact" => "Compact", "minimal" => "Minimal", _ => "Episode card" }
         .Audio(code) | .Subtitles(code) => {
             if code == "off" { return "Off" }
             for (key, name) in LANGUAGES { if key == code { return name.clone() } }
@@ -60,6 +62,7 @@ fn Preference.options(p: Preference) -> Vec<Preference> {
             for rate in QUALITIES { choices.push(.Quality(rate)) }
         }
         .CaptionSize(_) => for size in SIZES { choices.push(.CaptionSize(size)) }
+        .NextCard(_) => for style in ["", "compact", "minimal"] { choices.push(.NextCard(style.clone())) }
         .Skip(_) => for seconds in [10i64, 15, 30] { choices.push(.Skip(seconds)) }
         .Audio(_) | .Subtitles(_) => {
             if p is .Subtitles(_) { choices.push(.Subtitles("off")) }
@@ -83,6 +86,7 @@ fn App.prefer(mut a: App, move p: Preference) {
         .Subtitles(code) => a.likes.subtitles = move code
         .CaptionSize(size) => a.likes.caption_size = size
         .Skip(seconds) => a.likes.skip = seconds
+        .NextCard(style) => a.likes.next_card = move style
     }
     a.preference = .None
     a.keep_likes()
@@ -132,7 +136,7 @@ fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             if a.host.ios() {
                 tick(mut v, "pref-player", "Use Peebee player", a.likes.peebee_player, t, .PeebeePlayer)
             }
-            for (key, p) in [("quality", Preference.Quality(a.likes.quality)), ("audio", Preference.Audio(a.likes.audio.clone())), ("subtitles", Preference.Subtitles(a.likes.subtitles.clone())), ("caption-size", Preference.CaptionSize(a.likes.caption_size)), ("skip", Preference.Skip(a.likes.skip))] {
+            for (key, p) in [("quality", Preference.Quality(a.likes.quality)), ("audio", Preference.Audio(a.likes.audio.clone())), ("subtitles", Preference.Subtitles(a.likes.subtitles.clone())), ("caption-size", Preference.CaptionSize(a.likes.caption_size)), ("skip", Preference.Skip(a.likes.skip)), ("next-card", Preference.NextCard(a.likes.next_card.clone()))] {
                 door(mut v, key, p.title(), p.label(), "", t, .EditPreference(p.clone()))
             }
             tick(mut v, "pref-autoplay", "Play next episode automatically", a.likes.autoplay, t, .Autoplay)

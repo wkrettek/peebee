@@ -43,7 +43,7 @@ fn wishes(mut a: App) -> Vec<str> {
             .Keep { text } => out.push("keep $text")
             .FullScreen { on } => out.push("full $on")
             .Sound { stream } => out.push("sound $stream")
-            .Stage { .. } | .Unstage | .NativePlayer | .Caption { .. } | .Subtitles { .. } | .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
+            .Stage { .. } | .Unstage | .NativePlayer | .UpNext { .. } | .Caption { .. } | .Subtitles { .. } | .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
         }
     }
     out
@@ -981,6 +981,49 @@ test "a new setting for sound also counts for what was got ready before" {
     assert !a.player.started && a.player.wish == -1
 }
 
+test "APP-1110 the card follows the playhead and Hide leaves autoplay on" {
+    let a = two_episodes()
+    press(mut a, .Play { id: "e1", from: 0 })
+    a.player.started = true
+    a.player.length = 400.0
+    a.player.next = "e2"
+    a.hear(.Media { now: .Playing, at: 379.9 })
+    assert a.up_next_seconds() == 0
+    a.hear(.Media { now: .Paused, at: 380.0 })
+    assert a.up_next_seconds() == 20
+    a.likes.autoplay = false
+    assert a.up_next_seconds() == 0
+    a.likes.autoplay = true
+    a.queue = [Item { id: "q", title: "Queued", kind: "Movie" }]
+    assert a.up_next_seconds() == 0
+    a.queue = []
+    a.hear(.Media { now: .Playing, at: 399.1 })
+    assert a.up_next_seconds() == 1
+    a.hear(.Media { now: .Playing, at: 300.0 })
+    assert a.up_next_seconds() == 0
+    a.hear(.Media { now: .Playing, at: 388.0 })
+    assert a.up_next_seconds() == 12
+    press(mut a, .NextAction { play: false })
+    assert a.up_next_seconds() == 0
+    a.hear(.Media { now: .Ended, at: 400.0 })
+    assert a.player.item == "e2" && !a.player.hide_next
+}
+
+test "APP-1110 the system player offers the next episode and Play now finishes the current one" {
+    let a = two_episodes()
+    a.host.overlays = true
+    a.host.under = true
+    press(mut a, .Play { id: "e1", from: 0 })
+    a.player.started = true
+    a.player.length = 400.0
+    a.player.next = "e2"
+    a.hear(.Media { now: .Playing, at: 382.0 })
+    assert a.take().any({ d => d is .UpNext { seconds: 18, title, .. } && title == "Two" })
+    a.hear(.NextAction { play: true })
+    assert a.player.item == "e2"
+    assert a.waiting.any({ w => w.want is .Stopped && w.body.contains("\"PositionTicks\":4000000000") })
+}
+
 test "APP-34957 prepare the next episode at the saved quality during a pending change" {
     let a = two_episodes()
     let _ = a.take()
@@ -1126,12 +1169,17 @@ test "APP-27 portrait captions follow the visible bottom of the film" {
     a.host.overlays = true
     a.host.under = true
     a.player.line = "Still here"
+    a.player.track = .Some(0)
+    a.player.at = 390.0
+    a.player.next = "e2"
+    a.shelves.push(Shelf { key: "after", items: [Item { id: "e2", title: "Two", kind: "Episode" }] })
     for (ratio, edge) in [(2.0f32, 500.0f32), (1.25f32, 560.0f32)] {
         a.hear(.VideoAspect { ratio })
         let scene = ui.Scene.open<Msg>(256, 400.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = scene.step_with(a, mut shell, ui.OutlineText {}, draw)
         assert seen(scene).any({ n => n.name == "Still here" && n.y >= edge + 8.0 && n.y <= edge + 15.0 })
+        assert seen(scene).any({ n => n.name == "Hide" && n.y + n.h <= edge })
     }
 }
 

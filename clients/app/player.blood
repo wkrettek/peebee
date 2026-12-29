@@ -66,6 +66,7 @@ pub struct Likes {
     pub shows: Vec<ShowTracks> = []
     pub skip: i64 = 10
     pub autoplay: bool = true
+    pub next_card: str = ""
     pub peebee_player: bool = false
     /// How many bits a second a film may take, or 0 for any number.
     pub quality: i64 = 0
@@ -126,7 +127,7 @@ pub struct Player {
     title: str = ""
     /// The song or episode that starts after this one, or empty. `sought` is for episodes.
     next: str = "", sought: bool = false
-    auto: bool = true, countdown: u64 = 0
+    auto: bool = true, hide_next: bool = false, shown_next: u64 = 0
     previous: str = "", album: str = "", artist: str = "", cover: str = ""
     /// Nobody was there to say which one that is.
     unsaid: bool = false
@@ -777,13 +778,8 @@ fn App.media(mut a: App, now: Playback, at: f64, end: f64) {
             if a.player.length > 0.0 && a.player.at > a.player.length - NEARLY { a.player.at = a.player.length }
             if a.player.at < a.player.length { a.stop_playing() } else if a.part_after(a.player.item) is .Some(i) { a.play_on(i) }
             else if !a.queue.is_empty() { a.play_queued() }
-            else if a.likes.autoplay && a.player.auto && !a.player.next.is_empty() && a.item(a.player.next).is_some() {
-                a.player.going = false
-                a.player.started = false
-                a.player.choosing = .Nothing
-                a.player.countdown = 5
-                a.todo.push(.Wake { id: WAKE_NEXT, after: 1000 })
-            } else { a.stop_playing() }
+            else if a.autoplay_next() && a.item(a.player.next) is .Some(i) { a.play_on(i) }
+            else { a.stop_playing() }
             return
         }
         .Failed => {}
@@ -921,7 +917,7 @@ fn App.fill_screen(mut a: App, on: bool) {
 
 pub fn App.controls_shown(a: App) -> bool {
     let p = a.player
-    p.song || p.failed || p.countdown > 0 || !p.going && p.awake >= 0.0 || p.choosing != .Nothing || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
+    p.song || p.failed || !p.going && p.awake >= 0.0 || p.choosing != .Nothing || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
 }
 
 /// What the desktop or the browser may tell about the film that is open.
@@ -1511,7 +1507,6 @@ fn App.player_room(a: App, wide: f32) -> f32 { wide - 2.0 * a.player_inset(wide)
 
 fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
-    if p.countdown > 0 { return up_next(a, mut v) }
     let shown = a.controls_shown()
     let opacity = v.spring("controls", if shown { 1.0 } else { 0.001 }, ui.motion.SWIFT)
     let skip = a.likes.skip.to_f64()
@@ -1602,6 +1597,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             }
             if !p.failed { v.col("below", ui.Box { gap: ROW_GAP, style: bar(a, opacity, false, mut v) }) { mut v => controls(a, t, mut v) } }
         }
+        up_next(a, top, bottom, mut v)
         if words {
             let side = a.player_inset(v.width())
             v.col("captions", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side, top, bottom } }) { mut v =>

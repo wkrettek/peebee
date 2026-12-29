@@ -93,6 +93,7 @@ pub enum Do {
     FullScreen { on: bool }
     NativePlayer
     Caption { line: str }
+    UpNext { seconds: u64, style: str, title: str, place: str, details: str }
     Subtitles { names: Vec<str>, selected: i64, picture: bool }
     /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
     /// Crop to this shape and size at most. A preview sheet has zero bounds and stays whole.
@@ -158,6 +159,7 @@ pub enum Event {
     Remote { press: Remote }
     SelectSubtitle { index: i64 }
     NativeSubtitle
+    NextAction { play: bool }
     /// `id` is the host's number, or 0 for a missing picture. Send the decoded pixel count to bound the cache.
     Picture { url: str, id: u32, pixels: u64 = 0 }
     /// Whether the text reached the clipboard.
@@ -401,7 +403,7 @@ pub enum Msg {
     /// Plays an item from this many ticks on.
     Play { id: str, from: i64 }
     NextSong, PreviousSong, ReopenSong, StopMusic
-    NextEpisode
+    NextEpisode, NextAction { play: bool }
     Toggle
     Skip(f64)
     Jump(f64)
@@ -635,6 +637,7 @@ pub fn App.take(mut a: App) -> Vec<Do> {
             a.player.shown_track = a.player.track
             a.send_subtitles()
         }
+        if a.system_player() && a.player.system_controls { a.send_up_next() }
         if opening || a.caption != a.player.line {
             a.caption = a.player.line.clone()
             a.todo.push(.Caption { line: a.caption.clone() })
@@ -662,7 +665,7 @@ pub fn App.hear(mut a: App, move e: Event) {
             if a.joinable == request { a.joinable = 0 }
             if request != 0 && a.player.joining == request { a.ask_stream() }
         }
-        .Awake { id } => if id == WAKE_START { a.restoring = false } else if id == WAKE_NEXT { a.count_down() } else if id == WAKE_NEWS { a.rested() } else if id == WAKE_HOVER { a.ready_hovered() } else { a.awake() }
+        .Awake { id } => if id == WAKE_START { a.restoring = false } else if id == WAKE_NEWS { a.rested() } else if id == WAKE_HOVER { a.ready_hovered() } else { a.awake() }
         .Told { text } => a.told(text)
         .Deaf => a.deaf()
         .Recalled { folder, key, path, text: kept } => a.recalled(folder, key, path, kept)
@@ -702,6 +705,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Copied { id, ok } => a.copied(id, ok)
         .Gathered { id, name, system, screen, driver } => a.gathered(move id, move name, move system, move screen, move driver)
         .Remote { press } => a.remote(press)
+        .NextAction { play } => a.choose_next(play)
         .NativeSubtitle => if a.system_player() && a.player.system_controls { a.subtitle(.None, true) }
         .SelectSubtitle { index } => if a.system_player() && a.player.system_controls && index >= -1 {
             a.subtitle(if index == -1 { .None } else { .Some(index.to_u64()) })
@@ -1601,6 +1605,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .StopMusic => if a.player.song { a.stop_playing() }
         .NextEpisode => if !a.player.song { a.play_next() }
+        .NextAction { play } => a.choose_next(play)
         .Toggle => a.toggle()
         .Skip(by) => a.skip(by)
         .Jump(to) => a.jump(to)
