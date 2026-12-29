@@ -7,6 +7,7 @@
 // byte-verified content-addressed cache-file fallback if vm.memfd_noexec=2 or a confined LSM blocks memfd execution.
 #define _GNU_SOURCE
 #include "film.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -206,6 +207,18 @@ static int prepare_in_dir(const char *dir, const unsigned char *data, size_t len
     (void)unlink(tmp);
     return -1;
   }
+  /* Best-effort prune of stale peebee-decode-* versions from earlier upgrades.
+   * Safe while older instances run because Linux keeps unlinked inodes alive. */
+  char keep[64];
+  snprintf(keep, sizeof keep, "peebee-decode-%s", tag);
+  DIR *d = opendir(dir);
+  if (d) {
+    for (struct dirent *e; (e = readdir(d)); ) {
+      if (strncmp(e->d_name, "peebee-decode-", 14) != 0 || strcmp(e->d_name, keep) == 0) continue;
+      (void)unlinkat(dirfd(d), e->d_name, 0);
+    }
+    closedir(d);
+  }
   memcpy(out, dest, sizeof dest);
   return 0;
 }
@@ -349,7 +362,9 @@ static int spawn_memfd_execveat(Joint *j, int exec_fd, char *const args[], int b
   int child_exec = -1, child_err = -1;
   const int from[4] = {both1, j->film.fd, j->pictures.fd, j->sound.fd};
   struct rlimit rl;
-  long max_fd = getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur > 0 && rl.rlim_cur < 65536 ? (long)rl.rlim_cur : 4096;
+  long max_fd = 4096;
+  if (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur > 0)
+    max_fd = rl.rlim_cur < 1048576 ? (long)rl.rlim_cur : 1048576;
   if (pipe2(errpipe, O_CLOEXEC) < 0) return -1;
   for (int i = 0; i < 4; i++) {
     give[i] = fcntl(from[i], F_DUPFD_CLOEXEC, 16);

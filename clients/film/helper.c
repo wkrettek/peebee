@@ -1327,6 +1327,8 @@ int main(int argc, char **argv) {
     if (use_chip) {
         if (!peebee_va_load()) _exit(127);
         chip_find();
+        /* Apply Landlock before spawning worker threads so every thread inherits the domain. */
+        if (chip && confine_chip_landlock()) _exit(1);
     }
 #endif
     pthread_t worker, singer;

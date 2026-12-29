@@ -242,14 +242,15 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 
 `clients/film/` is **the player's core**. The app fetches the film into shared memory. On macOS the signed bundle includes a separate sandboxed `peebee-film` helper. On Linux a single minimal C decoder ELF
 (`helper.c` + `va_shim.c`, built once with FFmpeg and dav1d by `build.sh` and embedded inside `peebee-client` via `decoder_embed.c`)
-only decodes: it runs as a separate child process via sealed `memfd_create` + `execveat` (falling back to an atomic `0500` cache file
-if `vm.memfd_noexec=2` or a confined LSM blocks memfd execution), with no GUI/Vulkan libraries, no network, no files and no sign-in token.
+only decodes: it runs as a separate child process via sealed `memfd_create` + `posix_spawn("/proc/<pid>/fd/<fd>")` (with `execveat`
+fallback if `/proc` is unavailable, and an atomic `0500` byte-verified cache file if `vm.memfd_noexec=2` or a confined LSM blocks memfd
+execution), with no GUI/Vulkan libraries, no network, no files and no sign-in token.
 They talk in messages of 128 bytes over a socket, as `film.h` says. `core.blood` decides (which block goes where, which picture counts,
 when a decoder has to go) and touches no file, clock or socket. `message.blood` holds every field of a message against its limits
 before anyone counts with it, because a damaged film can take the decoder over. `joint.c` owns the shared memory and starts and stops the
 decoder. `clients/tryout/` makes random jumps with all of it but without a window, and looks at every picture:
-`e2e/run.sh film`. On Linux, unless somebody chose the processor, the app passes `--chip`, which `dlopen`s `libva`/`libdrm` via `va_shim.c` and
-applies the looser driver sandbox (`confine_chip`). If `libva` is missing or the driver crashes/hangs, the app respawns the CPU-only
+`e2e/run.sh film`. On Linux, unless somebody chose the processor, the app passes `--chip`, which `dlopen`s `libva`/`libdrm` via `va_shim.c`,
+restricts reads to system/driver paths with Landlock (`confine_chip_landlock`, blocking `$HOME`), and applies the driver seccomp filter (`confine_chip`). If `libva` is missing or the driver crashes/hangs, the app respawns the CPU-only
 decoder under the strict allowlist sandbox (`confine_film`) until the app starts again. With `PEEBEE_TRACE=1` the app says when each step of a jump happens.
 
 `clients/icon/` has the icon. `peebee.svg` is the one to draw in. `favicon.svg` has fewer, thicker layers,
