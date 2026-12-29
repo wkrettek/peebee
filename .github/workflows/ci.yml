@@ -86,13 +86,15 @@ jobs:
         if: &compile steps.which.outputs.code == 'true' && steps.verified.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: "${{ runner.temp }}/packages/*.deb", key: "${{ steps.inputs.outputs.debs }}" }
-      - id: setup
+      # Install the tools while the runner restores Blood's workspace and FFmpeg.
+      - name: Start build setup
         if: *compile
-        run: tools/setup.sh clients
         env: { PEEBEE_CI: build, FETCH_BUILD_DEBS: "${{ steps.debs.outputs.cache-hit != 'true' }}" }
-      - if: github.event_name == 'push' && env.PART == 'native' && steps.setup.outputs.cache_debs == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: { path: "${{ runner.temp }}/packages/*.deb", key: "${{ steps.inputs.outputs.debs }}" }
+        run: |
+          exec 9>"$RUNNER_TEMP/setup.log"
+          flock 9
+          (export GITHUB_OUTPUT="$RUNNER_TEMP/setup.out"
+           tools/setup.sh clients && echo ready=true >> "$GITHUB_OUTPUT") >&9 2>&1 &
       # What Blood compiled for main, so that only the change is compiled here. A pull request reads it and never writes it.
       - if: *compile
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -110,16 +112,29 @@ jobs:
         if: steps.which.outputs.code == 'true' && steps.verified.outputs.cache-hit != 'true' && env.PART == 'native'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: ~/.peebee/film-*, key: "film-${{ hashFiles('clients/film/build.sh') }}" }
+      - name: Check build setup
+        id: setup
+        if: *compile
+        run: |
+          trap 'cat "$RUNNER_TEMP/setup.log"' EXIT
+          flock -w 240 "$RUNNER_TEMP/setup.log" true
+          grep -qx ready=true "$RUNNER_TEMP/setup.out"
+          cat "$RUNNER_TEMP/setup.out" >> "$GITHUB_OUTPUT"
+      - if: github.event_name == 'push' && env.PART == 'native' && steps.setup.outputs.cache_debs == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "${{ runner.temp }}/packages/*.deb", key: "${{ steps.inputs.outputs.debs }}" }
       - if: *compile
         env:
           TRYOUT: ${{ contains(fromJSON(steps.which.outputs.matrix).*.suite, 'film') || contains(fromJSON(steps.which.outputs.matrix).*.suite, 'source') }}
         run: |
           . ~/.peebee/env
+          # Keep package receipts and the standard library with the incremental objects.
+          export XDG_CACHE_HOME="$PWD/clients/.blood/cache"
           mkdir -p build
           if [ "$PART" = native ]; then
             (blood pkg fetch && blood build peebee.main -o build/peebee && blood check && blood lint && blood test --all-reaching) &
             server=$!
-            clients/build.sh native
+            PEEBEE_CI=native clients/build.sh native
             wait "$server"
           else
             # Leave the old combined cache's server objects out of web saves.
