@@ -101,9 +101,9 @@ export async function finishSetup(url) {
   const done = await api.post('/Startup/Complete')
   if (done.status !== 204) throw Error(`finishing setup: ${done.status}`)
 }
-export async function fillLibraries(api) {
+export async function fillLibraries(api, media = MEDIA) {
   for (const [name, kind, dir] of [['Movies', 'movies', 'movies'], ['Shows', 'tvshows', 'shows']]) {
-    const r = await addLibrary(api, name, kind, `${MEDIA}/${dir}`)
+    const r = await addLibrary(api, name, kind, `${media}/${dir}`)
     if (r.status !== 204) throw Error(`adding ${name}: ${r.status} ${r.text}`)
   }
   await scan(api, 'the first scan', async () => {
@@ -112,11 +112,11 @@ export async function fillLibraries(api) {
   })
 }
 /// A server that has been set up and scanned, and its administrator.
-export async function readyServer() {
+export async function readyServer(media = MEDIA) {
   const server = await Server.fresh()
   await finishSetup(server.url)
   const admin = await new Api(server.url).as('e2e-admin')
-  await fillLibraries(admin)
+  await fillLibraries(admin, media)
   return { server, admin }
 }
 /// Does `f` while our own protocol is on, which only an administrator can turn on.
