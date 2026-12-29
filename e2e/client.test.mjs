@@ -2407,7 +2407,7 @@ scenario('APP-33 the Tab key reaches all of a long list, and Back returns to whe
   await app.key('right'); await until('the next thumbnail', async () => (await focused())?.name === 'Film 2', 3000)
   await app.key('enter'); await app.see('Film 2', { role: 'heading' })
   await app.key('escape')
-  await until('Back to the second thumbnail', async () => (await focused())?.name === 'Film 2', 3000)
+  await until('Back to the second thumbnail', async () => !await app.find('Film 2', 'heading') && (await focused())?.name === 'Film 2', 3000)
 }), 180000)
 if (CLIENT === 'web') {
 scenario('APP-56 a finger scrolls a list', manyFilms(async () => {
