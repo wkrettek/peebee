@@ -214,11 +214,12 @@ priv fn make_plan(i: peebee.Item, r: peebee.pick.Recipe, beside: i64, session: s
     let safe = ""
     std.url.encode_component(mut safe, session)
     let query = "PlaySessionId=$safe&BesideCount=$beside&VideoStreamIndex=${beside + r.video}&VideoCodec=${if r.copy_video { "copy" } else { "h264" }}&AudioStreamIndex=${if r.audio is .Some(n) { beside + n } else { -1 }}&AudioCodec=${if r.copy_audio { "copy" } else { "aac" }}&VideoBitrate=${r.video_rate}&MaxHeight=${r.height}&MaxAudioChannels=${r.channels}${if r.mp4 { "&SegmentContainer=mp4" } else { "" }}${if r.rough { "&Rough=1" } else { "" }}${if r.follows { "&Follows=1" } else { "" }}${if r.draw is .Some(n) { "&SubtitleStreamIndex=${beside + n}&SubtitleMethod=Encode" } else { "" }}&ApiKey=${me.token.hex()}"
+    let video = find(i, "Video", r.video)
     peebee.media.Plan {
         key: st.secret.id("Stream", "${me.id.hex()} ${i.file_id().hex()} ${i.modified} $query"), user: me.id, session: session.clone()
-        path: i.path.clone(), ticks: i.media.ticks, size: if find(i, "Video", r.video) is .Some(v) { size_of(v, r.height) } else { (0, 0) }, codec: if find(i, "Video", r.video) is .Some(v) { v.codec.clone() } else { "" }, range: if find(i, "Video", r.video) is .Some(v) { v.range.clone() } else { "SDR" }, recipe: r, query
-        stretched: if find(i, "Video", r.video) is .Some(v) && peebee.tracks.is_stretched(v) { .Some((v.width, v.height)) } else { .None }
-        laced: find(i, "Video", r.video) is .Some(v) && v.laced
+        path: i.path.clone(), ticks: i.media.ticks, size: if video is .Some(v) { size_of(v, r.height) } else { (0, 0) }, codec: if video is .Some(v) { v.codec.clone() } else { "" }, range: if video is .Some(v) { v.range.clone() } else { "SDR" }, recipe: r, query
+        stretched: if video is .Some(v) && peebee.tracks.is_stretched(v) { .Some((v.width, v.height)) } else { .None }
+        laced: video is .Some(v) && v.laced
         guessed: recording(i), chip: st.settings.chip.clone()
     }
 }
@@ -310,15 +311,16 @@ test "what a playlist calls a picture" {
 
 priv fn subtitle(a: peebee.Ask, form: peebee.cues.Form, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let i = film(a, st)?
-    let shown = a.numbers[0].to_i64()
-    if shown < i.beside.len().to_i64() {
-        let b = i.beside[shown.to_u64()]
+    let raw = a.numbers[0]
+    if raw < i.beside.len() {
+        let b = i.beside[raw]
         if !gives(b.track.codec, form) { fail peebee.Refuse { status: 400 } }
         // It is what the device asks for already.
         if form == .Vtt && b.track.codec == "webvtt" { return .File(peebee.files.Sending { path: b.path.clone(), mime: "text/vtt; charset=utf-8", more: "Cache-Control: private, no-cache\r\n" }) }
         return .Later(.Subtitle { name: st.secret.id("Subtitles", "${b.path} ${b.size} ${b.modified}"), path: b.path.clone(), loose: .Some(b.track.clone()), all: [(0, form.source())], index: 0, form })
     }
-    let index = shown - i.beside.len().to_i64()
+    if raw - i.beside.len() > std.i64.MAX.to_u64() { fail peebee.Refuse { status: 404 } }
+    let index = (raw - i.beside.len()).to_i64()
     let .Some(wanted) = find(i, "Subtitle", index) else { fail peebee.Refuse { status: 404 } }
     if !gives(wanted.codec, form) { fail peebee.Refuse { status: 400 } }
     // Pictures are large, so those are only taken out one at a time.

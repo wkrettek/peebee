@@ -37,6 +37,7 @@ pub fn Supply.open_list(mut s: Supply, url: str, joint: u64, orders: std.sync.Ch
 pub fn Supply.aim(mut s: Supply, mut core: peebee.film.Core, at_us: i64, back: u64, line: std.sync.Shared<std.sync.Mutex<Line>>) -> Option<u64> {
     if !s.parted { return .None }
     if s.pieces.is_empty() { s.pieces = std.sync.Shared.with_mutex(line, { mut l => l.pieces.clone() }) }
+    if s.pieces.is_empty() { return .None }
     let n: u64 = 0
     for i in 0..s.pieces.len() { if s.pieces[i].at_us <= at_us { n = i } }
     n -= std.num.min(n, back)
@@ -70,6 +71,7 @@ pub fn Supply.buffered(s: Supply, core: peebee.film.Core, picture: i64, line: st
     let length: i64 = 0
     for track in core.tracks { length = std.num.max(length, track.lasts_us) }
     let seconds = length.to_f64() / 1000000.0
+    if core.shape.size == 0 || end <= start { return picture.to_f64() / 1000000.0 }
     if end == core.shape.size { return seconds }
     std.num.min(seconds, picture.to_f64() / 1000000.0 + seconds * (end - start).to_f64() / core.shape.size.to_f64())
 }
@@ -81,7 +83,7 @@ pub fn Supply.lasts(s: Supply) -> i64 {
     last.at_us + last.lasts_us
 }
 /// When the piece begins that the film was opened with, by the list.
-pub fn Supply.opened_at(s: Supply) -> i64 { if s.stretches.is_empty() { 0 } else { s.pieces[s.stretches[0]].at_us } }
+pub fn Supply.opened_at(s: Supply) -> i64 { if s.stretches.is_empty() || s.stretches[0] >= s.pieces.len() { 0 } else { s.pieces[s.stretches[0]].at_us } }
 
 /// Opens the film at `url`. Its first block says how large it is, and the helper needs that one anyway.
 pub fn Supply.open(mut s: Supply, url: str, joint: u64, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, keep: bool = false) needs { std.sys.Net } {
@@ -127,7 +129,7 @@ pub fn Supply.take(mut s: Supply, mut core: peebee.film.Core, line: std.sync.Sha
     if s.parted { s.learn(mut core, line) }
     for (slot, here) in done {
         core.fetched(slot, here)
-        if s.near.contains(slot) { s.near.retain { n => n != slot } } else { s.ordered -= 1 }
+        if s.near.contains(slot) { s.near.retain { n => n != slot } } else { s.ordered = s.ordered.saturating_sub(1) }
     }
     ended
 }
@@ -137,7 +139,7 @@ fn Supply.learn(s: Supply, mut core: peebee.film.Core, line: std.sync.Shared<std
         if l.film == s.film {
             core.none_between = l.over
             let n = l.marks.len()
-            if n > 1 && l.marks[n - 1].piece == l.marks[n - 2].piece + 1 && l.marks[n - 1].byte > l.marks[n - 2].byte {
+            if n > 1 && l.marks[n - 1].piece == l.marks[n - 2].piece + 1 && l.marks[n - 1].byte > l.marks[n - 2].byte && l.marks[n - 2].piece < s.pieces.len() {
                 let bytes = l.marks[n - 1].byte - l.marks[n - 2].byte
                 let ms = std.num.max(s.pieces[l.marks[n - 2].piece].lasts_us / 1000, 1).to_u64()
                 core.shape.ahead = .Some(std.num.clamp(bytes * 10000 / ms / peebee.film.BLOCK + 1, 16, 640))
@@ -148,6 +150,7 @@ fn Supply.learn(s: Supply, mut core: peebee.film.Core, line: std.sync.Shared<std
 fn Supply.source(s: Supply, block: u64) -> From {
     if !s.parted { return .File }
     let stretch = block / APART
+    if s.stretches.is_empty() { return .Pieces { stretch, piece: 0 } }
     // Nothing is wanted from behind the last one, because the core knows that there isn't any.
     .Pieces { stretch, piece: s.stretches[std.num.min(stretch, s.stretches.len() - 1)] }
 }

@@ -126,7 +126,7 @@ priv fn drawn(from: Vec<str>, count: u64, s: Strip, light: str, range: str, over
         peebee.light.prepare(light, range)?
         cmd.cwd = light.clone()
     }
-    peebee.probe.output(cmd, over)?.view_of().to_vec()
+    peebee.probe.output(cmd, over)?.into_vec()
 }
 
 test "a film's name can't add anything to the list" {

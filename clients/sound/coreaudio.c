@@ -3,6 +3,7 @@
 #include <CoreAudio/CoreAudio.h>
 #include <CoreAudio/HostTime.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -106,7 +107,7 @@ void peebee_ear_close(Ear *e) {
         AudioUnitUninitialize(e->unit);
         AudioComponentInstanceDispose(e->unit);
     }
-    close(e->events);
+    if (e->events >= 0) close(e->events);
     free(e);
 }
 
@@ -122,6 +123,7 @@ void *peebee_ear_open(int32_t bell) {
     e->latency = output_latency();
     e->bell = bell;
     e->events = kqueue();
+    if (e->events >= 0) fcntl(e->events, F_SETFD, FD_CLOEXEC);
     struct kevent watch[2];
     EV_SET(&watch[0], bell, EVFILT_READ, EV_ADD, 0, 0, NULL);
     EV_SET(&watch[1], 0, EVFILT_USER, EV_ADD | EV_CLEAR, 0, 0, NULL);
@@ -130,7 +132,7 @@ void *peebee_ear_open(int32_t bell) {
         .mBytesPerPacket = FRAME, .mFramesPerPacket = 1, .mBytesPerFrame = FRAME, .mChannelsPerFrame = 2, .mBitsPerChannel = 32
     };
     AURenderCallbackStruct callback = { render, e };
-    if (!component || kevent(e->events, watch, 2, NULL, 0, NULL) < 0 ||
+    if (!component || e->events < 0 || kevent(e->events, watch, 2, NULL, 0, NULL) < 0 ||
         AudioComponentInstanceNew(component, &e->unit) ||
         AudioUnitSetProperty(e->unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format) ||
         AudioUnitSetProperty(e->unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof callback) ||
@@ -146,12 +148,18 @@ void *peebee_ear_card(int32_t bell) { (void)bell; return NULL; }
 
 static void drain(int bell) {
     char data[64];
-    while (read(bell, data, sizeof data) == sizeof data) {}
+    for (;;) {
+        ssize_t got = read(bell, data, sizeof data);
+        if (got < 0 && errno == EINTR) continue;
+        if (got < (ssize_t)sizeof data) break;
+    }
 }
 
 void peebee_ear_nap(int32_t bell, int32_t ms) {
     struct pollfd f = { .fd = bell, .events = POLLIN };
-    if (poll(&f, 1, ms) > 0) drain(bell);
+    int pr;
+    do { pr = poll(&f, 1, ms); } while (pr < 0 && errno == EINTR);
+    if (pr > 0) drain(bell);
 }
 
 int32_t peebee_ear_step(Ear *e, int64_t wait_us, int64_t least, int64_t *out, size_t n) {

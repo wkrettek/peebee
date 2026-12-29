@@ -322,14 +322,20 @@ priv fn Stream.resume_piece(s: Stream) -> u64 {
 /// Every line repeats the query, so for a long film this is 2 MB, or a hundredth of that when it is `small`.
 priv fn Stream.playlist(s: Stream, small: bool) -> http.Response {
     let longest: i64 = 0
-    let list = ""
     for i in 0..s.cuts.len() {
         let lasts = (if i + 1 < s.cuts.len() { s.cuts[i + 1] } else { s.end }) - s.cuts[i]
         longest = std.num.max(longest, lasts)
-        list.push("#EXTINF:${seconds(lasts)},\nhls1/main/$i.${s.ending()}?${s.plan.query}\n")
     }
-    let text = "#EXTM3U\n#EXT-X-VERSION:${if s.mp4() { "7" } else { "3" }}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:${(longest + 999999) / 1000000}\n#EXT-X-MEDIA-SEQUENCE:0\n${if s.mp4() { "#EXT-X-MAP:URI=\"hls1/main/-1.mp4?${s.plan.playlist_query()}\"\n" } else { "" }}${list}#EXT-X-ENDLIST\n"
-    let r = if small { http.Response.bytes(200, std.compress.gzip.compress_level(text, 1)).with_header("Content-Encoding", "gzip") } else { http.Response.text(200, text) }
+    let ending = s.ending()
+    let out = std.bytes.Bytes.with_capacity(256 + s.cuts.len() * (40 + ending.len() + s.plan.query.len()))
+    out.push_str("#EXTM3U\n#EXT-X-VERSION:${if s.mp4() { "7" } else { "3" }}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:${(longest + 999999) / 1000000}\n#EXT-X-MEDIA-SEQUENCE:0\n")
+    if s.mp4() { out.push_str("#EXT-X-MAP:URI=\"hls1/main/-1.mp4?${s.plan.playlist_query()}\"\n") }
+    for i in 0..s.cuts.len() {
+        let lasts = (if i + 1 < s.cuts.len() { s.cuts[i + 1] } else { s.end }) - s.cuts[i]
+        out.push_str("#EXTINF:${seconds(lasts)},\nhls1/main/$i.$ending?${s.plan.query}\n")
+    }
+    out.push_str("#EXT-X-ENDLIST\n")
+    let r = if small { http.Response.bytes(200, std.compress.gzip.compress_level(out.view_of(), 1)).with_header("Content-Encoding", "gzip") } else { http.Response.bytes(200, out.into_vec()) }
     r.with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store").with_header("Vary", "Accept-Encoding")
 }
 
@@ -588,30 +594,37 @@ priv fn piece(s: Stream, n: u64) -> peebee.Answer needs { std.sys.Fs } {
 /// What comes before the pieces of a stream in MP4, taken from piece `n`.
 priv fn head(s: Stream, n: u64) -> peebee.Answer needs { std.sys.Fs } {
     let path = "${s.dir}/$n.mp4"
-    let bytes = start_of(path, 0, head_length(path))
+    let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return peebee.status(500) }
+    defer std.sys.Fs.close_quiet(move fd)
+    let len = head_length_fd(fd)
+    let bytes = if len > 0 { read_fd(fd, 0, len) } else { std.bytes.Bytes.new() }
     if bytes.is_empty() { return peebee.status(500) }
     .Reply(http.Response.bytes(200, bytes.into_vec()).with_content_type("video/mp4").with_header("Cache-Control", "no-store"))
 }
 
 /// How long the two boxes are that say what is in a piece of MP4: `ftyp` and `moov`. ffmpeg puts them in front of each.
 priv fn head_length(path: str) -> u64 needs { std.sys.Fs } {
-    let first = box_length(start_of(path, 0, 8), b"ftyp")
-    let second = if first > 0 { box_length(start_of(path, first, 8), b"moov") } else { 0 }
+    let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return 0 }
+    defer std.sys.Fs.close_quiet(move fd)
+    head_length_fd(fd)
+}
+priv fn head_length_fd(fd: std.os.Fd) -> u64 needs { std.sys.Fs } {
+    let first = box_length(read_fd(fd, 0, 8), b"ftyp")
+    let second = if first > 0 { box_length(read_fd(fd, first, 8), b"moov") } else { 0 }
     if second > 0 { first + second } else { 0 }
 }
 /// The length of a box of this kind, from its first 8 bytes. 0 if it is another.
 priv fn box_length(b: std.bytes.Bytes, kind: [u8]) -> u64 {
     let v = b.view_of()
     if v.len() < 8 || v[4..8] != kind { return 0 }
-    v[0].to_u64() << 24 | v[1].to_u64() << 16 | v[2].to_u64() << 8 | v[3].to_u64()
+    let len = v[0].to_u64() << 24 | v[1].to_u64() << 16 | v[2].to_u64() << 8 | v[3].to_u64()
+    if len < 8 { 0 } else { len }
 }
-/// `n` bytes of a file, or none if they can't be read. A head is a few thousand, so it can't ask for much.
-priv fn start_of(path: str, at: u64, n: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
-    let out = std.bytes.Bytes.new()
-    if n > 1000000 { return out }
-    let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return out }
+/// `n` bytes of an open file, or none if they can't be read. A head is a few thousand, so it can't ask for much.
+priv fn read_fd(fd: std.os.Fd, at: u64, n: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
+    if n > 1000000 { return std.bytes.Bytes.new() }
+    let out = std.bytes.Bytes.with_capacity(n)
     while out.len() < n && (std.sys.Fs.read_at(fd, at + out.len(), n - out.len(), mut out) ?? 0) > 0 {}
-    std.sys.Fs.close_quiet(move fd)
     if out.len() < n { out.clear() }
     out
 }
@@ -677,14 +690,15 @@ priv fn Media.next_in_line(mut m: Media, launches: std.sync.Channel<Launch>) nee
 priv fn Media.launch(mut m: Media, run: u64, cmd: std.sys.Command, launches: std.sync.Channel<Launch>) -> u64 needs { std.sys.Process } fails { std.sys.IoError } {
     let kid = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Inherit, own_group: true, reset_sigpipe: true })?
     let pid = kid.pid().to_u64()
-    m.running += 1
     if move launches.send(Launch { run, kid: move kid }) is .Err(e) {
         // The server is stopping.
         match move e { .Full { item } | .Closed { item } => {
             let Launch { run: _, kid } = move item
             kid.abort()
         } }
+        fail std.sys.IoError { path: cmd.program.clone(), kind: .BrokenPipe }
     }
+    m.running += 1
     pid
 }
 
@@ -900,11 +914,13 @@ priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, loose: Option<p
         // Said outright, or a file that only calls itself a subtitle could have ffmpeg open others.
         add(mut cmd.args, ["-f", if t.codec == "subrip" { "srt" } else { t.codec.clone() }])
         let words = std.sys.Fs.read_regular_bounded(path, peebee.beside.LARGEST) catch { std.sys.IoError { .. } => return m.refuse(move w, 404) }
+        let utf16 = peebee.beside.from_utf16(words)
+        let enc: Option<str> = if utf16 is .None { peebee.beside.charset(words, t.lang) } else { .None }
         // One with styles is best left as it was written.
-        if form == .Ass && peebee.beside.from_utf16(words) is .None && peebee.beside.charset(words, t.lang) is .None {
+        if form == .Ass && utf16 is .None && enc is .None {
             return m.reply(move w, .Reply(http.Response.bytes(200, words.into_vec()).with_content_type(form.kept().1).with_header("Cache-Control", "private, no-cache")))
         }
-        if peebee.beside.from_utf16(words) is .Some(text) {
+        if utf16 is .Some(text) {
             from = "$run.words"
             try {
                 std.sys.Fs.make_dir_all(dir)?
@@ -913,7 +929,7 @@ priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, loose: Option<p
                 std.sys.Stdio.eprintln("peebee: $what: $kind")
                 return m.refuse(move w, 503)
             } }
-        } else if peebee.beside.charset(words, t.lang) is .Some(c) { add(mut cmd.args, ["-sub_charenc", c]) }
+        } else if enc is .Some(c) { add(mut cmd.args, ["-sub_charenc", c]) }
     } else { add(mut cmd.args, ["-format_whitelist", peebee.probe.CONTAINERS]) }
     add(mut cmd.args, ["-i", if loose is .Some(_) { "file:$from" } else { peebee.probe.input(from) }])
     for (t, f) in all {
@@ -1015,8 +1031,18 @@ priv fn Media.sweep(mut m: Media) needs { std.sys.Fs, std.sys.Process, std.sys.S
             let n = m.streams[i].waiting[0].n
             if m.streams[i].run is .Some(r) && (n < r.from || n >= r.next + REACH) {
                 // The ffmpeg that is at work was started for somebody else, and does well.
-                let Waiting { n: _, since: _, waiter, head: _ } = m.streams[i].waiting.remove(0) ?? return
-                m.refuse(move waiter, 504)
+                let keep: Vec<Waiting> = []
+                let expired = true
+                for w in move std.mem.take(mut m.streams[i].waiting) {
+                    if expired && m.now >= w.since + PATIENCE && (w.n < r.from || w.n >= r.next + REACH) {
+                        let Waiting { n: _, since: _, waiter, head: _ } = move w
+                        m.refuse(move waiter, 504)
+                    } else {
+                        expired = false
+                        keep.push(move w)
+                    }
+                }
+                m.streams[i].waiting = move keep
                 continue
             }
             if m.streams[i].run is .Some(r) { kill(r.pid) }

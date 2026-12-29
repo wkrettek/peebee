@@ -2,7 +2,7 @@
 namespace peebee.scan
 
 pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer>
-    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, sql.Error }
+    needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, sql.Error }
 {
     match a.route {
         "GET library/virtualfolders" => {
@@ -200,7 +200,7 @@ priv fn named_folders(a: peebee.Ask, req: http.Request) -> Vec<str> fails { peeb
     folders
 }
 
-priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error } {
+priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { sql.Db } fails { peebee.Refuse, sql.Error } {
     let name = (a.q("name") ?? "").trim()
     let kind = std.text.ascii_lower_str(a.q("collectionType") ?? "")
     if name.is_empty() || !peebee.Library.supports(kind) { fail peebee.Refuse { status: 400 } }
@@ -563,9 +563,7 @@ priv fn texts_in(files: Vec<std.sys.DirEntry>) -> Map<str, Vec<str>> {
         if !(f.kind is .File) || peebee.beside.codec(ext) is .None { continue }
         let start = std.text.ascii_lower_str(stem)
         loop {
-            let all = out.get_cloned(start) ?? []
-            all.push(f.name.clone())
-            out.insert(start.clone(), all)
+            out.push_entry(start.clone(), f.name.clone())
             let dot = start.rfind(".") ?? break
             start = start[..dot].clone()
         }
@@ -794,7 +792,8 @@ priv fn disc_in(dir: str, inside: Vec<std.sys.DirEntry>, mut out: Haul) -> Optio
     for f in files {
         let low = std.text.ascii_lower_str(f.name)
         // `VTS_02_0.VOB` is a menu. ffmpeg has no way to say a `|` in a name when it joins files.
-        let title = if low.starts_with("vts_") && low.ends_with(".vob") && low.len() == 12 && low.byte(7) != '0' && !at.contains("|") { "${f.name[0..7]}1${f.name[8..]}" } else if low.ends_with(".m2ts") && at != dir { f.name.clone() } else { continue }
+        let is_vob = low.len() == 12 && low.starts_with("vts_") && low.ends_with(".vob") && std.text.is_ascii_digit(low.byte(4)) && std.text.is_ascii_digit(low.byte(5)) && low.byte(6) == '_' && low.byte(7) >= '1' && low.byte(7) <= '9'
+        let title = if is_vob && !at.contains("|") { "${f.name[0..7]}1${f.name[8..]}" } else if low.ends_with(".m2ts") && at != dir { f.name.clone() } else { continue }
         let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(std.path.join(at, f.name))) catch { std.sys.IoError { .. } => continue }
         let before = sizes.get_cloned(title) ?? 0
         sizes.insert(title, before + st.len.to_i64())

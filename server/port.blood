@@ -43,8 +43,8 @@ priv fn listen(port: u16, everywhere: bool) -> Option<std.os.Fd> needs { std.sys
         fail std.sys.io(kind, path)
     } })
 }
-/// EADDRINUSE
-priv fn in_use(e: std.sys.IoError) -> bool { e.kind is .Other { code } && code == 98 }
+/// EADDRINUSE (98 on Linux, 48 on macOS)
+priv fn in_use(e: std.sys.IoError) -> bool { e.kind is .Other { code } && code == (if std.os.linux() { 98 } else { 48 }) }
 
 priv fn homes(port: u16) -> [std.sys.SocketAddr; 2] { [std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, std.sys.SocketAddr.V6 { ip: std.sys.Ipv6Addr.LOCALHOST, port }] }
 

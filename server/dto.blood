@@ -11,13 +11,15 @@ pub fn user(mut j: peebee.J, u: peebee.User, st: peebee.State) {
     j.all(["HasConfiguredEasyPassword", "EnableAutoLogin"], false)
     j.key("Configuration")
     j.open("{")
-    let s = u.prefers.clone()
-    if s.sound is .Some(l) { j.s("AudioLanguagePreference", l) }
-    j.s("SubtitleLanguagePreference", s.subtitle)
-    j.s("SubtitleMode", s.mode)
-    if s.cast is .Some(c) { j.s("CastReceiverId", c) }
-    for (name, on) in [("PlayDefaultAudioTrack", s.default_sound), ("HidePlayedInLatest", s.hide_played), ("RememberAudioSelections", s.keep_sound), ("RememberSubtitleSelections", s.keep_subtitle), ("EnableNextEpisodeAutoPlay", s.next_episode), ("DisplayMissingEpisodes", s.missing), ("DisplayCollectionsView", s.collections), ("EnableLocalPassword", s.local_password)] { j.b(name, on) }
-    for (name, list) in [("GroupedFolders", s.grouped), ("OrderedViews", s.ordered), ("LatestItemsExcludes", s.not_latest), ("MyMediaExcludes", s.not_mine)] { j.raw(name, std.json.encode<Vec<str>>(list)) }
+    if u.prefers.sound is .Some(l) { j.s("AudioLanguagePreference", l) }
+    j.s("SubtitleLanguagePreference", u.prefers.subtitle)
+    j.s("SubtitleMode", u.prefers.mode)
+    if u.prefers.cast is .Some(c) { j.s("CastReceiverId", c) }
+    for (name, on) in [("PlayDefaultAudioTrack", u.prefers.default_sound), ("HidePlayedInLatest", u.prefers.hide_played), ("RememberAudioSelections", u.prefers.keep_sound), ("RememberSubtitleSelections", u.prefers.keep_subtitle), ("EnableNextEpisodeAutoPlay", u.prefers.next_episode), ("DisplayMissingEpisodes", u.prefers.missing), ("DisplayCollectionsView", u.prefers.collections), ("EnableLocalPassword", u.prefers.local_password)] { j.b(name, on) }
+    j.raw("GroupedFolders", std.json.encode<Vec<str>>(u.prefers.grouped))
+    j.raw("OrderedViews", std.json.encode<Vec<str>>(u.prefers.ordered))
+    j.raw("LatestItemsExcludes", std.json.encode<Vec<str>>(u.prefers.not_latest))
+    j.raw("MyMediaExcludes", std.json.encode<Vec<str>>(u.prefers.not_mine))
     j.close("}")
     j.key("Policy")
     j.open("{")
@@ -92,8 +94,6 @@ pub fn view(mut j: peebee.J, l: peebee.Library, user: peebee.Id, st: peebee.Stat
 pub fn list(mut j: peebee.J, l: peebee.lists.List, user: peebee.Id, st: peebee.State) {
     let id = peebee.Id.parse(l.id) ?? user
     let inside = st.inside(l, user)
-    let ticks: i64 = 0
-    for n in inside { ticks += st.items[n].media.ticks }
     j.open("{")
     j.s("Name", l.name)
     j.id("ServerId", st.server)
@@ -106,7 +106,11 @@ pub fn list(mut j: peebee.J, l: peebee.lists.List, user: peebee.Id, st: peebee.S
     j.s("LocationType", "FileSystem")
     j.id("ParentId", st.shelf(l.set))
     j.n("ChildCount", inside.len().to_i64())
-    if !l.set { for name in ["RunTimeTicks", "CumulativeRunTimeTicks"] { j.n(name, ticks) } }
+    if !l.set {
+        let ticks: i64 = 0
+        for n in inside { ticks += st.items[n].media.ticks }
+        for name in ["RunTimeTicks", "CumulativeRunTimeTicks"] { j.n(name, ticks) }
+    }
     j.key("UserData")
     peebee.watch.state_in(mut j, l, id, user, st)
     j.raw("ImageTags", "{}")
@@ -207,10 +211,11 @@ priv fn named(mut j: peebee.J, name: str, kind: peebee.credits.Kind, secret: pee
 
 priv fn credits(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
     if d.has("Genres") && !(i.kind is .MusicAlbum | .Audio) {
-        j.raw("Genres", if i.genres() is .Some(names) { std.json.encode<Vec<str>>(names) } else { "[]" })
+        let genres = i.genres()
+        j.raw("Genres", if genres is .Some(names) { std.json.encode<Vec<str>>(names) } else { "[]" })
         j.key("GenreItems")
         j.open("[")
-        if i.genres() is .Some(names) {
+        if genres is .Some(names) {
             for name in names.view_of() {
                 j.open("{")
                 named(mut j, name, .Genre, st.secret)
@@ -248,7 +253,7 @@ priv fn credits(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
 }
 
 /// The same for what apps expect only when they ask for one item.
-priv fn unknown(mut j: peebee.J, id: peebee.Id, about: Option<peebee.Item> = .None) {
+priv fn unknown(mut j: peebee.J, id: peebee.Id, about: Option<view peebee.Item> = .None) {
     j.lists(["RemoteTrailers", "ExternalUrls", "Chapters", "LockedFields"])
     for key in ["Tags", "Taglines", "ProductionLocations"] { j.raw(key, said(about, key, "[]")) }
     j.raw("ProviderIds", said(about, "ProviderIds", "{}"))
@@ -261,7 +266,7 @@ priv fn unknown(mut j: peebee.J, id: peebee.Id, about: Option<peebee.Item> = .No
 }
 
 /// What is known of `key`, or what stands there usually, as JSON.
-priv fn said(about: Option<peebee.Item>, key: str, usual: str) -> str { if about is .Some(i) { i.said(key) ?? usual.clone() } else { usual.clone() } }
+priv fn said(about: Option<view peebee.Item>, key: str, usual: str) -> str { if about is .Some(i) { i.said(key) ?? usual.clone() } else { usual.clone() } }
 
 /// Writes the item at `n`. Only what the user has done with it is worked out each time.
 pub fn item(mut j: peebee.J, n: u64, user: peebee.Id, st: peebee.State, d: Detail, mut made: peebee.ready.Pieces) {
@@ -335,7 +340,8 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
         if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
         if !i.beside.is_empty() || i.media.tracks.any({ t => t.kind == "Subtitle" }) { j.b("HasSubtitles", true) }
         // Itself and those behind it.
-        if st.children_of(i.id) > 0 { j.n("PartCount", st.children_of(i.id) + 1) }
+        let parts = st.children_of(i.id)
+        if parts > 0 { j.n("PartCount", parts + 1) }
         if d.has("MediaSources") {
             j.key("MediaSources")
             let others: Vec<peebee.Item> = []
@@ -377,10 +383,10 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     if d.has("SortName") { j.s("SortName", i.sort) }
     if d.has("DateCreated") { j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
     if d.has("Etag") { j.s("Etag", etag(i)) }
-    if d.has("CanDelete") { j.b("CanDelete", (d.clears == "all" || d.clears.contains(i.library.hex())) && peebee.remove.possible(i, st)) }
+    if d.has("CanDelete") { j.b("CanDelete", !d.clears.is_empty() && (d.clears == "all" || d.clears.contains(i.library.hex())) && peebee.remove.possible(i, st)) }
     if i.kind is .Series && d.has("DateLastMediaAdded") { j.s("DateLastMediaAdded", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
     if d.full {
-        unknown(mut j, i.id, .Some(i.clone()))
+        unknown(mut j, i.id, .Some(i))
         if plays { peebee.previews.describe(mut j, i) }
     } else {
         if plays && d.has("Trickplay") { peebee.previews.describe(mut j, i) }

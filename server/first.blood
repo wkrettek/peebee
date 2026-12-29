@@ -111,15 +111,26 @@ priv fn forced(i: peebee.Item, want: str, unsaid: bool) -> Option<i64> { best(i,
 priv fn best(i: peebee.Item, want: str, takes: (view peebee.Track, bool, bool) -> bool) -> Option<i64> {
     let found: Option<i64> = .None
     let least: u64 = 99
-    for n in 0..i.beside.len() + i.media.tracks.len() {
-        let own = n < i.beside.len()
-        let t = if own { i.beside[n].track.clone() } else { i.media.tracks[n - i.beside.len()].clone() }
+    for n in 0..i.beside.len() {
+        let t = i.beside[n].track
+        if t.kind != "Subtitle" { continue }
         let fits = want.is_empty() || language(t.lang) == want
-        if t.kind != "Subtitle" || !takes(t, own, fits) { continue }
-        let rank: u64 = (if own { 0 } else { 6 }) + (if t.default { 0 } else { 3 }) + (if !fits { 2 } else if t.forced { 1 } else { 0 })
+        if !takes(t, true, fits) { continue }
+        let rank: u64 = (if t.default { 0 } else { 3 }) + (if !fits { 2 } else if t.forced { 1 } else { 0 })
         if rank < least {
             least = rank
-            found = .Some(if own { n.to_i64() } else { i.beside.len().to_i64() + t.index })
+            found = .Some(n.to_i64())
+        }
+    }
+    let offset = i.beside.len().to_i64()
+    for t in i.media.tracks {
+        if t.kind != "Subtitle" { continue }
+        let fits = want.is_empty() || language(t.lang) == want
+        if !takes(t, false, fits) { continue }
+        let rank: u64 = 6 + (if t.default { 0 } else { 3 }) + (if !fits { 2 } else if t.forced { 1 } else { 0 })
+        if rank < least {
+            least = rank
+            found = .Some(offset + t.index)
         }
     }
     found

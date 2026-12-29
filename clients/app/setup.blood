@@ -165,6 +165,7 @@ fn App.open_above(mut a: App) {
         a.adding.used = a.adding.sift.value.clone()
         a.show_folders("", a.adding.drives.clone())
     } else {
+        while path.len() > 1 && path.ends_with("/") { path = path[..path.len() - 1].clone() }
         let at = path.rfind("/") ?? return
         a.open_folder(if at == 0 { "/" } else { path[..at].clone() })
     }

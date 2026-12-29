@@ -147,10 +147,11 @@ class Native extends Client {
     const c = new Native(); c.dir = home; c.url = url; c.display = `:${display++}`; c.tree = join(MEMORY, `${basename(home)}.json`); rmSync(c.tree, { force: true })
     c.x = spawn('Xvfb', [c.display, '-screen', '0', '1920x1080x24', '-nolisten', 'tcp'], { stdio: 'ignore' })
     c.env = { ...process.env, DISPLAY: c.display, WAYLAND_DISPLAY: '', HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
+    if (process.env.RUNNER_TEMP) c.env.MESA_SHADER_CACHE_DIR ??= process.env.RUNNER_TEMP
     // The bus of a desktop, for the media keys.
     const bus = `unix:path=${join(home, 'bus')}`; rmSync(join(home, 'bus'), { force: true }); c.env.DBUS_SESSION_BUS_ADDRESS = bus
     c.bus = spawn('dbus-daemon', ['--session', '--nofork', '--nopidfile', `--address=${bus}`], { stdio: 'ignore' }); await until('the bus', () => existsSync(join(home, 'bus')), 10000, 25)
-    await until('the display', () => { execFileSync('xdotool', ['getdisplaygeometry'], { env: c.env, stdio: 'ignore' }); return true }, 10000)
+    await until('the display', () => { execFileSync('xdotool', ['getdisplaygeometry'], { env: c.env, stdio: 'ignore' }); return true }, 10000, 25)
     c.log = ''
     // Unless a test is about the window's own size.
     c.proc = spawn(bin, [...(own ? [] : ['--size', `${SIZE.width}x${SIZE.height}`]), '--a11y-file', c.tree], { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] })
