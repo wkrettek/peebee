@@ -152,6 +152,10 @@ final class PeebeeTests: XCTestCase {
         let close = app.buttons.matching(NSPredicate(format: "label IN {'Close', 'Done'}")).firstMatch
         close.tap()
         see("Favourite", 5)
+        tap("Play")
+        XCTAssertTrue(system.waitForExistence(timeout: 10))
+        close.tap()
+        see("Favourite", 5)
         tap("Back")
         tap("Back")
 
@@ -187,10 +191,13 @@ final class PeebeeTests: XCTestCase {
 
         // A clock can advance without a picture. Check the pixels after a fresh resume.
         tap("Position")
+        tap("Full screen")
+        waitForLandscape(true)
         tap("iOS player")
         XCTAssertTrue(system.waitForExistence(timeout: 5))
         see("Play")
         close.tap()
+        waitForLandscape(false)
         let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from'")).firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 10))
         resume.tap()

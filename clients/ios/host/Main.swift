@@ -14,6 +14,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
         window.overrideUserInterfaceStyle = .dark
+        window.backgroundColor = .black
         // The controller wants a file for its own state. We keep none there, so it needn't exist.
         let page = PlayerViewController(snapshotURL: FileManager.default.temporaryDirectory.appendingPathComponent("none"))!
         window.rootViewController = page
@@ -36,17 +37,18 @@ final class PlayerViewController: BloodViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        guard presentedViewController?.isBeingDismissed == true else { return }
+        guard let player = presentedViewController, player.isBeingDismissed else { return }
         if let transition = transitionCoordinator, transition.isInteractive {
             transition.notifyWhenInteractionChanges { context in
-                if !context.isCancelled { Host.shared.returned() }
+                if !context.isCancelled { Host.shared.returned(from: player) }
             }
-        } else { Host.shared.returned() }
+        } else { Host.shared.returned(from: player) }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if presentedViewController == nil { Host.shared.returned() }
+        if !fullScreen && restorePortrait { updateOrientation() }
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -60,15 +62,23 @@ final class PlayerViewController: BloodViewController {
     }
 
     func setFullScreen(_ on: Bool) {
-        guard fullScreen != on, let scene = view.window?.windowScene else { return }
-        if on { restorePortrait = scene.effectiveGeometry.interfaceOrientation.isPortrait }
+        guard fullScreen != on else { return }
+        if on {
+            restorePortrait = view.window?.windowScene?.effectiveGeometry.interfaceOrientation.isPortrait == true
+        }
         fullScreen = on
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
-        guard traitCollection.userInterfaceIdiom == .phone else { return }
+        // UIKit ignores rotation requests while the system player is dismissing.
+        if presentedViewController == nil { updateOrientation() }
+    }
+
+    private func updateOrientation() {
+        guard traitCollection.userInterfaceIdiom == .phone, let scene = view.window?.windowScene else { return }
         setNeedsUpdateOfSupportedInterfaceOrientations()
-        if on || restorePortrait {
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: on ? .landscape : .portrait))
+        if fullScreen || restorePortrait {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: fullScreen ? .landscape : .portrait))
+            if !fullScreen { restorePortrait = false }
         }
     }
 }
@@ -126,7 +136,9 @@ final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
     }
 
     func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(_ player: AVPlayerViewController) -> Bool { false }
-    func playerViewControllerWillStartPictureInPicture(_ player: AVPlayerViewController) { inPicture = true }
+    func playerViewControllerWillStartPictureInPicture(_ player: AVPlayerViewController) {
+        if player === controller { inPicture = true }
+    }
     func playerViewController(_ player: AVPlayerViewController, failedToStartPictureInPictureWithError error: Error) {
         playerViewControllerDidStopPictureInPicture(player)
     }
@@ -139,7 +151,7 @@ final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
     func playerViewControllerDidStopPictureInPicture(_ player: AVPlayerViewController) {
         guard player === controller else { return }
         inPicture = false
-        if player.presentingViewController == nil { Host.shared.returned() }
+        if player.presentingViewController == nil { Host.shared.returned(from: player) }
         else if UIApplication.shared.applicationState == .background { Host.shared.closing() }
     }
 }

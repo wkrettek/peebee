@@ -37,7 +37,7 @@ fn App.liked_sound(a: App, item: str, source: view std.json.Value) -> i64 {
     let of_show = sound_like(source, chosen.audio, chosen.audio_name)
     if of_show >= 0 { of_show } else { sound_like(source, a.likes.audio, "") }
 }
-/// The one with this name goes first, then the server's own choice, then the first in `language`.
+/// A named choice can include commentary. A language preference alone never requests it.
 fn sound_like(source: view std.json.Value, language: str, name: str) -> i64 {
     let .Some(streams) = source.get_view("MediaStreams") else { return -1 }
     if language.is_empty() { return -1 }
@@ -45,9 +45,12 @@ fn sound_like(source: view std.json.Value, language: str, name: str) -> i64 {
     for i in 0..streams.len() {
         let .Some(t) = streams.at_view(i) else { continue }
         if text(t, "Type") != "Audio" || spoken(text(t, "Language")) != language { continue }
+        let title = track_name(t)
+        let named = title == name
+        if !named && (truth(t, "IsCommentary") || std.text.lower(title).contains("commentary") || std.text.lower(text(t, "Title")).contains("commentary")) { continue }
         let fits = 1u64
         if source.get_view("DefaultAudioStreamIndex").is_some() && number(t, "Index") == number(source, "DefaultAudioStreamIndex") { fits += 1 }
-        if track_name(t) == name { fits += 2 }
+        if named { fits += 2 }
         if fits > rank { best = number(t, "Index"); rank = fits }
     }
     best

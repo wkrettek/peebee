@@ -1,0 +1,75 @@
+namespace peebee.app
+
+test "APP-34952 language matching skips commentary unless chosen by name" {
+    let answer = r#"{"MediaSources":[{"Id":"x","DefaultAudioStreamIndex":1,"TranscodingUrl":"/film.m3u8","MediaStreams":[{"Type":"Audio","Index":1,"Language":"eng","Title":"Director COMMENTARY","DisplayTitle":"English"},{"Type":"Audio","Index":2,"Language":"en","DisplayTitle":"English - Commentary"},{"Type":"Audio","Index":3,"Language":"eng","DisplayTitle":"Dialogue"}]}]}"#
+    for choice in ["language", "show", "server"] {
+        let a = two_episodes()
+        a.host.voices = false
+        if choice != "server" { a.likes.audio = "eng" }
+        if choice == "show" { a.likes.shows = [ShowTracks { show: "s1", audio: "eng", audio_name: "English - Commentary" }] }
+        let _ = a.take()
+        press(mut a, .Play { id: "e1", from: 0 })
+        let (id, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id, status: 200, body: answer.clone() })
+        if choice == "server" { assert a.player.started && a.player.tongue == 1; continue }
+        let (_, _, _, _, body) = request(mut a)
+        let index: i64 = if choice == "show" { 2 } else { 3 }
+        assert body.contains("\"AudioStreamIndex\":$index,")
+    }
+}
+
+test "APP-20 backgrounding or closing cancels a pending iOS start" {
+    let a = signed_in()
+    a.host.overlays = true
+    a.host.under = true
+    let _ = a.take()
+    press(mut a, .Play { id: "f1", from: 0 })
+    let (first, _, _, _, _) = request(mut a)
+    a.hear(.Remote { press: .Stop })
+    let _ = a.take()
+    press(mut a, .Play { id: "f2", from: 0 })
+    let (second, _, _, _, _) = request(mut a)
+    a.hear(.Closing)
+    a.hear(.Remote { press: .Pause })
+    a.hear(.Reply { id: first, status: 200, body: FILE })
+    assert !a.take().any({ d => d is .Play { .. } | .NativePlayer })
+    a.hear(.Reply { id: second, status: 200, body: STREAM })
+    assert !a.player.open && !a.take().any({ d => d is .Play { .. } | .NativePlayer })
+}
+
+test "APP-20 the next part opens once in the system player" {
+    let a = signed_in()
+    a.host.overlays = true
+    a.host.under = true
+    a.shelves.push(Shelf { key: "parts/f1", items: [Item { id: "f2", title: "Part two", kind: "Movie" }] })
+    let _ = a.take()
+    press(mut a, .Play { id: "f1", from: 0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: FILE })
+    let _ = a.take()
+    a.hear(.Media { now: .Ended, at: 400.0 })
+    let next = a.take()
+    assert next.any({ d => d is .Stop }) && a.player.item == "f2"
+    let .Some(w) = a.waiting.find({ w => w.want is .Stream }) else { assert false; return }
+    a.hear(.Reply { id: w.id, status: 200, body: STREAM })
+    let start = a.take()
+    assert start.filter({ d => d is .Play { going: true, .. } }).len() == 1
+    assert start.filter({ d => d is .NativePlayer }).len() == 1
+}
+
+test "APP-20 backgrounding before iOS takes a ready film cancels its presentation" {
+    let a = signed_in()
+    a.host.overlays = true
+    a.host.under = true
+    let _ = a.take()
+    press(mut a, .Play { id: "f1", from: 0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: STREAM })
+    assert a.player.started && a.todo.any({ d => d is .NativePlayer })
+    a.hear(.Closing)
+    a.hear(.Remote { press: .Pause })
+    let jobs = a.take()
+    assert !jobs.any({ d => d is .Play { .. } | .NativePlayer }) && jobs.any({ d => d is .Stop })
+    a.hear(.Foreground)
+    assert !a.player.open && a.screen() is .Home
+}

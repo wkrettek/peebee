@@ -887,8 +887,13 @@ fn App.end_film(mut a: App) -> bool {
 fn App.closing(mut a: App) {
     a.give_back_now()
     if !a.player.open { return }
-    if !a.player.told && a.awaiting_video() { return a.stop_playing() }
-    if !a.player.told { return }
+    if !a.player.told {
+        if a.awaiting_video() || a.system_player() && a.todo.any({ d => d is .Play { .. } }) {
+            a.todo.retain { d => !(d is .Play { .. } | .NativePlayer) }
+            a.stop_playing()
+        }
+        return
+    }
     a.player.told = false
     a.player.told_at = a.player.at
     a.note_place()

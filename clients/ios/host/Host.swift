@@ -14,6 +14,12 @@ final class Host {
     private let film = Film()
     private let system = SystemPlayer()
     private var waking = false
+    private var pendingSystem = false
+    private var resumeWhenVisible = false
+    private var background: Bool { UIApplication.shared.applicationState == .background && !system.inPicture }
+    private var visible: Bool {
+        system.inPicture || system.controller != nil || page?.view.window != nil && page?.presentedViewController == nil
+    }
     private lazy var web: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 20
@@ -36,16 +42,21 @@ final class Host {
             else { self?.hear("NativeSubtitle") }
         }
         film.hear = { [weak self] event in
-            if let media = (event as? [String: Any])?["Media"] as? [String: Any],
-               media["now"] as? String == "Ended" {
-                self?.system.close()
+            guard let self else { return }
+            if let media = (event as? [String: Any])?["Media"] as? [String: Any] {
+                switch media["now"] as? String {
+                case "Ended": stop()
+                case "Playing" where background: return film.pause()
+                default: break
+                }
             }
-            self?.hear(event)
+            hear(event)
         }
         page.loadViewIfNeeded()
         let surface = page.view.subviews[0]
         self.surface = surface
         surface.subviews.compactMap { $0 as? UITextField }.first?.addTarget(self, action: #selector(typing), for: .editingDidBegin)
+        page.view.backgroundColor = .black
         surface.backgroundColor = .clear
         // The library follows the keyboard. The player lays out its own safe controls.
         embedded = page.view.constraints.filter { $0.firstItem === surface }
@@ -66,10 +77,32 @@ final class Host {
         }
     }
 
-    func returned() {
-        guard system.controller != nil, !system.inPicture else { return }
-        system.close()
+    func returned(from dismissed: UIViewController? = nil) {
+        guard let current = system.controller else { return presentPlayer() }
+        guard !system.inPicture, dismissed == nil || dismissed === current else { return }
         hear(["Remote": ["press": "Stop"]])
+        jobs()
+    }
+
+    private func stop() {
+        pendingSystem = false
+        resumeWhenVisible = false
+        film.stop()
+        system.close()
+        system.caption("")
+    }
+
+    // The previous controller can still cover the page when the next part is ready.
+    private func presentPlayer() {
+        guard !background else { return }
+        if pendingSystem, let page {
+            system.show(from: page, film: film)
+            pendingSystem = system.controller == nil
+        }
+        if resumeWhenVisible && visible {
+            resumeWhenVisible = false
+            film.resume()
+        }
     }
 
     // MARK: Talking to the app
@@ -112,7 +145,7 @@ final class Host {
         waking = true
         DispatchQueue.main.async { [self] in
             waking = false
-            // The Blood surface is suspended while AVKit covers it, including in PiP.
+            // A covered or inactive surface ignores ticks. Stops and progress still have to go out.
             if system.controller != nil || surface?.window == nil || UIApplication.shared.applicationState != .active { jobs() }
             else { surface?.perform(Selector(("tick:")), with: nil) }
         }
@@ -120,6 +153,7 @@ final class Host {
 
     private func stepped() {
         jobs()
+        if pendingSystem || resumeWhenVisible { presentPlayer() }
         showFilm(app_showing(handle))
         typing()
     }
@@ -182,24 +216,27 @@ final class Host {
         case "Stage": film.stage(url)
         case "Unstage": film.unstage()
         case "Play":
-            let background = UIApplication.shared.applicationState == .background && !system.inPicture
-            film.play(url, at: at, going: !background && (d["going"] as? Bool ?? true))
+            let going = !background && (d["going"] as? Bool ?? true)
+            resumeWhenVisible = going && !visible
+            film.play(url, at: at, going: going && !resumeWhenVisible)
         case "NativePlayer":
-            if let page, UIApplication.shared.applicationState != .background { system.show(from: page, film: film) }
+            pendingSystem = true
+            presentPlayer()
         case "Subtitles":
             system.subtitles(d["names"] as? [String] ?? [], selected: d["selected"] as? Int ?? -1,
                              picture: d["picture"] as? Bool ?? false)
         case "Caption": system.caption(d["line"] as? String ?? "")
         case "FullScreen": page?.setFullScreen(d["on"] as? Bool ?? false)
         case "Speed": film.setSpeed(d["rate"] as? Float ?? 1)
-        case "Pause": film.pause()
-        case "Resume": film.resume()
+        case "Pause":
+            resumeWhenVisible = false
+            film.pause()
+        case "Resume":
+            resumeWhenVisible = !background
+            presentPlayer()
         case "Seek": film.seek(to: at)
         case "Alert": film.alert(at: at)
-        case "Stop":
-            system.close()
-            system.caption("")
-            film.stop()
+        case "Stop": stop()
         default: assertionFailure("the app asked for \(name), which this host doesn't know")
         }
     }
@@ -227,11 +264,18 @@ final class Host {
     /// The app gets a moment to say where the film was left.
     func closing() {
         var task = UIBackgroundTaskIdentifier.invalid
-        task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
+        func finish() {
+            guard task != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = UIApplication.shared.beginBackgroundTask(expirationHandler: finish)
+        resumeWhenVisible = false
+        film.pause()
         hear("Closing")
-        // The surface takes no events in the background, so what it wants is done here.
-        stepped()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { UIApplication.shared.endBackgroundTask(task) }
+        hear(["Remote": ["press": pendingSystem ? "Stop" : "Pause"]])
+        jobs()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: finish)
     }
 
     // MARK: Pictures
