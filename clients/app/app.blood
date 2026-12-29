@@ -122,6 +122,7 @@ pub enum Event {
     /// End of the continuous range loaded at the playhead, in seconds.
     Buffered { end: f64 }
     Staged { ok: bool }
+    StageTimedOut
     /// What decodes the film that plays, whenever that is new. Only from hosts with `chips`.
     Decoded { by: Decoder }
     /// The start of the film that [[Do.Ready]] named is on the disk now, or never will be.
@@ -269,7 +270,7 @@ enum Want {
     /// Whether the file of an item that can't be played is there.
     There { item: str }
     /// The same, for the item whose page is open.
-    Readied { id: str }
+    Readied { id: str, quality: i64 }
     /// What a film is that is taken along, how it plays here, whether it is still theirs, and the server knowing its place.
     Packs { id: str, serial: str }, PacksHow { id: str }, PacksSmaller { id: str }, PacksAfter { id: str }, PacksOn, Serial { id: str }, Settled { id: str }, PlaceTold { id: str, date: str }, PacksWords { id: str, index: i64 }
     /// Which previews there are of the film that is playing.
@@ -622,6 +623,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
         .Staged { ok } => a.staged(ok)
+        .StageTimedOut => a.staged(false, "timed out")
         .Buffered { end } => if a.player.started { a.player.buffered = end }
         .Decoded { by } => a.player.by = by
         .Laid => a.laid_one()
@@ -829,6 +831,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.how = []
     a.laid.clear()
     a.laying = ""
+    a.usual = Usual {}
     if a.player.open { a.todo.push(.Stop) }
     a.fill_screen(false)
     a.player = Player {}
@@ -967,7 +970,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     } }
     let fine = status >= 200 && status <= 299
     if w.want is .Stream && a.player.change.is_some() && status != 401 && status != 0 {
-        return if fine { a.stage(body) } else { a.staged(false) }
+        return if fine { a.stage(body) } else { a.staged(false, "server returned HTTP $status") }
     }
     if fine && w.want is .Stopped | .Playing | .Jumped { a.place_heard(w.body) }
     if w.want is .PacksWords { id: item, index } && status != 401 { return a.got_words(item, index, status, body) }
@@ -1068,7 +1071,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             // The password box keeps what was typed, because it may well be right.
             a.note = "Too many tries. Wait a little, then try again."
         } else if w.want is .Stream {
-            a.cannot_play()
+            if status == 400 || status == 403 { a.no_stream() } else { a.cannot_play() }
         } else if w.want is .Folder { .. } && status == 404 {
             a.note = "Check the server’s access to this folder"
             if w.want is .Folder { path } { a.adding.closed = home_in(path) }
@@ -1171,7 +1174,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 a.player.next = item
                 a.player.auto = v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay")
             }
-            .Readied { id: item } => a.got_ready(item, v)
+            .Readied { id: item, quality } => if quality == a.likes.quality { a.got_ready(item, v) }
             .Packs { id: item, serial } => a.got_packs(item, v, serial)
             .PacksSmaller { id: item } => a.got_smaller(item, v)
             .PacksAfter { id: item } => if a.packed(item) is .Some(n) && v.get_view("Items") is .Some(all) && all.at_view(1) is .Some(x) {

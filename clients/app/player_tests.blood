@@ -288,6 +288,43 @@ test "picture subtitles switch at the current time and only after decoding succe
     assert !a.player.direct && a.player.going && a.player.at == 4.0 && on_now(a) == "Pictures"
 }
 
+test "a picture subtitle uses the converted stream even if the original is playable" {
+    let a = watching(48.0, FILE)
+    a.host.stages = true
+    a.host.overlays = true
+    a.player.tracks = [Track { index: 4, name: "Disc", url: "", language: "eng" }]
+    a.player.track = .None
+    heard(mut a)
+    press(mut a, .Subtitle(.Some(0)))
+    let (id, _, _, _, body) = request(mut a)
+    assert body.contains("\"SubtitleStreamIndex\":4,") && body.contains("\"StartTimeTicks\":480000000")
+    assert body.contains("\"EnableDirectPlay\":false") && body.contains("\"EnableDirectStream\":false")
+    assert body.contains("\"AllowVideoStreamCopy\":false")
+    a.hear(.Reply { id, status: 200, body: STREAM.replace("\"SupportsDirectPlay\":false", "\"SupportsDirectPlay\":true") })
+    assert a.take().any({ d => d is .Stage { url, .. } && url.contains("master.m3u8") })
+    a.hear(.Staged { ok: true })
+    assert on_now(a) == "Disc" && !a.player.direct
+    heard(mut a)
+    press(mut a, .Subtitle(.None))
+    let (off, _, _, _, plain) = request(mut a)
+    assert plain.contains("\"EnableDirectPlay\":true") && plain.contains("\"SubtitleStreamIndex\":-1,")
+    a.hear(.Reply { id: off, status: 200, body: FILE })
+    assert a.take().any({ d => d is .Stage { hls: false, .. } })
+    a.hear(.Staged { ok: true })
+    assert a.player.direct && on_now(a) == ""
+    heard(mut a)
+    press(mut a, .Subtitle(.Some(0)))
+    let (missing, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: missing, status: 200, body: FILE })
+    assert a.note.contains("no converted stream") && a.player.change.is_none() && a.player.direct
+    press(mut a, .Subtitle(.Some(0)))
+    let (slow, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: slow, status: 200, body: STREAM })
+    let .Some(timeout) = event_in("\"StageTimedOut\"") else { assert false; return }
+    a.hear(move timeout)
+    assert a.note.contains("timed out") && a.player.change.is_none() && on_now(a) == ""
+}
+
 test "iOS keeps the current picture, sound and clock while switching streams" {
     let a = watching(42.0, STREAM)
     a.host.stages = true
@@ -311,6 +348,7 @@ test "iOS keeps the current picture, sound and clock while switching streams" {
     a.hear(.Media { now: .Playing, at: 44.0 })
     a.hear(.Reply { id: again, status: 500, body: "" })
     assert a.player.at == 44.0 && !a.player.waiting && a.likes.quality == 0 && a.player.tongue == 2
+    assert a.note.contains("HTTP 500")
 }
 
 test "repeat taps keep a pending stream and turning off disc subtitles keeps the new sound" {
@@ -645,6 +683,57 @@ test "a show keeps the sound and the subtitles that were chosen for it, by name,
     assert a.player.started && a.player.tongue == 1 && on_now(a) == ""
 }
 
+test "APP-4730 iOS prepares only the first Continue Watching title and resumes immediately" {
+    for hls in [true, false] {
+        let a = signed_in()
+        let _ = a.take()
+        a.host.readies = true
+        a.host.overlays = true
+        a.host.under = true
+        let .Some(next) = a.waiting.find({ w => w.want == .Shelf { key: "next" } }) else { assert false; return }
+        let .Some(resume) = a.waiting.find({ w => w.want == .Shelf { key: "resume" } }) else { assert false; return }
+        a.hear(.Reply { id: next.id, status: 200, body: r#"[{"Id":"e2","Type":"Episode","RunTimeTicks":4000000000}]"# })
+        assert a.take().is_empty()
+        a.hear(.Reply { id: resume.id, status: 200, body: r#"[{"Id":"f1","Type":"Movie","RunTimeTicks":80000000000,"UserData":{"PlaybackPositionTicks":39940000000}}]"# })
+        let (id, _, url, _, body) = request(mut a)
+        assert url.contains("/f1/PlaybackInfo") && body.contains("\"EnableTranscoding\":true")
+        assert body.contains("\"IsPlayback\":false") && body.contains("\"StartTimeTicks\":39940000000")
+        a.hear(.Reply { id, status: 200, body: if hls { STREAM } else { FILE } })
+        a.lay_next()
+        let work = a.take()
+        assert work.any({ d => d is .Ready { hls: true, .. } }) == hls
+        assert !work.any({ d => d is .Play { .. } | .Fetch { .. } | .Ready { hls: false, .. } })
+        press(mut a, .Play { id: "f1", from: ticks(3994.0) })
+        assert a.take().any({ d => d is .Play { hls: stream, at, .. } && stream == hls && at == 3994.0 })
+        if hls { assert !a.expects(.Stream) }
+    }
+}
+
+test "iOS replaces a pending playlist on quality change and prepares the preferred dub" {
+    let a = signed_in()
+    let _ = a.take()
+    a.host.readies = true
+    a.host.overlays = true
+    a.likes.audio = "eng"
+    a.stock("resume", [Item { id: "f1", title: "One", kind: "Movie", ticks: ticks(400.0) }], 0)
+    let (old, _, _, _, _) = request(mut a)
+    assert old > 0
+    a.likes.quality = 4000000
+    a.lay_next()
+    let (fresh, _, _, _, body) = request(mut a)
+    assert body.contains("\"MaxStreamingBitrate\":4000000")
+    a.hear(.Reply { id: old, status: 200, body: STREAM })
+    assert a.take().is_empty()
+    let answer = r#"{"MediaSources":[{"Id":"f1","DefaultAudioStreamIndex":1,"TranscodingUrl":"/jp.m3u8","MediaStreams":[{"Type":"Audio","Index":2,"Language":"eng"}]}]}"#
+    a.hear(.Reply { id: fresh, status: 200, body: answer.clone() })
+    let (dub, _, _, _, audio) = request(mut a)
+    assert audio.contains("\"AudioStreamIndex\":2,")
+    a.hear(.Reply { id: dub, status: 200, body: answer.replace("jp.m3u8", "en.m3u8").replace("Index\":1", "Index\":2") })
+    assert a.take().any({ d => d is .Ready { url, .. } && url.ends_with("en.m3u8") })
+    press(mut a, .Play { id: "f1", from: 0 })
+    assert a.player.tongue == 2 && a.player.started && !a.expects(.Stream)
+}
+
 test "what is got ready for an episode has the sound that was chosen for its show" {
     let answer = r#"{"MediaSources":[{"Id":"x","SupportsDirectPlay":true,"DefaultAudioStreamIndex":1,"MediaStreams":[{"Type":"Audio","Index":1,"IsDefault":true,"Language":"jpn","DisplayTitle":"Japanese"},{"Type":"Audio","Index":2,"Language":"eng","DisplayTitle":"Dub"}]}]}"#
     let a = signed_in()
@@ -671,6 +760,31 @@ fn two_episodes() -> App {
     a.host.voices = true
     a.shelves.push(Shelf { key: "latest", items: [Item { id: "e1", title: "One", kind: "Episode", show: "s1" }, Item { id: "e2", title: "Two", kind: "Episode", show: "s1" }] })
     a
+}
+
+test "only a selected picture track needs converted video when the server defaults to disc subtitles" {
+    let answer = r#"{"MediaSources":[{"Id":"f1","SupportsDirectPlay":true,"DefaultSubtitleStreamIndex":4,"MediaStreams":[{"Type":"Subtitle","Index":4,"DisplayTitle":"Disc","DeliveryMethod":"Encode"},{"Type":"Subtitle","Index":5,"Language":"fre","DisplayTitle":"French","DeliveryUrl":"/f.vtt"}]}]}"#
+    for language in ["", "fra"] {
+        let a = signed_in()
+        a.likes.subtitles = language.clone()
+        let _ = a.take()
+        press(mut a, .Play { id: "f1", from: 0 })
+        let (id, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id, status: 200, body: answer.clone() })
+        let (again, _, _, _, body) = request(mut a)
+        if language.is_empty() {
+            assert body.contains("\"SubtitleStreamIndex\":4,") && body.contains("\"AllowVideoStreamCopy\":false")
+            a.hear(.Reply { id: again, status: 200, body: r#"{"MediaSources":[{"Id":"f1","SupportsDirectPlay":false}]}"# })
+            let (retry, _, _, _, plain) = request(mut a)
+            assert plain.contains("\"SubtitleStreamIndex\":-1,") && plain.contains("\"EnableDirectPlay\":true")
+            a.hear(.Reply { id: retry, status: 200, body: answer.clone() })
+            assert a.player.started && a.player.direct && on_now(a) == "" && a.note.contains("subtitles")
+        } else {
+            assert body.contains("\"SubtitleStreamIndex\":-1,") && body.contains("\"EnableDirectPlay\":true")
+            a.hear(.Reply { id: again, status: 200, body: answer.clone() })
+            assert a.player.direct && on_now(a) == "French"
+        }
+    }
 }
 
 test "a picture subtitle that was chosen for a show is drawn, marked as on, and can be turned off" {

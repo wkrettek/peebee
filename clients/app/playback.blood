@@ -62,7 +62,8 @@ fn App.preferences(mut a: App, source: view std.json.Value) -> bool {
     let usual = if source.get_view("DefaultSubtitleStreamIndex").is_some() { number(source, "DefaultSubtitleStreamIndex") } else { -1 }
     let tracks = a.tracks_here(source)
     let wanted = if a.wanted_track(tracks, usual) is .Some(n) { tracks[n].index } else { -1i64 }
-    let drawn = tracks.any({ t => t.url.is_empty() && (t.index == usual || t.index == wanted) })
+    let picture = tracks.any({ t => t.url.is_empty() && t.index == wanted })
+    let redraw = if picture { wanted != usual || truth(source, "SupportsDirectPlay") } else { tracks.any({ t => t.url.is_empty() && t.index == usual }) }
     let audio = a.liked_sound(a.player.item, source)
     for i in 0..streams.len() {
         let .Some(t) = streams.at_view(i) else { continue }
@@ -77,8 +78,8 @@ fn App.preferences(mut a: App, source: view std.json.Value) -> bool {
     }
     let changed = audio >= 0 && audio != sound && audio != a.player.wish
     if changed { a.player.wish = audio }
-    if drawn && wanted != usual { a.player.drawn = .Some(wanted) }
-    changed && !a.has_every_sound(source) || drawn && wanted != usual
+    if redraw { a.player.drawn = .Some(if picture { wanted } else { -1 }) }
+    changed && !a.has_every_sound(source) || redraw
 }
 
 fn App.play_next(mut a: App) {

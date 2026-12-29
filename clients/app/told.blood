@@ -17,6 +17,7 @@ pub fn event_in(said: str) -> Option<Event> {
         "Told" => .Some(.Told { text: text(x, "text") })
         "Deaf" => .Some(.Deaf)
         "Nearby" => .Some(.Nearby { addresses: listed(x, "addresses") })
+        "StageTimedOut" => .Some(.StageTimedOut)
         "Staged" => .Some(.Staged { ok: truth(x, "ok") })
         "Media" => .Some(.Media { now: playback(text(x, "now"))?, at: real(x, "at") })
         "Film" => .Some(.Film { id: whole(x, "id").to_u32(), w: real(x, "w").to_f32(), h: real(x, "h").to_f32() })

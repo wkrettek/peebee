@@ -178,6 +178,7 @@ pub struct Player {
     tongues: Vec<Tongue> = [], tongue: i64 = -1, wish: i64 = -1
     /// The picture subtitle that the server was asked to draw, -1 for none, or nothing if it chooses.
     drawn: Option<i64> = .None
+    subtitle_unavailable: bool = false
     change: Option<StreamChange> = .None
     pub choosing: Choosing = .Nothing
     focus_choice: bool = false
@@ -287,9 +288,10 @@ fn App.ask_stream(mut a: App, changing: bool = false) {
     a.waiting.retain { w => !(w.want is .Stream) }
     a.player.stalls = Stalls {}
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
-    let as_it_is = !a.player.converted
-    let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded}${a.most()},\"DeviceProfile\":$can}"
     let drawn: Option<i64> = if a.player.change is .Some(c) { .Some(c.picture) } else { a.player.drawn }
+    let burn = drawn is .Some(index) && index >= 0
+    let as_it_is = !a.player.converted && !burn
+    let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded && !burn}${a.most()},\"DeviceProfile\":$can}"
     if drawn is .Some(n) { body = "{\"SubtitleStreamIndex\":$n,${body[1..body.len()]}" }
     let audio = if changing && a.host.overlays { a.player.selected_sound() } else { a.player.wish }
     if audio >= 0 { body = "{\"AudioStreamIndex\":$audio,${body[1..body.len()]}" }
@@ -358,12 +360,15 @@ fn App.ask_ready(mut a: App) {
     let .Page { id } = a.screen() else { return }
     let .Some(i) = a.item(id) else { return }
     if i.kind == "Series" || i.kind == "Season" || i.kind == "MusicAlbum" || i.ticks == 0 { return }
-    a.ask_how(id)
+    if a.ready == id && a.prepared is .Some(p) && p.quality == a.likes.quality { return }
+    if !a.host.overlays || !a.expects(.Readied { id: id.clone(), quality: a.likes.quality }) { a.ask_how(id) }
 }
 fn App.ask_how(mut a: App, id: str) {
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let sound = if a.usual.item == id { "\"MediaSourceId\":\"${a.usual.source}\",\"AudioStreamIndex\":${a.usual.sound}," } else { "" }
-    a.ask(.Readied { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":${a.screen() is .Page { .. }}${a.most()},\"DeviceProfile\":$can}")
+    let convert = a.screen() is .Page { .. } || a.host.overlays && a.screen() is .Home
+    let from = if a.screen() is .Home && a.laying == id { a.laying_at } else if a.screen() is .Page { .. } && a.item(id) is .Some(i) { i.position } else { 0 }
+    a.ask(.Readied { id: id.clone(), quality: a.likes.quality }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"IsPlayback\":false,\"StartTimeTicks\":$from,\"EnableTranscoding\":$convert${a.most()},\"DeviceProfile\":$can}")
 }
 fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     // On its page, on Home when it is this one's turn, or behind the episode before it.
@@ -372,13 +377,17 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     if !lays && !follows && !(a.screen() is .Page { id } && id == item) { return }
     let .Some(all) = v.get_view("MediaSources") else { return }
     let .Some(s) = all.at_view(0) else { return }
-    if !truth(s, "SupportsDirectPlay") { return if lays { a.laid_one() } else { a.prepare(item, s, v) } }
+    let direct = truth(s, "SupportsDirectPlay")
+    if !direct && lays && !a.host.overlays { return a.laid_one() }
     let (usual, liked) = (number(s, "DefaultAudioStreamIndex"), a.liked_sound(item, s))
-    if a.usual.item != item && (!a.ours && unsure_of_sound(s) || liked >= 0 && liked != usual) {
+    if a.usual.item != item && (direct && !a.ours && unsure_of_sound(s) || liked >= 0 && liked != usual) {
         a.usual = Usual { item: item.clone(), source: text(s, "Id"), sound: if liked >= 0 { liked } else { usual } }
         return a.ask_how(item)
     }
+    if !direct { return a.prepare(item, s, v) }
     a.remember_how(item, s)
+    // Home on a phone learns how to play a direct file without downloading video.
+    if lays && a.host.overlays { return a.laid_one() }
     // The first button goes on from there, if there is such a place.
     let from = if follows { 0.0 } else if lays { a.laying_at.to_f64() / 10000000.0 } else if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
     let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), number(s, "DefaultAudioStreamIndex")) } else { -1 }
@@ -407,14 +416,24 @@ fn App.start_prepared(mut a: App) -> bool {
     a.player.started
 }
 
+/// A saved picture subtitle must not prevent an otherwise playable film from starting.
+fn App.no_stream(mut a: App) {
+    if a.player.tracks.is_empty() && (a.player.drawn ?? -1) >= 0 {
+        a.player.drawn = .Some(-1)
+        a.player.subtitle_unavailable = true
+        return a.ask_stream()
+    }
+    a.cannot_play()
+}
+
 /// The server's answer about how to play it.
 fn App.got_stream(mut a: App, v: std.json.Value) {
     let server = a.me.server.clone()
     if !a.player.open { return }
     let (early, was, heard) = (std.mem.take(mut a.player.early), a.player.source.clone(), a.player.tongue)
     let list = v.get_view("MediaSources")
-    let .Some(all) = list else { a.cannot_play(); return }
-    let .Some(s) = all.at_view(0) else { a.cannot_play(); return }
+    let .Some(all) = list else { return a.no_stream() }
+    let .Some(s) = all.at_view(0) else { return a.no_stream() }
     a.player.source = text(s, "Id")
     let small = a.own_smaller()
     // It plays already, and the server only says under which number it wants to hear of it.
@@ -433,10 +452,11 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     a.player.bitrate = number(s, "Bitrate")
     a.player.session = text(v, "PlaySessionId")
     if number(s, "RunTimeTicks") > 0 { a.player.length = number(s, "RunTimeTicks").to_f64() / 10000000.0 }
-    a.player.direct = small || !a.player.converted && truth(s, "SupportsDirectPlay")
     let stream = text(s, "TranscodingUrl")
+    let burn = (a.player.drawn ?? -1) >= 0
+    a.player.direct = small || !a.player.converted && (!burn || stream.is_empty()) && truth(s, "SupportsDirectPlay")
     a.player.repacked = !a.player.direct && text(s, "TranscodingContainer") == "mp4"
-    if !a.player.direct && stream.is_empty() { a.cannot_play(); return }
+    if !a.player.direct && stream.is_empty() { return a.no_stream() }
     let tongue = if small || s.get_view("DefaultAudioStreamIndex") is .None { -1 } else if a.player.wish >= 0 && a.has_every_sound(s) { a.player.wish } else { number(s, "DefaultAudioStreamIndex") }
     // It plays already, just like this.
     if early && a.player.direct && a.player.source == was && a.player.tongue == heard && (tongue < 0 || tongue == heard) { return }
@@ -448,6 +468,11 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
         let tracks = a.tracks_here(s)
         a.player.track = a.wanted_track(tracks, usual)
         a.player.tracks = tracks
+    }
+    if std.mem.take(mut a.player.subtitle_unavailable) || a.player.direct && burn {
+        a.player.drawn = .Some(-1)
+        a.player.track = .None
+        a.note = "Couldn't switch subtitles · no converted stream"
     }
     if a.host.loud { a.todo.push(.Volume { level: a.volume() }) }
     if a.host.quick { a.todo.push(.Speed { rate: if a.player.song { 1.0 } else { a.likes.speed } }) }
@@ -1141,26 +1166,27 @@ fn App.cancel_change(mut a: App) {
 
 /// Keep the old stream and its captions until the replacement is ready.
 fn App.stage(mut a: App, body: str) {
-    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return a.staged(false) }
-    let .Some(all) = v.get_view("MediaSources") else { return a.staged(false) }
-    let .Some(s) = all.at_view(0) else { return a.staged(false) }
+    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return a.staged(false, "no compatible stream") }
+    let .Some(all) = v.get_view("MediaSources") else { return a.staged(false, "no compatible stream") }
+    let .Some(s) = all.at_view(0) else { return a.staged(false, "no compatible stream") }
     let c = a.player.change ?? return
-    let direct = !a.player.converted && truth(s, "SupportsDirectPlay")
+    let direct = c.picture < 0 && !a.player.converted && truth(s, "SupportsDirectPlay")
     let stream = text(s, "TranscodingUrl")
-    if direct && c.picture >= 0 || !direct && stream.is_empty() { return a.staged(false) }
+    if !direct && stream.is_empty() { return a.staged(false, "no converted stream") }
     let url = if direct { a.file_of(a.player.item, text(s, "Id")) } else { "${a.me.server}$stream" }
     let sound = if direct { stream_of(a.player.tongues, if c.audio >= 0 { c.audio } else { a.player.tongue }) } else { -1 }
     a.player.change = .Some(StreamChange { direct, repacked: !direct && text(s, "TranscodingContainer") == "mp4", session: text(v, "PlaySessionId"), ..c })
     a.todo.push(.Stage { url, hls: !direct, sound })
 }
 
-fn App.staged(mut a: App, ok: bool) {
+fn App.staged(mut a: App, ok: bool, why: str = "playback failed") {
     // The next episode had to make room.
     a.player.laid = false
     let c = std.mem.take(mut a.player.change) ?? return
     if !ok {
         a.player.awake = a.player.at + STAY
-        a.note = if c.audio >= 0 { "Couldn't switch audio" } else if c.quality >= 0 { "Couldn't switch quality" } else { "Couldn't switch subtitles" }
+        let what = if c.audio >= 0 { "audio" } else if c.quality >= 0 { "quality" } else { "subtitles" }
+        a.note = "Couldn't switch $what · $why"
         return
     }
     a.player.direct = c.direct

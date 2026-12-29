@@ -128,7 +128,7 @@ priv fn file_info(mut j: peebee.J, a: peebee.Ask, body: std.json.Value, profile:
             j.s("TranscodingUrl", "/videos/${i.file_id().hex()}/master.m3u8?${plan.query}")
             j.s("TranscodingSubProtocol", "hls")
             j.s("TranscodingContainer", if recipe.mp4 { "mp4" } else { "ts" })
-            if likely { st.orders.push(.Prepare { plan, at: std.num.max(asked_number(a, body, "StartTimeTicks")? ?? 0, 0) / 10 }) }
+            if likely && asked_flag(a, body, "IsPlayback") { st.orders.push(.Prepare { plan, at: std.num.max(asked_number(a, body, "StartTimeTicks")? ?? 0, 0) / 10 }) }
         }
     }
     j.key("MediaStreams")

@@ -53,17 +53,29 @@ final class Film: UIView {
         ]
     }
 
+    private static func item(_ asset: AVAsset) -> AVPlayerItem {
+        let item = AVPlayerItem(asset: asset)
+        // Peebee draws text subtitles. The server draws picture subtitles into the video.
+        let captions = AVPlayerItemLegibleOutput()
+        captions.suppressesPlayerRendering = true
+        item.add(captions)
+        return item
+    }
+
     func prepare(_ address: String, at: Double, hls: Bool) {
         unprepare()
         guard let url = URL(string: address) else { return }
         let asset = AVURLAsset(url: url)
         prepared = asset
         if !on { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
-        if hls || on {
+        if hls {
+            // Duration needs the playlist but no media segments.
+            Task { _ = try? await asset.load(.duration) }
+        } else if on {
             Task { _ = try? await asset.load(.isPlayable) }
         } else {
             // A direct file can show its first frame before Play, behind the detail page.
-            player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+            player.replaceCurrentItem(with: Self.item(asset))
             start = at
             if at > 0 { player.seek(to: time(at), toleranceBefore: .zero, toleranceAfter: .zero) }
         }
@@ -87,16 +99,25 @@ final class Film: UIView {
             item = ready
         } else {
             stop()
-            item = AVPlayerItem(asset: asset ?? AVURLAsset(url: url))
+            item = Self.item(asset ?? AVURLAsset(url: url))
             player.replaceCurrentItem(with: item)
             start = 0
         }
+        if at != start { seek(to: at) }
         // Films are heard even when the phone is set to silent.
         if asset == nil { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
         try? AVAudioSession.sharedInstance().setActive(true)
         watch(item)
-        if at != start { seek(to: at) }
-        if going { player.playImmediately(atRate: player.defaultRate) }
+        guard going else { return }
+        // An early playImmediately can still wait for a second HLS segment.
+        watches.append(picture.observe(\.isReadyForDisplay) { [weak self] layer, _ in
+            DispatchQueue.main.async {
+                guard layer.isReadyForDisplay, let player = self?.player, player.currentItem === item,
+                      player.timeControlStatus == .waitingToPlayAtSpecifiedRate else { return }
+                player.playImmediately(atRate: player.rate)
+            }
+        })
+        player.playImmediately(atRate: player.defaultRate)
     }
 
     private func watch(_ item: AVPlayerItem) {
@@ -134,7 +155,7 @@ final class Film: UIView {
     func stage(_ address: String) {
         unstage()
         guard on, let url = URL(string: address) else { return hear(["Staged": ["ok": false]]) }
-        let item = AVPlayerItem(url: url)
+        let item = Self.item(AVURLAsset(url: url))
         let next = AVPlayer(playerItem: item)
         next.allowsExternalPlayback = false
         next.isMuted = true
@@ -156,7 +177,9 @@ final class Film: UIView {
             }
         ]
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak view] in
-            if let view, self?.pending === view { self?.reject() }
+            guard let self, let view, self.pending === view else { return }
+            self.unstage()
+            self.hear("StageTimedOut")
         }
     }
 
