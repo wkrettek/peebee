@@ -204,25 +204,34 @@ fn App.reveal_choice(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     true
 }
 
+fn Player.subtitle_names(p: Player) -> Vec<str> {
+    let names: Vec<str> = []
+    let seen: Map<str, i64> = Map.new()
+    for t in p.tracks {
+        match seen.get_cloned(t.name) {
+            .None => seen.insert(t.name.clone(), t.index)
+            .Some(prev) if prev != t.index => seen.insert(t.name.clone(), -2)
+            _ => {}
+        }
+    }
+    for n in 0..p.tracks.len() {
+        let t = p.tracks[n]
+        let duplicate = seen.get_cloned(t.name) == .Some(-2)
+        let name = if duplicate { "${t.name} · Track ${t.index}" } else { t.name.clone() }
+        names.push(name)
+    }
+    names
+}
+
 fn player_menu(a: App, captions: bool, upper: f32, mut v: ui.View<Msg>) {
     let p = a.player
     let choices: Vec<(str, bool, Msg)> = []
     let title = match p.choosing {
         .Subtitles => {
             choices.push(("Off", p.selected_subtitle().is_none(), .Subtitle(.None)))
-            let seen: Map<str, i64> = Map.new()
-            for t in p.tracks {
-                match seen.get_cloned(t.name) {
-                    .None => seen.insert(t.name.clone(), t.index)
-                    .Some(prev) if prev != t.index => seen.insert(t.name.clone(), -2)
-                    _ => {}
-                }
-            }
-            for n in 0..p.tracks.len() {
-                let t = p.tracks[n]
-                let duplicate = seen.get_cloned(t.name) == .Some(-2)
-                let name = if duplicate { "${t.name} · Track ${t.index}" } else { t.name.clone() }
-                choices.push((name, p.selected_subtitle() == .Some(n), .Subtitle(.Some(n))))
+            let names = p.subtitle_names()
+            for n in 0..names.len() {
+                choices.push((names[n].clone(), p.selected_subtitle() == .Some(n), .Subtitle(.Some(n))))
             }
             "Subtitles"
         }

@@ -43,7 +43,7 @@ fn wishes(mut a: App) -> Vec<str> {
             .Keep { text } => out.push("keep $text")
             .FullScreen { on } => out.push("full $on")
             .Sound { stream } => out.push("sound $stream")
-            .Stage { .. } | .Unstage | .NativePlayer | .Caption { .. } | .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
+            .Stage { .. } | .Unstage | .NativePlayer | .Caption { .. } | .Subtitles { .. } | .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
         }
     }
     out
@@ -1046,6 +1046,20 @@ test "APP-5876 the pointer on a picture in Continue watching is heard once, and 
     assert a.hover is .None
 }
 
+test "APP-27 portrait captions follow the visible bottom of the film" {
+    let a = watching(0.0, FILE)
+    a.host.overlays = true
+    a.host.under = true
+    a.player.line = "Still here"
+    for (ratio, edge) in [(2.0f32, 500.0f32), (1.25f32, 560.0f32)] {
+        a.hear(.VideoAspect { ratio })
+        let scene = ui.Scene.open<Msg>(256, 400.0, 800.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(a, mut shell, ui.OutlineText {}, draw)
+        assert seen(scene).any({ n => n.name == "Still here" && n.y >= edge + 8.0 && n.y <= edge + 15.0 })
+    }
+}
+
 test "phone playback wraps a long caption above the controls and keeps full screen reachable" {
     let a = watching(0.0, FILE)
     a.host.overlays = true
@@ -1243,6 +1257,14 @@ test "APP-20 closing the iOS player stops the film and returns to Home" {
     a.hear(.Reply { id, status: 200, body: FILE })
     let started = a.take()
     assert started.any({ d => d is .NativePlayer })
+    assert started.any({ d => d is .Subtitles { names, selected } && names == ["English", "French"] && selected == 0 })
+    let .Some(off) = event_in(r#"{"SelectSubtitle":{"index":-1}}"#) else { assert false; return }
+    a.hear(move off)
+    assert a.player.track.is_none() && a.take().any({ d => d is .Subtitles { selected, .. } && selected == -1 })
+    let .Some(french) = event_in(r#"{"SelectSubtitle":{"index":1}}"#) else { assert false; return }
+    a.hear(move french)
+    assert a.player.track == .Some(1) && a.take().any({ d => d is .Subtitles { selected, .. } && selected == 1 })
+    assert !a.take().any({ d => d is .Subtitles { .. } })
     a.hear(.Media { now: .Playing, at: 107.25 })
     heard(mut a)
     a.hear(.Remote { press: .Stop })

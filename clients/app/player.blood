@@ -151,6 +151,8 @@ pub struct Player {
     /// Whether the host has been given something to play.
     started: bool = false
     system_controls: bool = false
+    shown_track: Option<u64> = .None
+    video_aspect: f32 = 0.0
     /// It plays by what was known, and the server's answer is still on its way.
     early: bool = false
     /// It plays by the answer from its page, which may be too old.
@@ -1541,7 +1543,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             let bottom = std.num.max(a.safe.bottom, edge + (a.controls_height(v.width()) + gap - edge) * opacity)
             let space = v.height() - top - bottom
             v.col("captions", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side, top, bottom } }) { mut v =>
-                floating_captions(a, space, mut v)
+                floating_captions(a, top, space, mut v)
             }
         }
     }
@@ -1616,7 +1618,7 @@ pub struct SubtitleImage { pub ready: bool = false, pub id: u32 = 0, pub rect: u
 fn Player.caption_opacity(p: Player) -> f32 { if p.overlay.ready { 0.001 } else { 1.0 } }
 
 /// Wrap enlarged text first. Leave the controls clear when the screen is short.
-fn floating_captions(a: App, space: f32, mut v: ui.View<Msg>) {
+fn floating_captions(a: App, top: f32, space: f32, mut v: ui.View<Msg>) {
     let p = a.player
     let room = a.player_room(v.width()) - 20.0
     let lines = p.line.split("\n")
@@ -1637,7 +1639,11 @@ fn floating_captions(a: App, space: f32, mut v: ui.View<Msg>) {
     }
     size = std.num.min(size, std.num.max(1.0, (space / rows.len().to_f32() - 8.0).floor() / 1.25))
     caption_rows(a, mut v, rows, 0, upper, true, size)
-    v.space()
+    if p.video_aspect > 0.0 && v.height() > v.width() && upper == 0 {
+        let below = (v.height() + v.width() / p.video_aspect) * 0.5 + 8.0 - top
+        let room = space - rows.len().to_f32() * ((size * 1.25).ceil() + 8.0)
+        v.spacer("below-picture", .Fill, .Fixed(std.num.max(0.0, std.num.min(below, room))))
+    } else { v.space() }
     caption_rows(a, mut v, rows, upper, rows.len(), false, size)
 }
 

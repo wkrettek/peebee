@@ -212,6 +212,13 @@ final class Film: UIView {
             player.observe(\.timeControlStatus) { [weak self] player, _ in
                 DispatchQueue.main.async { if self?.player === player { self?.say() } }
             },
+            item.observe(\.presentationSize, options: [.initial, .new]) { [weak self] item, _ in
+                DispatchQueue.main.async {
+                    let size = item.presentationSize
+                    guard self?.player.currentItem === item, size.width > 0, size.height > 0 else { return }
+                    self?.hear(["VideoAspect": ["ratio": size.width / size.height]])
+                }
+            },
             item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
                 DispatchQueue.main.async {
                     guard self?.player.currentItem === item else { return }
