@@ -122,6 +122,8 @@ jobs:
             clients/build.sh native
             wait "$server"
           else
+            # Leave the old combined cache's server objects out of web saves.
+            if [ -d .blood ]; then mv .blood "$RUNNER_TEMP/server-objects"; fi
             clients/build.sh web
             (cd clients && blood test app)
             if [ "$TRYOUT" = true ]; then (cd clients && blood build peebee.tryout.main -o ../build/peebee-try); fi
