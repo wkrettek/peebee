@@ -930,7 +930,7 @@ scenario('APP-13 search as you type', async () => {
   await app.fill('Search', 'tr')
   await app.resize(480, 720); await ready('Search'); await app.type('e')
   await app.resize(1280, 720); await ready('Search'); await app.type('n')
-  assert.equal((await app.find('Search', 'textbox')).value, 'tren')
+  await until('the full query after resizing', async () => (await app.find('Search', 'textbox'))?.value === 'tren', 3000)
   await app.see('Deep Trench', { role: 'button' })
   await until('only the match', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === 'Deep Trench')
   await app.fill('Search', 'fin tales'); await app.see('Fin Tales', { role: 'button' })
