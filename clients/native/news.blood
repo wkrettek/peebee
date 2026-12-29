@@ -24,9 +24,6 @@ fn listen(calls: std.sync.Channel<(str, str)>, desk: std.sync.Shared<std.sync.Mu
                 w.url = url.clone()
                 w.auth = auth.clone()
             }
-            let old = move all
-            all = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            Vec.drain_with(move old) { move t => std.tasks.Task.cancel(move t) }
             if some { all.push_linear(fork { listen_to(newest, desk, ring) }) }
         }
         std.sync.Shared.with_mutex(newest, { mut w => w.n += 1 })
