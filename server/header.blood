@@ -42,49 +42,24 @@ pub fn read(path: str, size: u64) -> Option<peebee.Media> needs { std.sys.Fs } {
 /// ffmpeg for every film still.
 pub fn may_have_cover(path: str) -> bool needs { std.sys.Fs } {
     try {
-        let size = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.len
+        let size = peebee.stat(path)?.len
         let fd = std.sys.Fs.open(path, .ReadNonBlock)?
         defer std.sys.Fs.close_quiet(move fd)
         let start = std.bytes.Bytes.new()
         let _ = std.sys.Fs.read_at(fd, 0, FIRST, mut start)?
-        if named(start, 4, "ftyp") { return mp4_may_have_cover(fd, start, size)? }
+        if named(start, 4, "ftyp") {
+            let .Some(b) = moov(fd, start, size, true)? else { return true }
+            return moov_may_have_cover(b)
+        }
         if number(start, 0, 4) == .Some(0x1a45dfa3) { return matroska_may_have_cover(fd, start, size)? }
         true
     } catch { std.sys.IoError { .. } => true }
 }
 
-priv fn mp4_may_have_cover(fd: std.os.Fd, start: [u8], size: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let at: u64 = 0
-    for _ in 0..32 {
-        if at >= size { return true }
-        let .Some(head) = piece(fd, start, at, std.num.min(at + 16, size))? else { return true }
-        let .Some(x) = box_at(head, 0, size - at) else { return true }
-        if named(head, 4, "moof") || named(head, 4, "meta") { return true }
-        if named(head, 4, "moov") {
-            let .Some(b) = piece(fd, start, at + x.from, at + x.to)? else { return true }
-            return moov_may_have_cover(b)
-        }
-        at += x.to
-    }
-    true
-}
-
-priv fn contains_bytes(haystack: [u8], needle: [u8]) -> bool {
-    if needle.is_empty() || needle.len() > haystack.len() { return false }
-    let limit = haystack.len() - needle.len() + 1
-    let first = needle[0]
-    let i: u64 = 0
-    while i < limit {
-        if haystack[i] == first && haystack[i..i + needle.len()] == needle { return true }
-        i += 1
-    }
-    false
-}
-
 priv fn moov_may_have_cover(b: [u8]) -> bool {
     // Catch every MP4/QuickTime artwork layout (moov/udta/meta, moov/meta, QuickTime meta without
     // version/flags, multiple udta boxes, trak/udta, and mdta com.apple.quicktime.artwork).
-    if contains_bytes(b, b"covr") || contains_bytes(b, b"com.apple.quicktime.artwork") { return true }
+    if std.bytes.find(b, 0, b.len(), b"covr") < b.len() || std.bytes.find(b, 0, b.len(), b"com.apple.quicktime.artwork") < b.len() { return true }
     let .Some(trak) = number(b"trak", 0, 4) else { return true }
     let at: u64 = 0
     while at < b.len() {
@@ -350,17 +325,20 @@ pub fn inside(b: [u8], p: Part, name: str) -> Option<Part> {
 }
 
 priv fn mp4(fd: std.os.Fd, start: [u8], size: u64) -> Option<peebee.Media> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(b) = moov(fd, start, size, false)? else { return .None }
+    movie(b)
+}
+
+priv fn moov(fd: std.os.Fd, start: [u8], size: u64, cover: bool) -> Option<std.bytes.Bytes> needs { std.sys.Fs } fails { std.sys.IoError } {
     let at: u64 = 0
     // The header is at the start or, if nobody moved it there, past the film itself.
     for _ in 0..32 {
         if at >= size { return .None }
         let .Some(head) = piece(fd, start, at, std.num.min(at + 16, size))? else { return .None }
         let .Some(x) = box_at(head, 0, size - at) else { return .None }
-        if named(head, 4, "moof") { return .None }
-        if named(head, 4, "moov") {
-            let .Some(b) = piece(fd, start, at + x.from, at + x.to)? else { return .None }
-            return movie(b)
-        }
+        // A top-level meta box may hold artwork outside moov.
+        if named(head, 4, "moof") || cover && named(head, 4, "meta") { return .None }
+        if named(head, 4, "moov") { return piece(fd, start, at + x.from, at + x.to)? }
         at += x.to
     }
     .None

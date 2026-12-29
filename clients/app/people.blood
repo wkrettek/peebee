@@ -162,7 +162,7 @@ fn people(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         note(a, t, mut v)
         v.row("do", ui.Box { max_w: SHEET }) { mut v => kind_button(mut v, "add", "Add user", ui.kit.ButtonStyle { kind: .Primary, disabled: a.expects(.CreatedPerson) }, "", .NewPerson) }
         v.scroll("list", ui.Box { h: .Fill }) { mut v => v.col("in", MIDDLE) { mut v =>
-            for p in a.people { door(mut v, p.id, p.name, p.sum(), p.name, t, .OpenPerson(p.id.clone())) }
+            for p in a.people { door(mut v, p.id, p.name, p.sum(), t, .OpenPerson(p.id.clone()), p.name) }
         } }
     }
 }
@@ -197,8 +197,8 @@ fn person(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             v.col("age", ui.Box { max_w: SHEET }) { mut v => lines(mut v, "is", if p.age() is .Some(most) { "Titles above $most and unrated titles are hidden." } else { "All ratings, including unrated titles" }, font, room) }
             if !listed(p.policy, "BlockedTags").is_empty() || !listed(p.policy, "AllowedTags").is_empty() || p.policy.get_view("AccessSchedules") is .Some(h) && h.len() > 0 || p.policy.get_view("EnableAllDevices") is .Some(.Bool(false)) || p.policy.get_view("MaxActiveSessions") is .Some(n) && (n.as_i64() ?? 0) > 0 { v.col("more", ui.Box { max_w: SHEET }) { mut v => lines(mut v, "lines", "Additional tag, time or device limits apply.", font, room) } }
             if id != a.me.user || a.may_remove(id) { section(mut v, "account", "Account", t) }
-            if id != a.me.user { door(mut v, "reset", "Reset password", "", "", t, .EditPassword) }
-            if a.may_remove(id) { door(mut v, "remove-person", "Remove user", "", "", t, .RemovePerson(id.clone())) }
+            if id != a.me.user { door(mut v, "reset", "Reset password", "", t, .EditPassword) }
+            if a.may_remove(id) { door(mut v, "remove-person", "Remove user", "", t, .RemovePerson(id.clone())) }
         } }
     }
 }
@@ -206,5 +206,5 @@ fn person(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
 /// One of the ages, all as wide as fits on a phone.
 fn age(mut v: ui.View<Msg>, key: str, label: str, on: bool, id: str, most: Option<i64>) {
     let wide = std.num.min((sheet_room(mut v) - 36.0) / 7.0, 60.0)
-    action_face(mut v, key, label, label, if on { "chosen" } else { "" }, .Fixed(wide), TALL, if on { .Chosen } else { .Quiet }, .Limit { id: id.clone(), what: .Age(most) })
+    action_button(mut v, key, label, .Fixed(wide), TALL, if on { .Chosen } else { .Quiet }, .Limit { id: id.clone(), what: .Age(most) }, if on { "chosen" } else { "" })
 }

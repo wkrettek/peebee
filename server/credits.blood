@@ -159,21 +159,14 @@ priv fn listed(a: peebee.Ask, kind: Kind, st: peebee.State) -> peebee.Answer fai
     }
     found.sort_by { x, y => x.0.cmp(y.0).then_with({ => x.1.hex().cmp(y.1.hex()) }) }
     if kind is .Genre && a.q_is("sortOrder", "Descending") { found.reverse() }
-    let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
-    let limit = a.q_int("limit")? ?? -1
-    let total = found.len()
-    let from = std.num.min(start, total)
-    let to = if limit < 0 { total } else { from + std.num.min(limit.to_u64(), total - from) }
-    let j = peebee.J.new()
-    j.open("{")
-    j.key("Items")
-    j.open("[")
-    for (_, id) in found.view_of()[from..to] {
+    let page = a.page(found.len())?
+    let j = peebee.J.items()
+    for (_, id) in found.view_of()[page.from..page.to] {
         if st.made.credits.entries.get_view(id) is .Some(e) { write(mut j, id, e, user, st, false, !a.q_is("enableUserData", "false")) }
     }
     j.close("]")
-    j.n("StartIndex", start.to_i64())
-    j.n("TotalRecordCount", if !(kind is .Person) && a.q_is("enableTotalRecordCount", "false") { 0 } else { total.to_i64() })
+    j.n("StartIndex", page.start.to_i64())
+    j.n("TotalRecordCount", if !(kind is .Person) && a.q_is("enableTotalRecordCount", "false") { 0 } else { found.len().to_i64() })
     j.close("}")
     j.reply()
 }

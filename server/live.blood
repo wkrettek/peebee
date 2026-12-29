@@ -132,16 +132,11 @@ priv fn library(mut st: peebee.State, mut out: Vec<News>) {
         let seen_into: Set<peebee.Id> = Set.new()
         let libraries: Vec<peebee.Id> = []
         let seen_libs: Set<peebee.Id> = Set.new()
-        for id in new {
+        for ids in [new.view_of(), other.view_of()] { for id in ids {
             let .Some(i) = st.item(id) else { continue }
             if seen_into.insert(i.parent) { into.push(i.parent) }
             if seen_libs.insert(i.library) { libraries.push(i.library) }
-        }
-        for id in other {
-            let .Some(i) = st.item(id) else { continue }
-            if seen_into.insert(i.parent) { into.push(i.parent) }
-            if seen_libs.insert(i.library) { libraries.push(i.library) }
-        }
+        } }
         let j = message("LibraryChanged", mut st)
         write_ids(mut j, "FoldersAddedTo", into)
         j.raw("FoldersRemovedFrom", "[]")

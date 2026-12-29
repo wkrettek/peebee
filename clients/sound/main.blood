@@ -47,7 +47,7 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
                     over = over || what == "end"
                     changed = true
                 }
-                if changed { let _ = try std.sys.Net.send(ring, b"!") }
+                if changed { std.sys.Net.send(ring, b"!") ?? () }
                 let line = std.sync.Shared.with_mutex(ear) { mut e =>
                     while e.room() > 4096 && given < frames {
                         let many = std.num.min(4096, frames - given)
@@ -65,7 +65,7 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std
                     }
                     e.line
                 }
-                if changed { let _ = try std.sys.Stdio.write_out("$now ${line.film(now)} ${line.speed * (1.0 + line.bend)}\n") }
+                if changed { std.sys.Stdio.write_out("$now ${line.film(now)} ${line.speed * (1.0 + line.bend)}\n") ?? () }
                 if over { break }
                 std.sys.Clock.sleep(std.time.Duration { ns: 5000000 })
             }

@@ -23,23 +23,20 @@ fn credits(v: std.json.Value) -> Credits {
         }
         out.genres = std.text.join(names, ", ")
     }
-    if v.get_view("People") is .Some(list) {
-        let names: Vec<str> = []
-        for n in 0..list.len() {
-            let .Some(p) = list.at_view(n) else { continue }
-            let kind = text(p, "Type")
-            if kind == "Director" && out.director.is_empty() { out.director = text(p, "Name") }
-            if kind == "Actor" && out.actors.len() < 6 && !text(p, "Name").is_empty() {
-                let name = text(p, "Name")
-                if names.len() < 4 { names.push(name.clone()) }
-                let (id, tag) = (text(p, "Id"), text(p, "PrimaryImageTag"))
-                let picture = if is_id(id) && !tag.is_empty() { "/Items/$id/Images/Primary?tag=$tag&cast&fillWidth=180&fillHeight=180&quality=92" } else { "" }
-                out.actors.push(Actor { name, role: text(p, "Role"), picture })
-            }
-            if out.actors.len() == 6 && !out.director.is_empty() { break }
+    let names: Vec<str> = []
+    for p in list_in(v, "People") ?? [] {
+        let kind = text(p, "Type")
+        if kind == "Director" && out.director.is_empty() { out.director = text(p, "Name") }
+        if kind == "Actor" && out.actors.len() < 6 && !text(p, "Name").is_empty() {
+            let name = text(p, "Name")
+            if names.len() < 4 { names.push(name.clone()) }
+            let (id, tag) = (text(p, "Id"), text(p, "PrimaryImageTag"))
+            let picture = if is_id(id) && !tag.is_empty() { "/Items/$id/Images/Primary?tag=$tag&cast&fillWidth=180&fillHeight=180&quality=92" } else { "" }
+            out.actors.push(Actor { name, role: text(p, "Role"), picture })
         }
-        out.cast = std.text.join(names, ", ")
+        if out.actors.len() == 6 && !out.director.is_empty() { break }
     }
+    out.cast = std.text.join(names, ", ")
     out
 }
 
@@ -131,10 +128,7 @@ fn jacket(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             v.col("title", ui.Box { h: .Fill, align: .Center, justify: .Center, style: sea }) { mut v =>
                 let font = ui.Font.sized(w * 0.12, ui.FACE_SEMIBOLD)
                 let words = wrap(mut v, if i.links_show() { i.series } else { i.title }, font, w * 0.86, 4)
-                for n in 0..words.len() {
-                    say(mut v, "word-$n", words[n], ui.Style { font, color: .Some(cream) })
-                    v.decorative()
-                }
+                say_lines(mut v, "word", words, ui.Style { font, color: .Some(cream) }, true)
             }
         }
     }
@@ -146,8 +140,7 @@ fn film_title(title: str, room: f32, inline: bool, align: ui.Align, t: ui.Theme,
     let lines = wrap(mut v, title, font, room, 3)
     v.col("title", ui.Box { align }) { mut v =>
         if lines.len() > 1 {
-            v.text_box("whole", title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
-            v.describe(0, HEADING)
+            tell_whole(mut v, "whole", title, HEADING)
         }
         for n in 0..lines.len() {
             say(mut v, "line-$n", lines[n], ui.Style { font, color: .Some(t.text) })
@@ -211,7 +204,7 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
             if !facts.is_empty() {
                 let small = ui.Font.sized(15.0, ui.FACE_MEDIUM)
                 let words = wrap(mut v, std.text.join(facts, " · "), small, room, 2)
-                for n in 0..words.len() { say(mut v, "facts-$n", words[n], ui.Style { font: small, color: .Some(t.muted) }) }
+                say_lines(mut v, "facts", words, ui.Style { font: small, color: .Some(t.muted) })
             }
         }
         // The confirmation uses the space of the bar and its margins, so no button jumps.
@@ -220,7 +213,7 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
                 if i.position == 0 && a.lost is .Some(l) {
                     lost_place(l.words, room, t, mut v)
                 } else if i.ticks > 0 {
-                    let done = controls * std.num.min(1.0, i.position.to_f32() / i.ticks.to_f32())
+                    let done = controls * i.part()
                     v.stack("progress", ui.Box { w: .Fixed(controls), h: .Fixed(5.0) }) { mut v =>
                         v.rect("all", ui.Box { h: .Fill, style: v.style(ui.Style { radius: 2.5, bg: .Some(t.text.with_alpha(0.16)) }) })
                         v.rect("done", ui.Box { w: .Fixed(done), h: .Fill, style: v.style(ui.Style { radius: 2.5, bg: .Some(t.accent) }) })
@@ -238,8 +231,7 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
 fn lost_place(words: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
     if width(mut v, words, font).ceil() + 1.0 > room && (try words.find(". ")) is .Ok(at) {
-        v.text_box("whole", words, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
-        v.describe(0, STATUS)
+        tell_whole(mut v, "whole", words, STATUS)
         say(mut v, "what", words[..at + 1], ui.Style { font, color: .Some(t.muted) })
         v.decorative()
         say(mut v, "when", words[at + 2..], ui.Style { font, color: .Some(t.muted) })
@@ -256,7 +248,7 @@ priv fn description(c: Credits, room: f32, gap: f32, align: ui.Align, t: ui.Them
         let font = ui.Font.sized(17.0, ui.FACE_REGULAR)
         let words = wrap(mut v, c.plot, font, room, if inline && !more { 2 } else { 80 })
         v.col("plot", ui.Box { gap: 3.0, align }) { mut v =>
-            for n in 0..words.len() { say(mut v, "line-$n", words[n], ui.Style { font, color: .Some(t.text) }) }
+            say_lines(mut v, "line", words, ui.Style { font, color: .Some(t.text) })
         }
     }
     if inline && more { return }
@@ -267,7 +259,7 @@ priv fn description(c: Credits, room: f32, gap: f32, align: ui.Align, t: ui.Them
             for (who, names) in [("Starring", c.cast.clone()), ("Directed by", c.director.clone())] {
                 if names.is_empty() || inline && who == "Directed by" { continue }
                 let words = wrap(mut v, "$who   $names", font, room, 12)
-                for n in 0..words.len() { say(mut v, "$who-$n", words[n], ui.Style { font, color: .Some(t.muted) }) }
+                say_lines(mut v, who, words, ui.Style { font, color: .Some(t.muted) })
             }
         }
     }

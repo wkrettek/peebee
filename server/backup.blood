@@ -84,7 +84,7 @@ priv fn about(mut j: peebee.J, data: str, name: str, made: i64) {
     j.open("{")
     j.s("ServerVersion", peebee.system.VERSION)
     j.s("BackupEngineVersion", WAY)
-    j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: made }))
+    j.s("DateCreated", peebee.date(made))
     j.s("Path", "$data/copies/$name")
     j.key("Options")
     j.open("{")

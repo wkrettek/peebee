@@ -81,7 +81,7 @@ pub fn App.along(a: App) -> Vec<Packed> {
 /// What the server said of a film that is taken along, with the newest place.
 fn App.packed_item(a: App, id: str) -> Option<Item> {
     let p = a.bag[a.packed(id) ?? return .None]
-    let v = std.json.Value.parse(p.film) catch { std.json.Bad { .. } => return .None }
+    let v = std.json.Value.parse(p.film) ?? return .None
     let i = item_in(v)
     if !p.date.is_empty() {
         i.position = p.place
@@ -106,19 +106,18 @@ fn App.got_packs(mut a: App, id: str, v: std.json.Value, serial: str = "") {
         if serial.is_empty() { a.note = "You can't download this" }
         return
     }
-    a.bag.push(Packed { id: id.clone(), folder: folder_of(a.me), film: std.json.encode<std.json.Value>(v.clone()), source: "", serial: serial.clone(), most: a.likes.along })
+    a.bag.push(Packed { id: id.clone(), folder: folder_of(a.me), film: v.encode(), source: "", serial: serial.clone(), most: a.likes.along })
     if !text(v, "SeriesId").is_empty() { a.ask(.PacksAfter { id: id.clone() }, "GET", "/Shows/${text(v, "SeriesId")}/Episodes?userId=${a.me.user}&startItemId=$id&limit=2", "") }
-    let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
-    a.ask(.PacksHow { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":false,\"MaxStreamingBitrate\":1000000000,\"DeviceProfile\":$can}")
+    a.ask_playback(.PacksHow { id: id.clone() }, id, "\"EnableTranscoding\":false,\"MaxStreamingBitrate\":$NO_LIMIT")
 }
 fn App.got_packs_how(mut a: App, id: str, v: std.json.Value) {
     let n = a.packed(id) ?? return
     let plays = false
-    if v.get_view("MediaSources") is .Some(all) && all.at_view(0) is .Some(s) {
+    if first_source(v) is .Some(s) {
         // Nothing is won by making a small one again.
         if truth(s, "SupportsDirectPlay") && (a.bag[n].most == 0 || number(s, "Bitrate") <= a.bag[n].most) { a.bag[n].most = 0 }
         plays = a.bag[n].most > 0 || truth(s, "SupportsDirectPlay")
-        a.bag[n].source = std.json.encode<std.json.Value>(s.to_owned())
+        a.bag[n].source = s.encode()
         a.bag[n].size = std.num.max(if a.bag[n].most > 0 { time_in(s, "RunTimeTicks") / 10_000_000 * a.bag[n].most / 8 } else { number(s, "Size") }, 0).to_u64()
     }
     if !plays {
@@ -137,7 +136,7 @@ fn App.got_packs_how(mut a: App, id: str, v: std.json.Value) {
 fn App.fetch_words(mut a: App) {
     if !a.host.along || a.waiting.any({ w => w.want is .PacksWords { .. } }) { return }
     for p in a.along() {
-        let v = std.json.Value.parse(p.source) catch { std.json.Bad { .. } => continue }
+        let v = std.json.Value.parse(p.source) ?? continue
         for t in tracks_in(v) {
             if t.url.is_empty() || p.words.contains(t.index) || p.wordless.contains(t.index) { continue }
             return a.ask(.PacksWords { id: p.id.clone(), index: t.index }, "GET", t.url, "")
@@ -177,13 +176,12 @@ fn App.fetch_next(mut a: App) {
 /// Asks the server to make it smaller. Its address is only good for a while, so it is asked for again after each break.
 fn App.ask_smaller(mut a: App, id: str) {
     let n = a.packed(id) ?? return
-    let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
-    a.ask(.PacksSmaller { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{\"UserId\":\"${a.me.user}\",\"EnableDirectPlay\":false,\"EnableDirectStream\":false,\"AllowVideoStreamCopy\":false,\"MaxStreamingBitrate\":${a.bag[n].most},\"DeviceProfile\":$can}")
+    a.ask_playback(.PacksSmaller { id: id.clone() }, id, "\"EnableDirectPlay\":false,\"EnableDirectStream\":false,\"AllowVideoStreamCopy\":false,\"MaxStreamingBitrate\":${a.bag[n].most}")
 }
 fn App.got_smaller(mut a: App, id: str, v: std.json.Value) {
     if a.carrying != id { return }
     let n = a.packed(id) ?? return
-    let from = if v.get_view("MediaSources") is .Some(all) && all.at_view(0) is .Some(s) { text(s, "TranscodingUrl") } else { "" }
+    let from = if first_source(v) is .Some(s) { text(s, "TranscodingUrl") } else { "" }
     if from.is_empty() {
         a.carrying = ""
         a.bag[n].note = "The server can't make this one smaller"
@@ -241,7 +239,7 @@ fn App.leave_behind(mut a: App, id: str) {
     }
     a.todo.push(.Leave { to: a.bag[n].file() })
     for i in a.bag[n].words.clone() { a.todo.push(.Leave { to: "${a.bag[n].file()}-$i" }) }
-    let _ = try a.bag.remove(n)
+    let _ = a.bag.try_remove(n)
     a.save_bag()
     a.fetch_next()
 }
@@ -275,7 +273,7 @@ fn App.note_place(mut a: App) {
 /// The server took a report about a film.
 fn App.place_heard(mut a: App, report: str) {
     if a.bag.is_empty() { return }
-    let v = std.json.Value.parse(report) catch { std.json.Bad { .. } => return }
+    let v = std.json.Value.parse(report) ?? return
     let n = a.packed(text(v, "ItemId")) ?? return
     if !a.bag[n].owed { return }
     a.bag[n].owed = false
@@ -296,10 +294,10 @@ fn App.settled(mut a: App, id: str, status: u64, body: str) {
     a.settle_one(id, status, body)
     a.look_at_serials()
 }
-fn App.settle_one(mut a: App, id: str, status: u64, body: str) {
+fn App.settle_one(mut a: App, id: str, status: u64, reply: str) {
     if status == 403 || status == 404 { return a.leave_behind(id) }
     if status != 200 { return }
-    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return }
+    let v = std.json.Value.parse(reply) ?? return
     let n = a.packed(id) ?? return
     if !truth(v, "CanDownload") { return a.leave_behind(id) }
     let there = item_in(v)
@@ -375,7 +373,7 @@ fn App.got_serial(mut a: App, show: str, v: std.json.Value) {
         let e = item_in(x)
         if e.played { next.clear() } else if !a.serials[at].without.contains(e.id) { next.push(e.id.clone()) }
     }
-    while next.len() > EPISODES { let _ = try next.pop() }
+    next.truncate(EPISODES)
     for p in a.along() {
         // A place that the server hasn't heard of yet would be lost.
         if p.serial == show && !next.contains(p.id) && !p.owed && p.id != a.player.item { a.leave_behind(p.id) }

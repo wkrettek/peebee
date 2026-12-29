@@ -44,7 +44,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             let v = peebee.body_of(req)?
             let said = v.get_view("On") ?? fail peebee.Refuse { status: 400 }
             let on = said.as_bool() ?? fail peebee.Refuse { status: 400 }
-            let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('protocol', ${if on { "on" } else { "off" }})".exec()?
+            peebee.save_setting("protocol", if on { "on" } else { "off" })?
             st.settings.talks = on
             if !on {
                 st.tickets.clear()
@@ -57,8 +57,8 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             let me = a.user()?
             let now = std.sys.Clock.now()
             st.tickets.retain({ t => now - t.at < LASTS_NS })
-            let mine = st.tickets.filter({ t => t.token == me.token }).len()
-            if mine >= MOST { if st.tickets.find_index({ t => t.token == me.token }) is .Some(n) { let _ = try st.tickets.remove(n) } }
+            let mine = st.tickets.count({ t => t.token == me.token })
+            if mine >= MOST && st.tickets.find_index({ t => t.token == me.token }) is .Some(n) { let _ = st.tickets.try_remove(n) }
             // Not an ID, or somebody who may only see some films would be told that there is no such film.
             let word = "t${peebee.Id.random()?.hex()}"
             st.tickets.push(Ticket { word: word.clone(), token: me.token, at: now })
@@ -145,6 +145,7 @@ pub struct Talk {
 }
 
 /// What a message of an app comes to.
+@derive(Copy)
 pub enum Said {
     Fine
     /// It is against the rules, so the socket ends with this.
@@ -179,8 +180,8 @@ pub fn Talk.hear(mut t: Talk, said: [u8]) -> Said {
     match said[0] {
         ASK => t.asked(n, said[5..])
         DROP if said.len() == 5 => {
-            if t.going.find_index({ g => g.number == n }) is .Some(i) { let _ = try t.going.remove(i) }
-            if t.held.find_index({ h => h.number == n }) is .Some(i) { let _ = try t.held.remove(i) }
+            t.going.retain { g => g.number != n }
+            t.held.retain { h => h.number != n }
             .Fine
         }
         MORE if said.len() == 5 => {
@@ -262,7 +263,7 @@ pub fn Talk.next(mut t: Talk, ready: u64) -> Option<std.bytes.Bytes> {
     out.push_bytes(t.going[i].body.slice(t.going[i].at, t.going[i].at + n))
     t.going[i].at += n
     t.room -= n
-    if last { let _ = try t.going.remove(i) } else { t.turn += 1 }
+    if last { let _ = t.going.try_remove(i) } else { t.turn += 1 }
     .Some(out)
 }
 

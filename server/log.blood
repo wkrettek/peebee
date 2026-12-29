@@ -21,7 +21,7 @@ pub layer Kept(data: str): std.sys.Stdio needs { std.sys.Stdio, std.sys.Fs, std.
 
 priv fn keep(data: str, line: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let wall = std.sys.Clock.wall()
-    let home = std.time.format_rfc3339(std.time.Timestamp { ns: (wall.ns / 1000000000 + (std.sys.Clock.zone_offset(wall) ?? 0)) * 1000000000 })
+    let home = peebee.date((wall.ns / 1000000000 + (std.sys.Clock.zone_offset(wall) ?? 0)) * 1000000000)
     let (day, time) = (home[0..10].clone(), home[11..19].clone())
     let dir = "$data/log"
     let path = "$dir/log_${day.replace("-", "")}.log"
@@ -60,7 +60,7 @@ pub fn upload(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<peeb
     if req.body_bytes().len() > MOST_SENT { fail peebee.Refuse { status: 413 } }
     let dir = "${st.data}/log"
     if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
-    let now = std.time.format_rfc3339(std.time.Timestamp { ns: std.sys.Clock.wall().ns / 1000000000 * 1000000000 })
+    let now = peebee.date(std.sys.Clock.wall().ns / 1000000000 * 1000000000)
     let when = now.replace("-", "").replace(":", "").replace("T", "").replace("Z", "")
     let name = "upload_${tame(a.caller.client)}_${tame(a.caller.version)}_${when}_${peebee.Id.random()?.hex()}.log"
     std.sys.Fs.write("$dir/$name", req.body_bytes().to_vec())?

@@ -24,7 +24,7 @@ pub fn route(a: peebee.Ask, req: http.Request) -> peebee.Answer needs { std.sys.
         "POST environment/validatepath" => {
             let body = peebee.body_of(req)?
             let path = peebee.field(body, "Path")
-            let kind = kind_of(path)
+            let kind = peebee.kind_of(path)
             // Peebee never writes to a library, so it doesn't matter whether it could.
             let wanted = match body.get_view("IsFile") {
                 .Some(.Bool(true)) => kind is .File
@@ -42,11 +42,6 @@ priv fn path_of(a: peebee.Ask) -> str fails { peebee.Refuse } {
     let path = a.q("path") ?? ""
     if path.trim().is_empty() { fail peebee.Refuse { status: 400 } }
     path
-}
-
-/// What `path` is, once links are followed.
-priv fn kind_of(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
-    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind } catch { std.sys.IoError { .. } => .Other }
 }
 
 /// The folder that `path` is in. As in Jellyfin, one with a slash at its end is in the same without it.
@@ -133,7 +128,7 @@ priv fn inside(dir: str, folders: bool, files: bool) -> peebee.Answer needs { st
     let all = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => fail peebee.Refuse { status: 404 } }
     let named: Vec<(str, str, bool)> = []
     for e in all {
-        let folder = if e.kind is .Symlink { kind_of(std.path.join(dir, e.name)) is .Dir } else { e.kind is .Dir }
+        let folder = if e.kind is .Symlink { peebee.kind_of(std.path.join(dir, e.name)) is .Dir } else { e.kind is .Dir }
         if if folder { folders } else { files } { named.push((std.text.lower(e.name), e.name.clone(), folder)) }
     }
     named.sort_by { a, b => a.0.cmp(b.0).then_with({ => a.1.cmp(b.1) }) }

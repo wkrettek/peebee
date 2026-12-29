@@ -179,7 +179,7 @@ priv fn of_user(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Optio
         let path = st.uploaded(id)
         let .Some(tag) = st.uploaded_tag(id) else { fail peebee.Refuse { status: 404 } }
         if path.is_empty() || st.user(id) is .None { fail peebee.Refuse { status: 404 } }
-        let more = if (a.q("tag") ?? "") == tag { "Cache-Control: private, max-age=31536000, immutable\r\n" } else { "Cache-Control: private, no-cache\r\n" }
+        let more = peebee.browse.keeping(a, tag)
         let .Some(size) = asked(a)? else { return .Some(send(path, more)) }
         if known(st.pictures, id, tag, size) is .Some(made) { return .Some(send(made, more)) }
         return .Some(.Picture(Order { item: id, tag, path, still: .None, more, size }))

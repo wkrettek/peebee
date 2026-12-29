@@ -117,27 +117,27 @@ fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 for i in 0..options.len() {
                     let selected = options[i] == p
                     let name = options[i].label()
-                    action_face(mut v, "option-$i", name, name, if selected { "Selected" } else { "" }, .Fixed(row_w), row_h, if selected { .Chosen } else { .Quiet }, .Prefer(options[i].clone()))
+                    action_button(mut v, "option-$i", name, .Fixed(row_w), row_h, if selected { .Chosen } else { .Quiet }, .Prefer(options[i].clone()), if selected { "Selected" } else { "" })
                 }
                 return
             }
             settings_heading(mut v, "me", "Account", a.me.name, t)
-            door(mut v, "password", "Change password", "", "", t, .EditPassword)
-            if a.asks_server() { door(mut v, "switch", "Switch server", a.me.server, "", t, .SwitchServer) }
-            if a.host.chips { door(mut v, "decoding", "Video decoding", decoding_name(a.likes.decoding), "", t, .NextDecoding) }
-            door(mut v, "out", "Sign out", "", "", t, .SignOut)
+            door(mut v, "password", "Change password", "", t, .EditPassword)
+            if a.asks_server() { door(mut v, "switch", "Switch server", a.me.server, t, .SwitchServer) }
+            if a.host.chips { door(mut v, "decoding", "Video decoding", decoding_name(a.likes.decoding), t, .NextDecoding) }
+            door(mut v, "out", "Sign out", "", t, .SignOut)
             if a.me.admin {
                 settings_heading(mut v, "server", "Server", "", t)
-                door(mut v, "people", "Users", "", "", t, .OpenPeople)
-                door(mut v, "add", "Add library", "", "", t, .NewLibrary)
-                door(mut v, "plugins", "Plugins", "", "", t, .OpenPlugins)
+                door(mut v, "people", "Users", "", t, .OpenPeople)
+                door(mut v, "add", "Add library", "", t, .NewLibrary)
+                door(mut v, "plugins", "Plugins", "", t, .OpenPlugins)
             }
             settings_heading(mut v, "playback", "Playback", "", t)
             if a.host.ios() {
                 tick(mut v, "pref-player", "Use Peebee player", a.likes.peebee_player, t, .PeebeePlayer)
             }
             for (key, p) in [("quality", Preference.Quality(a.likes.quality)), ("audio", Preference.Audio(a.likes.audio.clone())), ("subtitles", Preference.Subtitles(a.likes.subtitles.clone())), ("caption-size", Preference.CaptionSize(a.likes.caption_size)), ("skip", Preference.Skip(a.likes.skip)), ("next-card", Preference.NextCard(a.likes.next_card.clone()))] {
-                door(mut v, key, p.title(), p.label(), "", t, .EditPreference(p.clone()))
+                door(mut v, key, p.title(), p.label(), t, .EditPreference(p.clone()))
             }
             tick(mut v, "pref-autoplay", "Play next episode automatically", a.likes.autoplay, t, .Autoplay)
         } }
@@ -157,7 +157,7 @@ fn settings_heading(mut v: ui.View<Msg>, key: str, title: str, name: str, t: ui.
             let room = sheet_room(mut v) - width(mut v, title, font) - 24.0
             let lines = wrap(mut v, name, small, room, name.len() + 1)
             v.col("user", ui.Box { w: .Hug, align: .End }) { mut v =>
-                for n in 0..lines.len() { say(mut v, "name-$n", lines[n], ui.Style { font: small, color: .Some(t.muted) }) }
+                say_lines(mut v, "name", lines, ui.Style { font: small, color: .Some(t.muted) })
             }
         }
     }

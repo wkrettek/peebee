@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS awaited(
 CREATE TABLE IF NOT EXISTS imported(path TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID;
 """
 
+/// The ID of nobody and nothing.
+pub const NO_ID: str = "00000000000000000000000000000000"
+
 /// The 128-bit name of an item, a user, a library or a sign-in. Written as 32 hex digits.
 @derive(Copy, Eq, Hash, Show)
 pub struct Id { priv hi: u64, priv lo: u64 }
@@ -488,28 +491,28 @@ priv fn limits(text: str) -> rights.Rights fails { sql.Error } { if text.is_empt
 /// Whether another version of this server laid the database out, older or newer, and there is something in it to lose.
 pub fn laid_out_differently() -> bool needs { sql.Db } fails { sql.Error } {
     if sql"SELECT count(*) FROM sqlite_master WHERE name = 'settings'".scalar<i64>()? == 0 { return false }
-    if sql"SELECT value FROM settings WHERE name = 'ready'".scalar_opt<str>()? is .None { return false }
-    sql"SELECT value FROM settings WHERE name = 'layout'".scalar_opt<str>()? != .Some(layout())
+    if setting("ready")? is .None { return false }
+    setting("layout")? != .Some(layout())
 }
 priv fn layout() -> str { "$SHAPE-${std.enc.hex_str(std.crypto.md5(SCHEMA))}" }
 
 pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     sql.exec_script("PRAGMA cache_size = -$CACHE")?
     sql.exec_script(SCHEMA)?
-    let shape = sql"SELECT value FROM settings WHERE name = 'shape'".scalar_opt<str>()?
+    let shape = setting("shape")?
     let reshaped = shape != .Some(SHAPE)
     if reshaped {
         sql.exec_script("DROP TABLE items")?
         sql.exec_script(SCHEMA)?
-        let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('shape', $SHAPE)".exec()?
+        save_setting("shape", SHAPE)?
     }
     add_columns()?
     // Only now, so that an update that was cut short is made again, and has its copy.
-    if sql"SELECT value FROM settings WHERE name = 'layout'".scalar_opt<str>()? != .Some(layout()) { let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('layout', ${layout()})".exec()? }
+    if setting("layout")? != .Some(layout()) { save_setting("layout", layout())? }
     let server = stored(made_once("server", 16)?)?
     let secret = Secret { key: std.enc.hex_decode_vec(made_once("secret", 32)?) ?? fail sql.Error.Decode }
     let st = State { server, secret, start: Id.random()? }
-    st.ready = sql"SELECT value FROM settings WHERE name = 'ready'".scalar_opt<str>()? is .Some(_)
+    st.ready = setting("ready")? is .Some(_)
     for r in move sql"SELECT id, name, hash, admin, prefers, rights FROM users".query_as<UserRow>()? {
         st.users.push(User { id: stored(r.id)?, name: r.name, hash: r.hash, admin: r.admin != 0, prefers: std.json.decode<first.Settings>(r.prefers) ?? first.Settings {}, rights: limits(r.rights)? })
     }
@@ -573,7 +576,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     for r in move sql"SELECT item, json FROM edits".query_as<EditRow>()? { st.edits.insert(stored(r.item)?, std.json.decode<edits.Edit>(r.json) ?? fail sql.Error.Decode) }
     for i in mut st.items { if st.edits.get_cloned(i.id) is .Some(e) { i.told = .Some(e) } }
     st.arrange()
-    st.moving = sql"SELECT value FROM settings WHERE name = 'moving'".scalar_opt<str>()? is .Some(_)
+    st.moving = setting("moving")? is .Some(_)
     // Films may have come while it was off, and an older version's items have to be read again.
     if !st.libraries.is_empty() {
         st.scan_wanted = true
@@ -586,11 +589,11 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
 /// The setting `name`: `size` random bytes in hex, made the first time the server starts and kept from then on.
 /// The port that the server picked when it first had to, and is known by.
 pub fn State.own_port(_st: State) -> Option<u16> needs { sql.Db } fails { sql.Error } {
-    let .Some(text) = sql"SELECT value FROM settings WHERE name = 'port'".scalar_opt<str>()? else { return .None }
+    let .Some(text) = setting("port")? else { return .None }
     let n = std.num.parse_u64(text) ?? 0
     if n > 0 && n < 65536 { .Some(n.to_u16()) } else { .None }
 }
-pub fn State.keep_port(_st: State, port: u16) needs { sql.Db } fails { sql.Error } { let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('port', ${"$port"})".exec()? }
+pub fn State.keep_port(_st: State, port: u16) needs { sql.Db } fails { sql.Error } { save_setting("port", "$port")? }
 
 /// What was added to the tables later.
 priv fn add_columns() needs { sql.Db } fails { sql.Error } {
@@ -609,7 +612,7 @@ priv fn add_columns() needs { sql.Db } fails { sql.Error } {
 
 /// Loads a copy of a database that can't be opened at the moment. That goes for one that is set up, and as this version keeps it.
 pub fn State.load_copy() -> State needs { sql.Db, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { sql.Error, std.os.Errno } {
-    if sql"SELECT value FROM settings WHERE name = 'shape'".scalar_opt<str>()? != .Some(SHAPE) { fail sql.Error.Usage }
+    if setting("shape")? != .Some(SHAPE) { fail sql.Error.Usage }
     let st = State.load()?
     if !st.ready { fail sql.Error.Usage }
     st.broken = true
@@ -618,8 +621,12 @@ pub fn State.load_copy() -> State needs { sql.Db, std.sys.Random, std.sys.Clock,
     st
 }
 
+/// What the table `settings` has under `name`.
+pub fn setting(name: str) -> Option<str> needs { sql.Db } fails { sql.Error } { sql"SELECT value FROM settings WHERE name = $name".scalar_opt<str>()? }
+pub fn save_setting(name: str, value: str) needs { sql.Db } fails { sql.Error } { let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES($name, $value)".exec()? }
+
 priv fn made_once(name: str, size: u64) -> str needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
-    if sql"SELECT value FROM settings WHERE name = $name".scalar_opt<str>()? is .Some(v) { return v }
+    if setting(name)? is .Some(v) { return v }
     let fresh = std.enc.hex_str(std.sys.Random.bytes(size)?)
     let _ = sql"INSERT INTO settings(name, value) VALUES($name, $fresh)".exec()?
     fresh
@@ -1167,14 +1174,15 @@ priv fn State.recall_lists(mut st: State) needs { sql.Db } fails { sql.Error } {
         if i.kind != .Season && wanted.contains(i.path) { found.insert(i.path.clone(), i.id.hex()) }
         for v in i.versions { if wanted.contains(v.path) { found.insert(v.path.clone(), i.id.hex()) } }
     }
-    let changed: Vec<lists.List> = []
-    for l in st.lists {
-        if !l.items.any({ i => found.contains(i) }) { continue }
+    st.rename_in_lists(found)?
+}
+/// Puts other names for what is in the lists, where `names` has one.
+priv fn State.rename_in_lists(mut st: State, names: Map<str, str>) needs { sql.Db } fails { sql.Error } {
+    for l in st.lists.filter({ l => l.items.any({ i => names.contains(i) }) }) {
         let new = l.clone()
-        new.items = l.items.map({ i => found.get_cloned(i) ?? i.clone() })
-        changed.push(move new)
+        new.items = l.items.map({ i => names.get_cloned(i) ?? i.clone() })
+        st.save_list(new)?
     }
-    for l in changed { st.save_list(l)? }
 }
 
 /// Records what `user` did. Give the whole of each `Watch`, starting from what [[State.watch]] says.
@@ -1748,11 +1756,7 @@ priv fn State.follow(mut st: State, gone: Vec<Id>, mut changed: Vec<Item>) needs
         if !marks.is_empty() { st.set_watches(user, marks)? }
     }
     if now.is_empty() { return }
-    for l in st.lists.filter({ l => l.items.any({ i => now.contains(i) }) }) {
-        let new = l.clone()
-        new.items = l.items.map({ i => now.get_cloned(i) ?? i.clone() })
-        st.save_list(new)?
-    }
+    st.rename_in_lists(now)?
 }
 /// What someone did last counts, and nothing is forgotten.
 priv fn newer(now: Watch, then: Watch) -> Watch { Watch { plays: std.num.max(now.plays, then.plays), favourite: now.favourite || then.favourite, ..(if now.last > then.last { now } else { then }) } }

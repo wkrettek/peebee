@@ -111,7 +111,7 @@ fn rank(address: str) -> u64 {
 fn note_down(mut list: Vec<Found>, f: Found) {
     if list.find_index({ x => x.id == f.id && x.name == f.name }) is .Some(n) {
         if rank(f.address) >= rank(list[n].address) { return }
-        let _ = try list.remove(n)
+        let _ = list.try_remove(n)
     }
     let at: u64 = 0
     while at < list.len() && list[at].address < f.address { at += 1 }
@@ -121,7 +121,7 @@ fn note_down(mut list: Vec<Found>, f: Found) {
 /// What is at `address`, if its answer is that of a server.
 fn server_in(address: str, status: u64, body: str) -> Option<Found> {
     if status != 200 { return .None }
-    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return .None }
+    let v = std.json.Value.parse(body) ?? return .None
     let id = text(v, "Id")
     if id.is_empty() || text(v, "ProductName") != "Jellyfin Server" { return .None }
     .Some(Found { address: address.clone(), id, name: short(text(v, "ServerName")), version: short(text(v, "Version")) })
@@ -264,6 +264,12 @@ fn App.send(mut a: App, move w: Waiting) {
     if a.trusts() { return a.post(move w) }
     a.held.push(w)
     a.check()
+}
+
+/// Stops waiting for these answers.
+fn App.disregard(mut a: App, gone: Want -> bool) {
+    a.waiting.retain { w => !gone(w.want) }
+    a.held.retain { w => !gone(w.want) }
 }
 
 /// Whether an answer to this is still to come, also if it wasn't sent yet.

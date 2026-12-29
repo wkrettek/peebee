@@ -9,11 +9,6 @@ enum ButtonTone { Quiet, Primary, Play, Resume, Chosen, Danger }
 const STRAWBERRY: u32 = 0xdd2144
 const WATCH_FONT: ui.Font = ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, .Center)
 
-/// A button of any size, with its words in the middle.
-fn action_button(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, h: f32, tone: ButtonTone, move msg: Msg) {
-    action_face(mut v, key, label, label, "", w, h, tone, move msg)
-}
-
 /// A destructive confirmation button, sized to its words.
 fn danger_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
     action_button(mut v, key, label, .Fixed(button_width(mut v, label)), TALL, .Danger, move msg)
@@ -21,7 +16,7 @@ fn danger_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
 
 /// The button alone takes presses and focus, and keeps the full name and state for screen readers.
 /// On Linux a button which fills its place can leave its words in the corner. Center them separately.
-fn action_face(mut v: ui.View<Msg>, key: str, label: str, words: str, says: str, w: ui.Sizing, h: f32, tone: ButtonTone, move msg: Msg, mark: u32 = 0, web: bool = false, plays: Option<Plays> = .None) {
+fn action_button(mut v: ui.View<Msg>, key: str, words: str, w: ui.Sizing, h: f32, tone: ButtonTone, move msg: Msg, says: str = "", name: str = "", mark: u32 = 0, web: bool = false, plays: Option<Plays> = .None) {
     let t = look()
     let (face, ink, font) = match tone {
         .Play => (paint(STRAWBERRY), paint(0xffffff), WATCH_FONT)
@@ -53,14 +48,14 @@ fn action_face(mut v: ui.View<Msg>, key: str, label: str, words: str, says: str,
     // The selected library label is also the heading for the filtered grid.
     let title = tone == .Chosen && msg is .Open(_)
     v.stack(key, ui.Box { w, h: .Fixed(height) }) { mut v =>
-        v.button_box("open", label, .Fill, .Fill, style, move msg)
+        v.button_box("open", if name.is_empty() { words } else { name }, .Fill, .Fill, style, move msg)
         if plays is .Some(p) { hears(p, mut v) }
         if !says.is_empty() { v.describe(0, says) }
         if title && !lines.is_empty() {
             v.text_box("whole", words, .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()) }))
             v.describe(0, HEADING)
         }
-        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("face", CENTERED) { mut v =>
             if mark != 0 {
                 v.row("label", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
                     say(mut v, "words", words, ui.Style { font, color: .Some(ink) })
@@ -73,10 +68,7 @@ fn action_face(mut v: ui.View<Msg>, key: str, label: str, words: str, says: str,
                 say(mut v, "words", words, ui.Style { font, color: .Some(ink) })
                 if title { v.describe(0, HEADING) } else { v.decorative() }
             }
-            for n in 0..lines.len() {
-                say(mut v, "words-$n", lines[n], ui.Style { font, color: .Some(ink) })
-                v.decorative()
-            }
+            say_lines(mut v, "words", lines, ui.Style { font, color: .Some(ink) }, true)
         }
     }
 }

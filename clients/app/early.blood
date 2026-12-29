@@ -3,6 +3,18 @@
 /// answer that is known, and the server is asked meanwhile. It works the same with Peebee and with Jellyfin.
 namespace peebee.app
 
+/// Asks how the server would play this here. `choices` and `options` are JSON members, `choices` with a comma after each.
+fn App.ask_playback(mut a: App, move want: Want, id: str, options: str, choices: str = "") {
+    let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
+    a.ask(move want, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$choices\"UserId\":\"${a.me.user}\",$options,\"DeviceProfile\":$can}")
+}
+/// What the server said of the first file, which is the one to play.
+fn first_source(v: std.json.Value) -> Option<view std.json.Value> from { v } {
+    v.get_view("MediaSources")?.at_view(0)
+}
+/// The number of the sound or subtitle that the server would choose, or -1.
+fn usual_stream(source: view std.json.Value, key: str) -> i64 { if source.get_view(key).is_some() { number(source, key) } else { -1 } }
+
 /// So many answers are remembered, and so many films on Home are got ready: more than anybody sees without scrolling.
 const REMEMBERED: u64 = 40
 const LAID: u64 = 12
@@ -13,8 +25,8 @@ struct Known { item: str, sound: i64, most: i64, at: i64, tag: str, source: str,
 /// A film can be played as it is. `source` is what the server said about it.
 fn App.remember_how(mut a: App, item: str, source: view std.json.Value, at: i64 = 0) {
     a.how.retain { k => k.item != item }
-    if a.how.len() >= REMEMBERED { let _ = try a.how.remove(0) }
-    a.how.push(Known { item: item.clone(), sound: if a.usual.item == item { a.usual.sound } else { -1 }, most: a.likes.quality, at, tag: text(source, "ETag"), source: std.json.encode<std.json.Value>(source.to_owned()), url: a.file_of(item, text(source, "Id")) })
+    if a.how.len() >= REMEMBERED { a.how.drop_front(1) }
+    a.how.push(Known { item: item.clone(), sound: if a.usual.item == item { a.usual.sound } else { -1 }, most: a.likes.quality, at, tag: text(source, "ETag"), source: source.encode(), url: a.file_of(item, text(source, "Id")) })
 }
 
 /// Plays the film that was just opened by what is known of it. Whether that was enough.
@@ -23,14 +35,14 @@ fn App.start_known(mut a: App) -> bool {
     // One that is here plays by what the server said when it was taken along.
     if a.own_file(a.player.item) is .Some(_) && a.packed(a.player.item) is .Some(n) {
         let source = a.bag[n].source.clone()
-        let v = std.json.Value.parse("{\"MediaSources\":[$source]}") catch { std.json.Bad { .. } => return false }
-        if a.bag[n].most == 0 && a.player.wish < 0 && v.get_view("MediaSources") is .Some(all) && all.at_view(0) is .Some(s) && s.get_view("DefaultAudioStreamIndex") is .Some(_) { a.player.wish = number(s, "DefaultAudioStreamIndex") }
+        let v = std.json.Value.parse("{\"MediaSources\":[$source]}") ?? return false
+        if a.bag[n].most == 0 && a.player.wish < 0 && first_source(v) is .Some(s) { a.player.wish = usual_stream(s, "DefaultAudioStreamIndex") }
         a.got_stream(v)
         return a.player.started
     }
     let n = a.how.find_index({ k => k.item == a.player.item && k.most == a.likes.quality }) ?? return false
     let (sound, source) = (a.how[n].sound, a.how[n].source.clone())
-    let v = std.json.Value.parse("{\"MediaSources\":[$source]}") catch { std.json.Bad { .. } => return false }
+    let v = std.json.Value.parse("{\"MediaSources\":[$source]}") ?? return false
     a.player.wish = sound
     a.got_stream(v)
     a.player.early = a.player.started

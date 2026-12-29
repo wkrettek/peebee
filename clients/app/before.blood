@@ -24,11 +24,11 @@ fn App.recall(mut a: App, key: str, path: str) {
     a.todo.push(.Recall { folder: folder_of(a.me), name, key: key.clone(), path: path.clone() })
 }
 /// The first line says what was asked. In another order, or with a filter, it is another list.
-fn App.recalled(mut a: App, folder: str, key: str, path: str, kept: str) {
+fn App.recalled(mut a: App, key: str, path: str, kept: str) {
     // The server may have been quicker, or somebody else is here by now.
     let name = a.kept_name(key, path)
-    if folder != folder_of(a.me) || name.is_empty() || a.shelf(key) is .Some(_) || !kept.starts_with("$path\n") { return }
-    let v = std.json.Value.parse(kept[path.len() + 1..kept.len()]) catch { std.json.Bad { .. } => return }
+    if name.is_empty() || a.shelf(key) is .Some(_) || !kept.starts_with("$path\n") { return }
+    let v = std.json.Value.parse(kept[path.len() + 1..kept.len()]) ?? return
     a.kept_sums.insert(name, std.crypto.sha256(kept))
     if key == "views" {
         if a.views.is_empty() { a.views = views_in(v) }
@@ -73,7 +73,7 @@ fn App.guess_place(mut a: App, item: str, from: f64) {
     let phone = a.host.ios()
     let key = if phone && a.expects(.Shelf { key: "page/$item" }) { "page/$item" } else { "resume" }
     if !a.is_old(key) && !(phone && a.expects(.Shelf { key: key.clone() })) { return }
-    if a.item(item) is .Some(i) && (i.position.to_f64() / 10000000.0 - from).abs() < 1.0 { a.player.guess = .Some((key, from)) }
+    if a.item(item) is .Some(i) && (in_seconds(i.position) - from).abs() < 1.0 { a.player.guess = .Some((key, from)) }
 }
 /// Now it is known where they were. The film goes there, unless they moved in it themselves.
 fn App.put_place_right(mut a: App, key: str) {
@@ -82,7 +82,7 @@ fn App.put_place_right(mut a: App, key: str) {
     a.player.guess = .None
     let .Some(s) = a.shelf(key) else { return }
     for i in s.items { if i.id == a.player.item {
-        let to = i.position.to_f64() / 10000000.0
+        let to = in_seconds(i.position)
         if (to - from).abs() <= 1.0 { return }
         a.jump(to)
         if a.awaiting_video() { a.ask_stream() }

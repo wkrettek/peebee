@@ -18,19 +18,9 @@ static int only_sound(const AVFormatContext *s) {
 static int announce_song(Film *f) {
     f->still = 1;
     f->origin = f->format->start_time == AV_NOPTS_VALUE ? 0 : f->format->start_time;
-    pthread_mutex_lock(&lock);
-    expecting_room = !limits.open.pictures;
-    origin = f->origin;
-    pthread_mutex_unlock(&lock);
-    put((FilmMessage){ .kind = FILM_KIND, .track_info = {
+    return introduce(f, (FilmMessage){ .kind = FILM_KIND, .track_info = {
         .stream = f->format->nb_streams, .type = FILM_VIDEO, .width = STILL_WIDTH, .height = STILL_HEIGHT,
         .start_us = f->origin, .range = 1, .duration_us = FFMAX(f->format->duration, 0) } });
-    unsigned n = announce_sound(f->format);
-    pthread_mutex_lock(&lock);
-    sounds = n;
-    pthread_mutex_unlock(&lock);
-    put((FilmMessage){ .kind = FILM_READY, .ready = {1 + n, 1} });
-    return 1;
 }
 
 static void black(unsigned slot, uint64_t number, uint64_t run, int64_t at, unsigned flags) {

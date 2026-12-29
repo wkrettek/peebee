@@ -27,7 +27,7 @@ fn App.keep_show(mut a: App, move tracks: ShowTracks) {
         a.forget_preparation()
     }
     a.likes.shows.retain { s => s.show != tracks.show }
-    if a.likes.shows.len() >= SHOWS { let _ = try a.likes.shows.remove(0) }
+    if a.likes.shows.len() >= SHOWS { a.likes.shows.drop_front(1) }
     a.likes.shows.push(tracks)
 }
 
@@ -39,11 +39,9 @@ fn App.liked_sound(a: App, item: str, source: view std.json.Value) -> i64 {
 }
 /// A named choice can include commentary. A language preference alone never requests it.
 fn sound_like(source: view std.json.Value, language: str, name: str) -> i64 {
-    let .Some(streams) = source.get_view("MediaStreams") else { return -1 }
     if language.is_empty() { return -1 }
     let (best, rank) = (-1i64, 0u64)
-    for i in 0..streams.len() {
-        let .Some(t) = streams.at_view(i) else { continue }
+    for t in list_in(source, "MediaStreams") ?? [] {
         if text(t, "Type") != "Audio" || spoken(text(t, "Language")) != language { continue }
         let title = track_name(t)
         let named = title == name
@@ -62,8 +60,8 @@ fn App.has_every_sound(a: App, source: view std.json.Value) -> bool { a.host.voi
 /// Ask for another stream only if the sound changes or the server has to change the picture.
 fn App.preferences(mut a: App, source: view std.json.Value) -> bool {
     let .Some(streams) = source.get_view("MediaStreams") else { return false }
-    let sound = if source.get_view("DefaultAudioStreamIndex").is_some() { number(source, "DefaultAudioStreamIndex") } else { -1 }
-    let usual = if source.get_view("DefaultSubtitleStreamIndex").is_some() { number(source, "DefaultSubtitleStreamIndex") } else { -1 }
+    let sound = usual_stream(source, "DefaultAudioStreamIndex")
+    let usual = usual_stream(source, "DefaultSubtitleStreamIndex")
     let tracks = a.tracks_here(source)
     let wanted = if a.wanted_track(tracks, usual) is .Some(n) { tracks[n].index } else { -1i64 }
     let picture = tracks.any({ t => t.url.is_empty() && t.index == wanted })
@@ -71,14 +69,10 @@ fn App.preferences(mut a: App, source: view std.json.Value) -> bool {
     let audio = a.liked_sound(a.player.item, source)
     for i in 0..streams.len() {
         let .Some(t) = streams.at_view(i) else { continue }
-        match text(t, "Type") {
-            "Video" => {
-                let rate = real(t, "AverageFrameRate")
-                if rate <= 0.0 { rate = real(t, "RealFrameRate") }
-                if rate >= 1.0 && rate <= 240.0 { a.player.fps = rate }
-            }
-            _ => {}
-        }
+        if text(t, "Type") != "Video" { continue }
+        let rate = real(t, "AverageFrameRate")
+        if rate <= 0.0 { rate = real(t, "RealFrameRate") }
+        if rate >= 1.0 && rate <= 240.0 { a.player.fps = rate }
     }
     let changed = audio >= 0 && audio != sound && audio != a.player.wish
     if changed { a.player.wish = audio }
@@ -185,7 +179,7 @@ fn up_next(a: App, top: f32, controls: f32, layout: CaptionLayout, mut v: ui.Vie
                     v.spacer("gap", .Fill, .Fixed(2.0))
                 }
                 v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-                    action_face(mut v, "play", "Play now", "Play now", "", .Fixed(106.0), TALL, .Primary, .NextAction { play: true }, GO, a.host.web())
+                    action_button(mut v, "play", "Play now", .Fixed(106.0), TALL, .Primary, .NextAction { play: true }, "", "", GO, a.host.web())
                     button(mut v, "hide", "Hide", .NextAction { play: false })
                 }
             }
@@ -200,7 +194,7 @@ fn next_dial(seconds: u64, web: bool, mut v: ui.View<Msg>) {
             let top = -ui.motion.TAU / 4.0
             c.arc(ui.canvas.Pt.new(24.0, 24.0), 22.0, top, top + ui.motion.TAU * seconds.to_f32() / 20.0, ui.canvas.StrokeStyle { width: 3.0, ink: paint(PEANUT), caps: ui.CAP_ROUND })
         } }
-        v.col("inside", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("inside", CENTERED) { mut v =>
             say(mut v, "time", "${seconds}s", ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
         }
     }
@@ -299,23 +293,23 @@ fn App.reveal_choice(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     true
 }
 
+/// Remember the first index, or -2 if different tracks share a name.
+fn note_track(mut seen: Map<str, i64>, name: str, index: i64) {
+    match seen.get_cloned(name) {
+        .None => seen.insert(name.clone(), index)
+        .Some(prev) if prev != index => seen.insert(name.clone(), -2)
+        _ => {}
+    }
+}
+
+fn distinct_name(seen: Map<str, i64>, name: str, index: i64) -> str {
+    if seen.get_cloned(name) == .Some(-2) { "$name · Track $index" } else { name.clone() }
+}
+
 fn Player.subtitle_names(p: Player) -> Vec<str> {
-    let names: Vec<str> = []
     let seen: Map<str, i64> = Map.new()
-    for t in p.tracks {
-        match seen.get_cloned(t.name) {
-            .None => seen.insert(t.name.clone(), t.index)
-            .Some(prev) if prev != t.index => seen.insert(t.name.clone(), -2)
-            _ => {}
-        }
-    }
-    for n in 0..p.tracks.len() {
-        let t = p.tracks[n]
-        let duplicate = seen.get_cloned(t.name) == .Some(-2)
-        let name = if duplicate { "${t.name} · Track ${t.index}" } else { t.name.clone() }
-        names.push(name)
-    }
-    names
+    for t in p.tracks { note_track(mut seen, t.name, t.index) }
+    p.tracks.map { t => distinct_name(seen, t.name, t.index) }
 }
 
 fn player_menu(a: App, captions: bool, upper: f32, mut v: ui.View<Msg>) {
@@ -333,16 +327,9 @@ fn player_menu(a: App, captions: bool, upper: f32, mut v: ui.View<Msg>) {
         .Quality => "Quality"
         .Sound => {
             let seen: Map<str, i64> = Map.new()
+            for t in p.tongues { note_track(mut seen, t.name, t.index) }
             for t in p.tongues {
-                match seen.get_cloned(t.name) {
-                    .None => seen.insert(t.name.clone(), t.index)
-                    .Some(prev) if prev != t.index => seen.insert(t.name.clone(), -2)
-                    _ => {}
-                }
-            }
-            for t in p.tongues {
-                let duplicate = seen.get_cloned(t.name) == .Some(-2)
-                let name = if duplicate { "${t.name} · Track ${t.index}" } else { t.name.clone() }
+                let name = distinct_name(seen, t.name, t.index)
                 choices.push((name, t.index == p.selected_sound(), .Sound(t.index)))
             }
             "Audio"
@@ -445,7 +432,7 @@ fn App.menu_from_right(a: App, wide: f32) -> f32 {
     if !p.song { after += step }
     if p.choosing == .Sound { return after + HIT / 2.0 }
     if audio { after += step }
-    if a.split_controls(wide, audio, quality) { after = 0.0 }
+    if a.split_controls(wide, quality) { after = 0.0 }
     if p.choosing == .Quality { return after + HIT / 2.0 }
     after + (if quality { step } else { 0.0 }) + PACE / 2.0
 }

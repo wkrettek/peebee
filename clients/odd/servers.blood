@@ -61,12 +61,12 @@ fn World.info(w: World, who: i64) -> str {
 }
 
 /// Looks at everything that leaves the app, and answers questions as the servers are now. Gives what is wrong.
-fn World.take(mut w: World, mut a: peebee.app.App, mut r: Round) -> str needs { std.sys.Stdio } {
+fn World.take(mut w: World, mut a: peebee.app.App, mut r: Round) -> str {
     let woken = false
     for d in a.take() {
         match d {
             .Fetch { id, method, url, auth, body, .. } => {
-                let bad = w.fetch(id, method, url, auth, body, mut r)
+                let bad = w.fetch(method, url, id, auth, body, mut r)
                 if !bad.is_empty() { return bad }
             }
             .Picture { url, .. } | .Play { url, .. } | .Ready { url, .. } => {
@@ -105,7 +105,7 @@ fn World.guard(mut w: World, url: str, words: str) -> str {
     ""
 }
 
-fn World.fetch(mut w: World, id: u64, method: str, url: str, auth: str, body: str, mut r: Round) -> str needs { std.sys.Stdio } {
+fn World.fetch(mut w: World, method: str, url: str, id: u64, auth: str, body: str, mut r: Round) -> str {
     let bad = w.guard(url, "$auth $url")
     if !bad.is_empty() { return bad }
     if body.contains("secret") && !url.ends_with("/Users/AuthenticateByName") { return "the password goes to $url" }
@@ -172,7 +172,7 @@ fn World.save(mut w: World, words: str) -> str {
 /// The servers in a file: address and sign-in.
 fn kept_in(words: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    let v = std.json.Value.parse(words) catch { _ => return out }
+    let v = std.json.Value.parse(words) ?? return out
     let first = peebee.app.text(v, "server")
     if !first.is_empty() { out.push((first, peebee.app.text(v, "token"))) }
     if v.get_view("others") is .Some(list) {

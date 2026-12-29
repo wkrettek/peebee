@@ -109,10 +109,10 @@ struct Kept {
     @std.Json(rename: "LastPlayedDate") last: Option<str>
 }
 
-fn number(v: std.json.Value, key: str) -> i64 { if v.get_view(key) is .Some(x) { (x.as_f64() ?? 0.0).to_i64() } else { 0 } }
+fn number(v: std.json.Value, key: str) -> i64 { real(v, key).to_i64() }
 /// The longest time that is believed, a year in ticks. More would overflow where something is added to it.
 const YEAR: i64 = 315_360_000_000_000
-fn time_in(v: std.json.Value, key: str) -> i64 { std.num.min(std.num.max(number(v, key), 0), YEAR) }
+fn time_in(v: std.json.Value, key: str) -> i64 { std.num.clamp(number(v, key), 0, YEAR) }
 fn truth(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
 
 /// `Red Tide (2019)` without the year, which has its own place on the screen.
@@ -129,7 +129,7 @@ fn item_in(v: std.json.Value) -> Item {
     if i.kind == "MusicAlbum" { i.artist = text(v, "AlbumArtist") }
     if i.kind == "Audio" {
         i.album = text(v, "Album")
-        if v.get_view("Artists") is .Some(list) && list.at_view(0) is .Some(first) { i.artist = first.as_str() ?? "" }
+        i.artist = first_of(v, "Artists") ?? ""
     }
     let year = number(v, "ProductionYear")
     if year > 0 { i.year = .Some(year) }
@@ -162,20 +162,29 @@ fn item_in(v: std.json.Value) -> Item {
     i
 }
 
-fn first_of(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(list) && list.at_view(0) is .Some(x) { x.as_str() } else { .None } }
+/// What the list `key` holds, or nothing if there is no such list.
+fn list_in(v: std.json.Value, key: str) -> Option<[std.json.Value]> from { v } {
+    let list = v.get_view(key)?
+    if list is .List { items } { .Some(items.view_of()) } else { .None }
+}
+fn first_of(v: std.json.Value, key: str) -> Option<str> { v.get_view(key)?.at_view(0)?.as_str() }
 
 
 /// A file name may repeat the series and numbers already on the card. Keep its actual title.
 fn episode_caption(i: Item, season: i64, episode: i64) -> str {
     let place = "S$season E$episode"
-    let s = if season < 10 { "0$season" } else { "$season" }
-    let e = if episode < 10 { "0$episode" } else { "$episode" }
-    let prefix = "${i.series} S${s}E$e"
+    let prefix = "${i.series} S${two(season)}E${two(episode)}"
     if i.title == prefix || i.title.is_empty() { return place }
     let start = "$prefix - "
     let title = if i.title.starts_with(start) { i.title[start.len()..i.title.len()].trim() } else { i.title.clone() }
     if title.is_empty() { place } else { "$place · $title" }
 }
+
+/// How much of it was watched, from 0 to 1.
+fn Item.part(i: Item) -> f32 { std.num.min(i.position.to_f32() / i.ticks.to_f32(), 1.0) }
+/// The show of an episode, or else its own title.
+fn Item.main_title(i: Item) -> str { if i.series.is_empty() { i.title.clone() } else { i.series.clone() } }
+fn Item.numbered_title(i: Item) -> str { if i.number is .Some(n) { "$n. ${i.title}" } else { i.title.clone() } }
 
 /// The same backdrop at two sizes. Only the larger one goes behind the page.
 fn Item.background(i: Item) -> str {
@@ -200,16 +209,15 @@ fn Item.watch(mut i: Item, u: std.json.Value) {
 
 /// One item, a list of them, or a list inside `Items`: the server answers in all three ways.
 fn items_in(v: std.json.Value) -> Vec<Item> {
-    let out: Vec<Item> = []
-    if v.get_view("Items") is .Some(list) {
-        for n in 0..list.len() { if list.at_view(n) is .Some(x) { out.push(item_in(x)) } }
-    } else if !text(v, "Id").is_empty() {
+    let list = v.get_view("Items")
+    if list.is_none() && !text(v, "Id").is_empty() {
         let i = item_in(v)
         i.credits = .Some(std.Box.new(credits(v)))
-        out.push(i)
-    } else {
-        for n in 0..v.len() { if v.at_view(n) is .Some(x) { out.push(item_in(x)) } }
+        return [i]
     }
+    let all = list ?? v
+    let out: Vec<Item> = []
+    for n in 0..all.len() { if all.at_view(n) is .Some(x) { out.push(item_in(x)) } }
     out
 }
 
@@ -320,8 +328,7 @@ fn App.go(mut a: App, move s: Screen) {
 /// Only hosts which advertise direct audio can play a file with no picture.
 fn plays_songs(profile: str) -> bool {
     let v = std.json.Value.parse(profile) ?? return false
-    let .Some(direct) = v.get_view("DirectPlayProfiles") else { return false }
-    for n in 0..direct.len() { if direct.at_view(n) is .Some(p) && text(p, "Type") == "Audio" { return true } }
+    for p in list_in(v, "DirectPlayProfiles") ?? [] { if text(p, "Type") == "Audio" { return true } }
     false
 }
 

@@ -21,16 +21,19 @@ pub struct Supply {
     pieces: Vec<Piece> = [], stretches: Vec<u64> = []
 }
 /// `first` is the film's size, which is told once, before anything else.
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum News { Nothing, First { size: u64 }, Over { how: End } }
 
+fn Supply.ask(s: Supply, orders: std.sync.Channel<Order>, block: u64, slot: u64, from: From) {
+    let _ = orders.send(Order { film: s.film, turn: s.turn, url: s.url.clone(), joint: s.joint, block, slot, from, keep: s.keep })
+}
 /// Opens the film that the list at `url` names the pieces of. Once its size is known, `aim` has to come before anything else.
 pub fn Supply.open_list(mut s: Supply, url: str, joint: u64, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { std.sys.Net } {
     s.stop(line)
     s.url = url.clone()
     s.joint = joint
     s.parted = true
-    let _ = orders.send(Order { film: s.film, turn: s.turn, url: url.clone(), joint, block: 0, slot: 0, from: .List })
+    s.ask(orders, 0, 0, .List)
 }
 /// At which byte the piece begins that has the place `at_us`, or with `back` one so many before it. Without one it's a film
 /// that isn't in pieces. If it isn't here, a new stretch begins with it.
@@ -92,12 +95,12 @@ pub fn Supply.open(mut s: Supply, url: str, joint: u64, orders: std.sync.Channel
     s.joint = joint
     s.ordered = 1
     s.keep = keep
-    let _ = orders.send(Order { film: s.film, turn: s.turn, url: url.clone(), joint, block: 0, slot: 0, keep })
+    s.ask(orders, 0, 0, .File)
 }
 /// What came until now is enough to begin with, and stays here.
 pub fn Supply.kept(mut s: Supply, orders: std.sync.Channel<Order>) {
     if !std.mem.take(mut s.keep) { return }
-    let _ = orders.send(Order { film: s.film, turn: s.turn, url: s.url.clone(), joint: s.joint, block: 0, slot: 0, from: .Keep })
+    s.ask(orders, 0, 0, .Keep)
 }
 pub fn Supply.stop(mut s: Supply, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { std.sys.Net } {
     s.film += 1
@@ -157,7 +160,7 @@ fn Supply.source(s: Supply, block: u64) -> From {
 /// Has the first block fetched, which the helper needs before anything else. It goes to slot 0.
 pub fn Supply.start(mut s: Supply, orders: std.sync.Channel<Order>) {
     s.ordered += 1
-    let _ = orders.send(Order { film: s.film, turn: s.turn, url: s.url.clone(), joint: s.joint, block: 0, slot: 0, from: s.source(0) })
+    s.ask(orders, 0, 0, s.source(0))
 }
 
 /// Orders what `core` wants next.
@@ -175,13 +178,13 @@ pub fn Supply.order(mut s: Supply, mut core: peebee.film.Core, orders: std.sync.
         while core.want_of(s.here) is .Some((block, slot)) {
             s.near.push(slot)
             some = true
-            let _ = orders.send(Order { film: s.film, turn: s.turn, url: s.url.clone(), joint: s.joint, block, slot, keep: s.keep })
+            s.ask(orders, block, slot, .File)
         }
         if some { hurry(line) }
     }
     if s.parted { std.sync.Shared.with_mutex(line, { mut l => l.watched = s.watched }) }
     while s.ordered < ORDERED && core.want() is .Some((block, slot)) {
         s.ordered += 1
-        let _ = orders.send(Order { film: s.film, turn: s.turn, url: s.url.clone(), joint: s.joint, block, slot, from: s.source(block), keep: s.keep })
+        s.ask(orders, block, slot, s.source(block))
     }
 }

@@ -39,13 +39,9 @@ fn ServerMenu.read(mut m: ServerMenu, v: std.json.Value, profile: std.json.Value
 
 fn servers_in(kept: str) -> ServerMenu {
     let m = ServerMenu {}
-    let v = std.json.Value.parse(kept) catch { std.json.Bad { .. } => return m }
+    let v = std.json.Value.parse(kept) ?? return m
     m.read(v, v, v.get_view("others").is_none())
-    if v.get_view("others") is .Some(list) {
-        for n in 0..list.len() {
-            if list.at_view(n) is .Some(x) && x.get_view("profile") is .Some(p) { m.read(x, p, false) }
-        }
-    }
+    for x in list_in(v, "others") ?? [] { if x.get_view("profile") is .Some(p) { m.read(x, p, false) } }
     m
 }
 

@@ -31,7 +31,7 @@ pub fn Task.new() -> Task { Task {} }
 
 pub fn load() -> Task needs { sql.Db } fails { sql.Error } {
     let t = Task {}
-    if sql"SELECT value FROM settings WHERE name = 'scan/when'".scalar_opt<str>()? is .Some(when) { t.when = when }
+    if peebee.setting("scan/when")? is .Some(when) { t.when = when }
     t
 }
 
@@ -57,8 +57,8 @@ pub fn Task.end(mut t: Task, data: str, more: bool) needs { std.sys.Fs, std.sys.
     let now = std.sys.Clock.wall().ns
     let j = peebee.J.new()
     j.open("{")
-    j.s("StartTimeUtc", std.time.format_rfc3339(std.time.Timestamp { ns: t.began }))
-    j.s("EndTimeUtc", std.time.format_rfc3339(std.time.Timestamp { ns: now }))
+    j.s("StartTimeUtc", peebee.date(t.began))
+    j.s("EndTimeUtc", peebee.date(now))
     j.s("Status", t.over)
     j.s("Name", NAME)
     j.s("Key", KEY)
@@ -170,7 +170,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         }
         "POST scheduledtasks/*/triggers" => {
             let when = read(peebee.body_of(req)?)?
-            let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('scan/when', $when)".exec()?
+            peebee.save_setting("scan/when", when)?
             st.task.when = when
             st.task.plan()
         }

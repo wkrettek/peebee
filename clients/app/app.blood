@@ -668,7 +668,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Awake { id } => if id == WAKE_START { a.restoring = false } else if id == WAKE_NEWS { a.rested() } else if id == WAKE_HOVER { a.ready_hovered() } else { a.awake() }
         .Told { text } => a.told(text)
         .Deaf => a.deaf()
-        .Recalled { folder, key, path, text: kept } => a.recalled(folder, key, path, kept)
+        .Recalled { folder, key, path, text: kept } => if folder == folder_of(a.me) { a.recalled(key, path, kept) }
         .Nearby { addresses } => a.nearby(addresses)
         .Picture { url, id, pixels } => a.framed(url, id, pixels)
         .Media { now, at, end } => a.media(now, at, end)
@@ -677,7 +677,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Buffered { end } => if a.player.started { a.player.buffered = end }
         .Decoded { by } => a.player.by = by
         .Laid => a.laid_one()
-        .Read { to, text: words } => if a.player.track is .Some(i) && a.player.tracks.get_view(i) is .Some(t) && a.own_words(t.index) == .Some(to.clone()) { a.got_cues(words) }
+        .Read { to, text: words } => if a.player.on_track() is .Some(t) && a.own_words(t.index) == .Some(to.clone()) { a.got_cues(words) }
         .Carried { to, got, size, how } => a.carried(to, got, size, how)
         .Film { id, w, h } => {
             a.player.film = id
@@ -703,7 +703,7 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.todo.append_move(std.mem.take(mut a.turn))
         }
         .Copied { id, ok } => a.copied(id, ok)
-        .Gathered { id, name, system, screen, driver } => a.gathered(move id, move name, move system, move screen, move driver)
+        .Gathered { .. } => a.gathered(move e)
         .Remote { press } => a.remote(press)
         .NextAction { play } => a.choose_next(play)
         .NativeSubtitle => if a.system_player() && a.player.system_controls { a.subtitle(.None, true) }
@@ -775,7 +775,7 @@ fn App.follow_trail(mut a: App, trail: Vec<str>) {
             "person" => if a.me.admin { a.go(.Person { id }) } else { return }
             "play" => {
                 let from = if a.item(id) is .Some(i) { i.position } else { 0 }
-                a.play(id, from.to_f64() / 10000000.0)
+                a.play(id, in_seconds(from))
             }
             _ => return
         }
@@ -791,9 +791,8 @@ fn is_id(s: str) -> bool {
 fn App.ask(mut a: App, move want: Want, method: str, path: str, body: str) {
     // An answer that comes late must not replace a newer one.
     if want is .Shelf { .. } | .Views | .People | .Plugins | .Inside { .. } | .Collected {
-        a.waiting.retain { w => w.want != want }
+        a.disregard { old => old == want }
         a.failed.retain { w => w.want != want }
-        a.held.retain { w => w.want != want }
     }
     a.last_id += 1
     a.send(Waiting { id: a.last_id, want, method: method.clone(), path: path.clone(), body: body.clone() })
@@ -1051,7 +1050,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     if w.want is .Ignored | .Playing | .Jumped {
         // The server is there again, and can say what comes after this.
-        if status >= 200 && status <= 299 {
+        if worked(status) {
             if w.want is .Playing | .Jumped { a.place_heard(w.body) }
             if std.mem.replace(mut a.player.unsaid, false) { a.player.sought = false }
         }
@@ -1065,7 +1064,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         .Token { gone } => return a.token_kept(gone, status)
         _ => {}
     } }
-    let fine = status >= 200 && status <= 299
+    let fine = worked(status)
     if w.want is .Stream && a.player.change.is_some() && status != 401 && status != 0 {
         return if fine { a.stage(body) } else { a.staged(false, "server returned HTTP $status") }
     }
@@ -1094,8 +1093,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         return
     }
     // This only helps to choose the first screen, and signing in says what is wrong.
-    if w.want is .About && !(a.screen() is .Moving) && (status < 200 || status > 299) { return }
-    if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
+    if w.want is .About && !(a.screen() is .Moving) && !fine { return }
+    if w.want is .Mark { id: item, what, to } && !fine && status != 401 { a.refused(item, what, to) }
     // Without previews the slider works all the same, so nobody is told.
     if w.want is .There { item } { return a.looked_for_file(item, status) }
     if w.want is .Previews { return a.got_previews(if status == 200 { body } else { "" }) }
@@ -1124,12 +1123,12 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .ChangedPlugin && status != 401 { return a.changed_plugin(status) }
     if w.want is .Plugins && !(a.screen() is .Plugins) && status != 401 { return }
     if w.want is .Moved { list, film, to } && status != 401 {
-        if a.screen() is .InLists { id } && id == film { a.moved_in(list, to, status) }
+        if a.screen() is .InLists { id: item } && item == film { a.moved_in(list, to, status) }
         return
     }
     // It isn't theirs any more, which the list's own page says. That isn't the end of their sign-in, or the next answer says so too.
     if w.want is .DeletedList { .. } && status == 401 { return a.enter() }
-    if w.want is .DeletedList { list } && (status >= 200 && status <= 299 || status == 404) { return a.list_gone(list) }
+    if w.want is .DeletedList { list } && (fine || status == 404) { return a.list_gone(list) }
     // Someone else's playlist, which isn't shown.
     if w.want is .MayChange { .. } | .Inside { .. } && (status == 403 || status == 404) { return }
     if w.want is .SignIn && a.asks_server() && (status == 0 || status == 400 || status == 404 || status == 405 || status == 501) {
@@ -1162,7 +1161,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     // The account was made before, and what came after it didn't arrive. Signing in shows whether it is theirs.
     if status == 403 && w.want is .Account { return a.ask(.Finish, "POST", "/Startup/Complete", "") }
-    if status < 200 || status > 299 {
+    if !fine {
         if w.want is .SignIn && status == 401 {
             // Setup is over by now, so there is nothing left to do on the first screen.
             if a.screen() is .Welcome {
@@ -1238,7 +1237,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Scanned => {
                 let finding = a.finding
                 a.got_scanned(v)
-                if finding && !a.finding && a.screen() is .Page { id } && a.item(id) is .Some(i) && i.kind == "MusicAlbum" {
+                if finding && !a.finding && a.screen() is .Page { id: album } && a.item(album) is .Some(i) && i.kind == "MusicAlbum" {
                     // Jellyfin can list an album before it has read the tracks' tags.
                     a.enter()
                 }
@@ -1319,9 +1318,12 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
 /// The libraries in the server's list of them.
 fn views_in(v: std.json.Value) -> Vec<View> {
     let out: Vec<View> = []
-    if v.get_view("Items") is .Some(items) { for i in 0..items.len() { if items.at_view(i) is .Some(x) { out.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) } } }
+    for x in list_in(v, "Items") ?? [] { out.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
     out
 }
+
+/// Whether the server did what it was asked.
+fn worked(status: u64) -> bool { status >= 200 && status <= 299 }
 
 /// A string in a JSON object, or empty.
 pub fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
@@ -1335,6 +1337,11 @@ fn App.leave_place(mut a: App) {
     a.to_end = false
     a.behind.push(Place { focus: a.focus, y: a.focus_y, from: a.from, upto: a.upto })
     a.going = ui.Id.none()
+}
+
+fn App.close_screen(mut a: App) {
+    let _ = a.screens.try_pop()
+    a.come_back()
 }
 
 /// Goes back to where the person was. The lines they saw must be drawn at once, or there is nothing to focus.
@@ -1513,8 +1520,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 a.clear_search()
                 if a.screen() is .Library { id, .. } {
                     let clear = id == v.id
-                    let _ = try a.screens.pop()
-                    a.come_back()
+                    a.close_screen()
                     a.refocus = ui.Id.none()
                     a.choices = .Closed
                     a.note = ""
@@ -1537,8 +1543,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back if a.player.choosing != .Nothing => a.player.choosing = .Nothing
         .Back if a.screen() is .Player && a.player.song && !a.player.failed => {
             a.fill_screen(false)
-            let _ = try a.screens.pop()
-            a.come_back()
+            a.close_screen()
         }
         .Back => if a.screen() is .Player { a.stop_playing() } else {
             if a.screens.len() > 1 {
@@ -1549,8 +1554,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 a.note = ""
                 a.failed = []
                 a.lost = .None
-                let _ = try a.screens.pop()
-                a.come_back()
+                a.close_screen()
                 // What was watched or marked since may have changed what belongs here.
                 a.enter()
             }
@@ -1604,7 +1608,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SlideRow { row, dx, at } => a.slide_row(row, dx, at)
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
-        .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
+        .Play { id, from } => if !(a.screen() is .Player) { a.play(id, in_seconds(from)) }
         .NextSong => if a.player.song { a.play_next() }
         .PreviousSong => if a.player.song && a.item(a.player.previous) is .Some(i) { a.play_on(i) }
         .ReopenSong => if a.player.song && !(a.screen() is .Player) {

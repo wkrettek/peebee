@@ -105,7 +105,7 @@ fn App.foreground(mut a: App) {
 
 /// One message of the server.
 fn App.told(mut a: App, text: str) {
-    let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return }
+    let v = std.json.Value.parse(text) ?? return
     let kind = if v.get_view("MessageType") is .Some(x) { x.as_str() ?? "" } else { "" }
     match kind {
         // The first message.
@@ -118,8 +118,8 @@ fn App.told(mut a: App, text: str) {
         "KeepAlive" => a.tuned.ended = 0
         "LibraryChanged" => a.tuned.stale = true
         // Watched, begun or made a favourite, here or on another device.
-        "UserDataChanged" => if v.get_view("Data") is .Some(d) && d.get_view("UserDataList") is .Some(list) {
-            for n in 0..list.len() { if list.at_view(n) is .Some(u) { a.watched_elsewhere(u) } }
+        "UserDataChanged" => if v.get_view("Data") is .Some(d) {
+            for u in list_in(d, "UserDataList") ?? [] { a.watched_elsewhere(u) }
         }
         _ => {}
     }

@@ -61,7 +61,7 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
     let body = if req.body_bytes().len() > 0 { peebee.body_of(req)? } else { std.json.Value.parse("{}") ?? fail peebee.Refuse { status: 500 } }
     let profile = if body.get_view("DeviceProfile") is .Some(p) && p.is_object() { body.get_view("DeviceProfile") } else { Option<view std.json.Value>.None }
     let rate = asked_number(a, body, "MaxStreamingBitrate")?
-    if rate is .None && profile is .Some(p) && p.get_view("MaxStreamingBitrate") is .Some(v) { rate = v.as_i64() }
+    if rate is .None && profile is .Some(p) { rate = peebee.number(p, "MaxStreamingBitrate") }
     // Too large for Jellyfin's 32 bits.
     if rate is .Some(n) && (n > 2147483647 || n < -2147483648) { fail peebee.Refuse { status: 400 } }
     // One version, if the app names it, or else all of them.
@@ -121,7 +121,7 @@ priv fn file_info(mut j: peebee.J, a: peebee.Ask, body: std.json.Value, profile:
             j.s("TranscodingSubProtocol", "http")
         }
         .Stream(recipe) => {
-            let rough = recipe.copy_video && !recipe.mp4 && recording(i) && profile is .Some(p) && peebee.pick.flag(p, "GoesByPieceTimes", false)
+            let rough = recipe.copy_video && !recipe.mp4 && recording(i) && profile is .Some(p) && peebee.flag(p, "GoesByPieceTimes")
             let plan = make_plan(i, peebee.pick.Recipe { rough, follows: !recipe.copy_video && peebee.talk.with_ours(a, st), ..recipe }, i.beside.len().to_i64(), session, me, st)
             plan.start_ticks = asked_number(a, body, "StartTimeTicks")? ?? 0
             j.all(["SupportsDirectPlay", "SupportsDirectStream"], false)
@@ -210,7 +210,7 @@ priv fn subtitle_form(p: std.json.Value, codec: str) -> Option<str> {
 
 /// `beside` is how many subtitle files there were when the app was told the tracks' numbers. One that
 /// comes during a film mustn't stop it.
-priv fn make_plan(i: peebee.Item, r: peebee.pick.Recipe, beside: i64, session: str, me: peebee.Me, st: peebee.State) -> peebee.media.Plan {
+priv fn make_plan(i: peebee.Item, move r: peebee.pick.Recipe, beside: i64, session: str, me: peebee.Me, st: peebee.State) -> peebee.media.Plan {
     let safe = ""
     std.url.encode_component(mut safe, session)
     let query = "PlaySessionId=$safe&BesideCount=$beside&VideoStreamIndex=${beside + r.video}&VideoCodec=${if r.copy_video { "copy" } else { "h264" }}&AudioStreamIndex=${if r.audio is .Some(n) { beside + n } else { -1 }}&AudioCodec=${if r.copy_audio { "copy" } else { "aac" }}&VideoBitrate=${r.video_rate}&MaxHeight=${r.height}&MaxAudioChannels=${r.channels}${if r.mp4 { "&SegmentContainer=mp4" } else { "" }}${if r.rough { "&Rough=1" } else { "" }}${if r.follows { "&Follows=1" } else { "" }}${if r.draw is .Some(n) { "&SubtitleStreamIndex=${beside + n}&SubtitleMethod=Encode" } else { "" }}&ApiKey=${me.token.hex()}"
@@ -253,7 +253,7 @@ priv fn plan_of(a: peebee.Ask, st: peebee.State) -> peebee.media.Plan fails { pe
         copy_video: draw is .None && (mp4 || a.q_is("VideoCodec", "copy") && v.codec == "h264"), copy_audio: a.q_is("AudioCodec", "copy") && sound is .Some(s) && (peebee.pick.stream_carries(s.codec) || mp4 && peebee.pick.mp4_carries(s.codec))
         video_rate: between(a.q_int("VideoBitrate")? ?? 0, 0, peebee.pick.MOST_RATE), height: between(a.q_int("MaxHeight")? ?? 0, 0, 4320), channels: between(a.q_int("MaxAudioChannels")? ?? 2, 1, peebee.pick.MOST_CHANNELS)
     }
-    let plan = make_plan(i, r, beside, a.q("PlaySessionId") ?? "", a.user()?, st)
+    let plan = make_plan(i, move r, beside, a.q("PlaySessionId") ?? "", a.user()?, st)
     plan.start_ticks = a.q_int("StartTimeTicks")? ?? 0
     plan
 }

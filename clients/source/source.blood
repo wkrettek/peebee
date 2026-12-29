@@ -70,7 +70,7 @@ pub struct Line {
 fn Line.rings(l: Line) needs { std.sys.Net } {
     if l.bell < 0 { return }
     let fd = std.os.from_raw(l.bell)
-    let _ = try std.sys.Net.send(fd, b"!")
+    wake(fd)
     let _ = std.os.into_raw(move fd)
 }
 
@@ -220,7 +220,9 @@ fn say_done(line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, o: Ord
     std.sync.Shared.with_mutex(line, { mut l => l.done.push((o.film, o.slot, here)) })
     wake(ring)
 }
-fn wake(ring: std.os.Fd) needs { std.sys.Net } { let _ = try std.sys.Net.send(ring, b"!") }
+/// Nothing more comes of this film.
+fn refuse(line: std.sync.Shared<std.sync.Mutex<Line>>, o: Order, how: End) { std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.ended = .Some((o.film, how)) } }) }
+pub fn wake(ring: std.os.Fd) needs { std.sys.Net } { std.sys.Net.send(ring, b"!") ?? () }
 
 /// Whether the server only has no time now.
 fn later(status: u16) -> bool { status >= 500 || status == 408 || status == 429 }
@@ -236,6 +238,7 @@ fn rest(line: std.sync.Shared<std.sync.Mutex<Line>>, o: Order, nudges: std.sync.
 }
 
 /// What an answer means for a film of which `known` bytes and the date `stamp` are known, if anything.
+@derive(Copy)
 enum Answer { Bytes { size: u64 }, Later, Over { how: End } }
 fn judge(status: u16, range: str, stamp: str, at: u64, known: Option<u64>, was: str, grows: bool) -> Answer {
     if status == 206 {
@@ -261,7 +264,7 @@ fn has_grown(url: str, known: u64, head: std.bytes.Bytes) -> Option<bool> needs 
     if status != 206 || (length_in(headers.get("Content-Range") ?? "", 0) ?? 0) <= known { return .Some(false) }
     let begins = std.bytes.Bytes.new()
     while begins.len() < HEAD {
-        let piece = http.Client.read_body(mut body, HEAD - begins.len()) catch { _ => return .None }
+        let piece = http.Client.read_body(mut body, HEAD - begins.len()) ?? return .None
         if piece.data.is_empty() { return .None }
         begins.push_bytes(piece.data)
     }
@@ -339,10 +342,12 @@ fn read_on(move first: Order, orders: std.sync.Channel<Order>, mut queue: Vec<Or
             say_done(line, ring, o, false)
             return .None
         }
-        if got == 0 && shelf.block(o.block) is .Some(bytes) {
-            put_kept(o, bytes, shelf, line, ring)
-            if keeps(line, o) { shelf.note(o.block, bytes, false) }
-            return .None
+        if got == 0 {
+            if shelf.block(o.block) is .Some(bytes) {
+                put_kept(o, bytes, shelf, line, ring)
+                if keeps(line, o) { shelf.note(o.block, bytes, false) }
+                return .None
+            }
         }
         pass_kept(orders, mut queue, line, ring, mut shelf)
         let known: Option<u64> = .None
@@ -370,7 +375,7 @@ fn read_on(move first: Order, orders: std.sync.Channel<Order>, mut queue: Vec<Or
                     shelf.forget()
                     let grown: Option<bool> = if how == .Changed && !grows && known is .Some(n) { has_grown(o.url, n, head) } else { .Some(false) }
                     if grown == .Some(false) {
-                        std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.ended = .Some((o.film, how)) } })
+                        refuse(line, o, how)
                         say_done(line, ring, o, false)
                         return .None
                     }
@@ -392,7 +397,7 @@ fn read_on(move first: Order, orders: std.sync.Channel<Order>, mut queue: Vec<Or
                     loop {
                         let whole = std.num.min(size - std.num.min(size, o.block * peebee.film.BLOCK), peebee.film.BLOCK)
                         while got < whole && wants(line, o) {
-                            let piece = http.Client.read_body(mut body, std.num.min(PIECE, whole - got)) catch { _ => break }
+                            let piece = http.Client.read_body(mut body, std.num.min(PIECE, whole - got)) ?? break
                             if piece.data.is_empty() { break }
                             let _ = peebee.film.JointMemory.put(o.joint, o.slot, got, piece.data)
                             if o.block == 0 && got < HEAD {

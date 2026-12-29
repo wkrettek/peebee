@@ -98,7 +98,7 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
     let length = if !i.versions.is_empty() && st.file(id, source) is .Some(v) { v.media.ticks } else { i.media.ticks }
     let story: Option<peebee.Item> = if moment == .Progress { .None } else { .Some(i.to_owned()) }
     // Before it is known whether the report has a position: changing tracks is news enough.
-    if moment == .Progress { st.choose(user, id, source, track(body, "AudioStreamIndex"), track(body, "SubtitleStreamIndex"))? }
+    if moment == .Progress { st.choose(user, id, source, peebee.number(body, "AudioStreamIndex"), peebee.number(body, "SubtitleStreamIndex"))? }
     if story is .Some(film) { peebee.activity.played(mut st, user, film, a.user()?.token, moment == .Start) }
     peebee.devices.report(mut st, a.user()?.token, id, body, moment == .Stop)
     let old = st.watch(user, id)
@@ -112,7 +112,7 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
         }
         .Stop => {
             // A player that failed knows nothing about how far the viewer got.
-            if body.get_view("Failed") is .Some(f) && f.as_bool() == .Some(true) { return peebee.status(204) }
+            if peebee.flag(body, "Failed") { return peebee.status(204) }
             // No position means that it played to the end.
             w = moved(w, at ?? length, length, st.settings)
         }
@@ -130,9 +130,6 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
     } }
     peebee.status(204)
 }
-
-/// A track's number in a report, or nothing if it doesn't say.
-priv fn track(body: std.json.Value, name: str) -> Option<i64> { if body.get_view(name) is .Some(v) { v.as_i64() } else { .None } }
 
 /// The position in a report.
 priv fn position(body: std.json.Value) -> Option<i64> fails { peebee.Refuse } { whole(body, "PositionTicks")? }
@@ -221,7 +218,7 @@ pub fn fields(mut j: peebee.J, n: u64, id: peebee.Id, plays: bool, user: peebee.
         j.b("Played", w.played)
         j.n("PlayCount", w.plays)
         // Jellyfin's own dates have seven digits after the second, and some apps read no more.
-        if w.last > 0 { j.s("LastPlayedDate", std.time.format_rfc3339(std.time.Timestamp { ns: w.last - w.last % 100 })) }
+        if w.last > 0 { j.s("LastPlayedDate", peebee.date(w.last - w.last % 100)) }
     } else {
         let (all, unwatched) = left(st.items[n], user, st)
         parts(mut j, all, unwatched)

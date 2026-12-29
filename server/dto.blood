@@ -100,7 +100,7 @@ pub fn list(mut j: peebee.J, l: peebee.lists.List, user: peebee.Id, st: peebee.S
     j.id("Id", id)
     j.s("Type", l.kind())
     j.s("SortName", peebee.names.sort_name(l.name))
-    j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: l.added }))
+    j.s("DateCreated", peebee.date(l.added))
     j.b("IsFolder", true)
     j.s("MediaType", if l.set { "Unknown" } else { "Video" })
     j.s("LocationType", "FileSystem")
@@ -209,32 +209,26 @@ priv fn named(mut j: peebee.J, name: str, kind: peebee.credits.Kind, secret: pee
     j.id("Id", kind.id(name, secret))
 }
 
+priv fn all_named(mut j: peebee.J, names: Option<view Vec<str>>, kind: peebee.credits.Kind, secret: peebee.Secret) {
+    j.open("[")
+    if names is .Some(all) { for name in all.view_of() {
+        j.open("{")
+        named(mut j, name, kind, secret)
+        j.close("}")
+    } }
+    j.close("]")
+}
+
 priv fn credits(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
     if d.has("Genres") && !(i.kind is .MusicAlbum | .Audio) {
         let genres = i.genres()
         j.raw("Genres", if genres is .Some(names) { std.json.encode<Vec<str>>(names) } else { "[]" })
         j.key("GenreItems")
-        j.open("[")
-        if genres is .Some(names) {
-            for name in names.view_of() {
-                j.open("{")
-                named(mut j, name, .Genre, st.secret)
-                j.close("}")
-            }
-        }
-        j.close("]")
+        all_named(mut j, genres, .Genre, st.secret)
     }
     if d.has("Studios") {
         j.key("Studios")
-        j.open("[")
-        if i.studios() is .Some(names) {
-            for name in names.view_of() {
-                j.open("{")
-                named(mut j, name, .Studio, st.secret)
-                j.close("}")
-            }
-        }
-        j.close("]")
+        all_named(mut j, i.studios(), .Studio, st.secret)
     }
     if d.has("People") {
         j.key("People")
@@ -381,10 +375,10 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     if d.has("ParentId") { if i.kind is .Video { j.raw("ParentId", "null") } else { j.id("ParentId", i.parent) } }
     if d.has("Path") { j.s("Path", i.path) }
     if d.has("SortName") { j.s("SortName", i.sort) }
-    if d.has("DateCreated") { j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
+    if d.has("DateCreated") { j.s("DateCreated", peebee.date(i.added)) }
     if d.has("Etag") { j.s("Etag", etag(i)) }
     if d.has("CanDelete") { j.b("CanDelete", !d.clears.is_empty() && (d.clears == "all" || d.clears.contains(i.library.hex())) && peebee.remove.possible(i, st)) }
-    if i.kind is .Series && d.has("DateLastMediaAdded") { j.s("DateLastMediaAdded", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
+    if i.kind is .Series && d.has("DateLastMediaAdded") { j.s("DateLastMediaAdded", peebee.date(i.added)) }
     if d.full {
         unknown(mut j, i.id, .Some(i))
         if plays { peebee.previews.describe(mut j, i) }

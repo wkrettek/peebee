@@ -68,6 +68,16 @@ typedef struct {
 #ifndef __APPLE__
 static bool screen_pipeline(UiGpu *g, Screen *s);
 static bool screen_ensure_textures(UiGpu *g, Screen *s, uint32_t w, uint32_t h, uint32_t cw, uint32_t ch, WGPUTextureFormat fmt0, WGPUTextureFormat fmt1, bool packed);
+
+/// Sends `size` bytes, with `stride` of them to a row, to the chip.
+static void screen_upload(UiGpu *g, WGPUTexture texture, const uint8_t *from, size_t size, uint32_t stride, uint32_t w, uint32_t h, uint32_t deep) {
+    WGPUTexelCopyTextureInfo to = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    to.texture = texture;
+    WGPUTexelCopyBufferLayout l = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+    l.bytesPerRow = stride; l.rowsPerImage = h;
+    WGPUExtent3D x = { w, h, deep };
+    wgpuQueueWriteTexture(g->queue, &to, from, size, &l, &x);
+}
 #endif
 
 // --- the copy -----------------------------------------------------------------------------------
@@ -245,13 +255,7 @@ static bool screen_put(Screen *s, const uint8_t *bytes, uint64_t len, const Scre
             const uint32_t pw[3] = { nw, ncw, ncw }, ph[3] = { nh, nch, nch };
             for (uint32_t i = 0; i < planes; i++) {
                 uint64_t row = (uint64_t)pw[i] * wide * (i && pairs ? 2u : 1u);
-                size_t data_size = (size_t)p->stride[i] * (ph[i] - 1u) + (size_t)row;
-                WGPUTexelCopyTextureInfo to = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-                to.texture = s->tex[s->at][i];
-                WGPUTexelCopyBufferLayout l = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-                l.bytesPerRow = p->stride[i]; l.rowsPerImage = ph[i];
-                WGPUExtent3D x = { pw[i], ph[i], 1 };
-                wgpuQueueWriteTexture(g->queue, &to, bytes + p->offset[i], data_size, &l, &x);
+                screen_upload(g, s->tex[s->at][i], bytes + p->offset[i], (size_t)p->stride[i] * (ph[i] - 1u) + (size_t)row, p->stride[i], pw[i], ph[i], 1u);
             }
             // Flush staged texture writes immediately so staging memory never piles up if no frame is submitted.
             wgpuQueueSubmit(g->queue, 0, NULL);
@@ -605,15 +609,19 @@ static void screen_drop_textures(Screen *s) {
     s->tex_packed = false;
 }
 
+static void screen_drop_pipeline(Screen *s) {
+    if (s->pso) { wgpuRenderPipelineRelease(s->pso); s->pso = NULL; }
+    if (s->bgl) { wgpuBindGroupLayoutRelease(s->bgl); s->bgl = NULL; }
+    if (s->sampler) { wgpuSamplerRelease(s->sampler); s->sampler = NULL; }
+    if (s->uni) { wgpuBufferRelease(s->uni); s->uni = NULL; }
+    if (s->table_view) { wgpuTextureViewRelease(s->table_view); s->table_view = NULL; }
+    if (s->table_tex) { wgpuTextureRelease(s->table_tex); s->table_tex = NULL; }
+}
+
 static void screen_forget(void) {
     Screen *s = &the_screen;
     screen_drop_textures(s);
-    if (s->pso) wgpuRenderPipelineRelease(s->pso);
-    if (s->bgl) wgpuBindGroupLayoutRelease(s->bgl);
-    if (s->sampler) wgpuSamplerRelease(s->sampler);
-    if (s->uni) wgpuBufferRelease(s->uni);
-    if (s->table_view) wgpuTextureViewRelease(s->table_view);
-    if (s->table_tex) wgpuTextureRelease(s->table_tex);
+    screen_drop_pipeline(s);
     free(s->table);
     free(s->yuv);
     free(s->out);
@@ -672,12 +680,7 @@ static bool screen_pipeline(UiGpu *g, Screen *s) {
     s->table_tex = wgpuDeviceCreateTexture(g->device, &td);
     if (s->table_tex) s->table_view = wgpuTextureCreateView(s->table_tex, NULL);
     if (s->pso && s->sampler && s->uni && s->table_view) return true;
-    if (s->pso) { wgpuRenderPipelineRelease(s->pso); s->pso = NULL; }
-    if (s->bgl) { wgpuBindGroupLayoutRelease(s->bgl); s->bgl = NULL; }
-    if (s->sampler) { wgpuSamplerRelease(s->sampler); s->sampler = NULL; }
-    if (s->uni) { wgpuBufferRelease(s->uni); s->uni = NULL; }
-    if (s->table_view) { wgpuTextureViewRelease(s->table_view); s->table_view = NULL; }
-    if (s->table_tex) { wgpuTextureRelease(s->table_tex); s->table_tex = NULL; }
+    screen_drop_pipeline(s);
     return false;
 }
 
@@ -688,12 +691,7 @@ static bool screen_send_table(UiGpu *g, Screen *s) {
     uint8_t *to = malloc((size_t)n * n * n * 4u);
     if (!to) return false;
     for (uint32_t i = 0; i < n * n * n; i++) for (uint32_t k = 0; k < 4u; k++) to[4u * i + k] = (uint8_t)(s->table[i] >> (16u * k));
-    WGPUTexelCopyTextureInfo at = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-    at.texture = s->table_tex;
-    WGPUTexelCopyBufferLayout l = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-    l.bytesPerRow = n * 4u; l.rowsPerImage = n;
-    WGPUExtent3D x = { n, n, n };
-    wgpuQueueWriteTexture(g->queue, &at, to, (size_t)n * n * n * 4u, &l, &x);
+    screen_upload(g, s->table_tex, to, (size_t)n * n * n * 4u, n * 4u, n, n, n);
     free(to);
     s->table_sent = s->table_of;
     return true;
@@ -711,20 +709,14 @@ static bool screen_ensure_textures(UiGpu *g, Screen *s, uint32_t w0, uint32_t h0
         WGPUBindGroupEntry e[6];
         memset(e, 0, sizeof e);
         bool ok = true;
-        for (int i = 0; i < planes; i++) {
+        for (int i = 0; ok && i < planes; i++) {
             WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
             td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
             td.format = fmts[i];
             td.size = (WGPUExtent3D){ w[i], h[i], 1 };
             s->tex[k][i] = wgpuDeviceCreateTexture(g->device, &td);
-            if (!s->tex[k][i]) { ok = false; break; }
-            e[i].textureView = wgpuTextureCreateView(s->tex[k][i], NULL);
-            if (!e[i].textureView) { ok = false; break; }
-        }
-        if (!ok) {
-            for (int i = 0; i < planes; i++) if (e[i].textureView) wgpuTextureViewRelease(e[i].textureView);
-            screen_drop_textures(s);
-            return false;
+            if (s->tex[k][i]) e[i].textureView = wgpuTextureCreateView(s->tex[k][i], NULL);
+            ok = e[i].textureView != NULL;
         }
         // Packed UV uses only two textures; reuse plane 1's view on binding 2 so one layout serves both.
         if (packed) e[2].textureView = e[1].textureView;
@@ -734,8 +726,8 @@ static bool screen_ensure_textures(UiGpu *g, Screen *s, uint32_t w0, uint32_t h0
         e[5].textureView = s->table_view;
         WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
         bd.layout = s->bgl; bd.entryCount = 6; bd.entries = e;
-        s->group[k] = wgpuDeviceCreateBindGroup(g->device, &bd);
-        for (int i = 0; i < planes; i++) wgpuTextureViewRelease(e[i].textureView);
+        if (ok) s->group[k] = wgpuDeviceCreateBindGroup(g->device, &bd);
+        for (int i = 0; i < planes; i++) if (e[i].textureView) wgpuTextureViewRelease(e[i].textureView);
         if (!s->group[k]) {
             screen_drop_textures(s);
             return false;
@@ -754,13 +746,9 @@ static bool screen_send(UiGpu *g, Screen *s) {
     s->at = (s->at + 1u) % 3u;
     const uint8_t *from = s->yuv;
     for (int i = 0; i < 3; i++) {
-        WGPUTexelCopyTextureInfo to = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-        to.texture = s->tex[s->at][i];
-        WGPUTexelCopyBufferLayout l = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-        l.bytesPerRow = w[i]; l.rowsPerImage = h[i];
-        WGPUExtent3D x = { w[i], h[i], 1 };
-        wgpuQueueWriteTexture(g->queue, &to, from, (size_t)w[i] * h[i], &l, &x);
-        from += (size_t)w[i] * h[i];
+        size_t size = (size_t)w[i] * h[i];
+        screen_upload(g, s->tex[s->at][i], from, size, w[i], w[i], h[i], 1u);
+        from += size;
     }
     return s->sent = true;
 }
@@ -786,12 +774,7 @@ static bool screen_draw(UiGpu *g, WGPUCommandEncoder enc, WGPUTexture frame) {
     if (!s->here || !frame || g->px_w == 0u || g->px_h == 0u) return false;
     if (s->no_chip && s->may_copy) {
         if (!screen_make(s, g->px_w, g->px_h, screen_plain(g->surface_fmt) == WGPUTextureFormat_RGBA8Unorm)) return false;
-        WGPUTexelCopyTextureInfo to = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
-        to.texture = frame;
-        WGPUTexelCopyBufferLayout l = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
-        l.bytesPerRow = g->px_w * 4u; l.rowsPerImage = g->px_h;
-        WGPUExtent3D x = { g->px_w, g->px_h, 1 };
-        wgpuQueueWriteTexture(g->queue, &to, s->out, (size_t)g->px_w * g->px_h * 4u, &l, &x);
+        screen_upload(g, frame, s->out, (size_t)g->px_w * g->px_h * 4u, g->px_w * 4u, g->px_w, g->px_h, 1u);
         return true;
     }
     if (!screen_pipeline(g, s) || !screen_send_table(g, s) || !screen_send(g, s)) return false;

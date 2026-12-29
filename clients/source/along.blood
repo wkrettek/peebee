@@ -10,7 +10,7 @@ const SURE: u64 = 16_777_216
 pub const SPARE: u64 = 1_000_000_000
 
 /// How much a drive holds, from <sys/statvfs.h>: all of it and what is free, in blocks of `unit` bytes.
-@repr(C) @derive(Copy)
+@repr(C)
 struct Space { size: u64 = 0, unit: u64 = 0, all: u64 = 0, unused: u64 = 0, free: u64 = 0, rest: [u64; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 0] }
 // A system call, which any thread may make.
 pub shareable extern service Drive { fn space(path: std.ffi.CStr, mut out: Space) -> i32 fails { std.os.Errno } = "statvfs"; }
@@ -81,7 +81,7 @@ fn write_on(mut body: http.BodyHandle, to: str, mut t: Taken, from: u64, line: s
     let (got, fine) = (from, true)
     let told = std.sys.Clock.now()
     while got < t.size && wants(line, o) {
-        let piece = http.Client.read_body(mut body, std.num.min(PIECE, t.size - got)) catch { _ => break }
+        let piece = http.Client.read_body(mut body, std.num.min(PIECE, t.size - got)) ?? break
         if piece.data.is_empty() { break }
         if (try std.sys.Fs.write_all(fd, piece.data)).is_err() { fine = false; break }
         got += piece.data.len()
@@ -106,12 +106,16 @@ fn go_on_from(to: str, sure: u64) -> Option<u64> needs { std.sys.Fs } {
     if fine { .Some(sure) } else { .None }
 }
 
+/// Whether nothing has to be fetched, because all of it is here or there is no folder for it. Otherwise the folder is there now.
+fn already(o: Order) -> Option<Along> needs { std.sys.Fs } {
+    let size = long_of(o.to)
+    if size > 0 { return .Some(.Here { size }) }
+    if (try std.path.parent(o.to)) is .Ok(dir) && !dir.is_empty() { std.sys.Fs.make_dir_all(dir) ?? return .Some(.Full) }
+    .None
+}
 /// Fetches all of the film of `o` into `o.to`, however often the line breaks, until it is here, or isn't wanted any more.
 fn take_along(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>, spare: u64) needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Clock, Drive } {
-    if long_of(o.to) > 0 { return say_along(line, ring, o, .Here { size: long_of(o.to) }) }
-    if (try std.path.parent(o.to)) is .Ok(dir) && !dir.is_empty() {
-        std.sys.Fs.make_dir_all(dir) ?? return say_along(line, ring, o, .Full)
-    }
+    if already(o) is .Some(how) { return say_along(line, ring, o, how) }
     let known = read_taken(o.to)
     let got: u64 = 0
     if known is .Some(t) { if go_on_from(o.to, t.sure) is .Some(n) { got = n } else { known = .None } }
@@ -200,7 +204,7 @@ fn whole_piece(url: str) -> Part needs { http.Client } {
     let long = std.num.parse_u64(headers.get("Content-Length") ?? "") ?? 0
     let bytes = std.bytes.Bytes.new()
     loop {
-        let piece = http.Client.read_body(mut body, PIECE) catch { _ => return .Not { status: 0 } }
+        let piece = http.Client.read_body(mut body, PIECE) ?? return .Not { status: 0 }
         if piece.data.is_empty() { break }
         bytes.push_bytes(piece.data)
         if bytes.len() > PIECE_MAX { return .Not { status: 200 } }
@@ -214,10 +218,7 @@ const PIECE_MAX: u64 = 268_435_456
 /// Fetches a film that the server makes smaller, piece by piece, and puts them together in `o.to`: one recording, which our
 /// player reads like any other. `o.url` leads to the list. After a break it goes on with the first piece that isn't there.
 fn take_parts(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>, spare: u64) needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Clock, Drive } {
-    if long_of(o.to) > 0 { return say_along(line, ring, o, .Here { size: long_of(o.to) }) }
-    if (try std.path.parent(o.to)) is .Ok(dir) && !dir.is_empty() {
-        std.sys.Fs.make_dir_all(dir) ?? return say_along(line, ring, o, .Full)
-    }
+    if already(o) is .Some(how) { return say_along(line, ring, o, how) }
     read_lists(o, line, ring, nudges)
     let (pieces, ended) = std.sync.Shared.with_mutex(line, { mut l => (std.mem.take(mut l.pieces), if l.film == o.film { l.ended } else { Option<(u64, End)>.None }) })
     if ended is .Some((_, .Refused { status })) { return say_along(line, ring, o, .Refused { status }) }

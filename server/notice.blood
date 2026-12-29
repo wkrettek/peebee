@@ -9,7 +9,7 @@ namespace peebee.notice
 
 // These are system calls, and any thread may make them.
 /// How much a drive holds, from <sys/statvfs.h>: all of it and what is free, in blocks of `unit` bytes.
-@repr(C) @derive(Copy)
+@repr(C)
 pub struct Room { size: u64 = 0, unit: u64 = 0, all: u64 = 0, unused: u64 = 0, free: u64 = 0, rest: [u64; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 0] }
 
 pub shareable extern service Kernel {

@@ -81,7 +81,7 @@ fn read_lists(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.o
             if status == 200 {
                 let bytes = std.bytes.Bytes.new()
                 let whole = loop {
-                    let piece = http.Client.read_body(mut body, PIECE) catch { _ => break false }
+                    let piece = http.Client.read_body(mut body, PIECE) ?? break false
                     if piece.data.is_empty() { break true }
                     bytes.push_bytes(piece.data)
                     if bytes.len() > LIST_MAX { break true }
@@ -110,7 +110,7 @@ fn read_lists(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.o
             }
         }
         if refused is .Some(status) {
-            std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.ended = .Some((o.film, .Refused { status })) } })
+            refuse(line, o, .Refused { status })
             wake(ring)
             return
         }
@@ -131,6 +131,8 @@ fn fill(o: Order, got: u64, from: u64) needs { peebee.film.JointMemory } {
     }
     let _ = peebee.film.JointMemory.put(o.joint, o.slot, got, bytes.view_of())
 }
+
+fn Order.follows(next: Order, o: Order, stretch: u64) -> bool { next.film == o.film && next.block == o.block + 1 && next.from is .Pieces { stretch: s, .. } && s == stretch }
 
 /// How far into the block `o` its first whole packet begins. One begins at byte `from` too.
 fn lead(o: Order, from: u64) -> u64 { (PACKET - (o.block * peebee.film.BLOCK - from) % PACKET) % PACKET }
@@ -225,7 +227,7 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
                 loop {
                     if !wants(line, o) { break }
                     let most = std.num.min(PIECE, if read < skip { skip - read } else { peebee.film.BLOCK - got })
-                    let piece = http.Client.read_body(mut body, most) catch { _ => break }
+                    let piece = http.Client.read_body(mut body, most) ?? break
                     if piece.data.is_empty() {
                         whole = long is .None || long == .Some(read)
                         behind = read < skip
@@ -248,8 +250,7 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
                         waited = true
                         came(line, o, so_far, then - begun)
                     }
-                    let same_stretch = next.from is .Pieces { stretch: s, .. } && s == stretch
-                    if next.film != o.film || next.block != o.block + 1 || !same_stretch { return .Some(next) }
+                    if !next.follows(o, stretch) { return .Some(next) }
                     o = next
                     is_busy(line, .Some((o.film, o.turn)))
                 }
@@ -264,8 +265,7 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
                 say_done(line, ring, o, true)
                 is_busy(line, .None)
                 let next = (try orders.recv()).ok() ?? return .None
-                let same_stretch = next.from is .Pieces { stretch: s, .. } && s == stretch
-                if next.film != o.film || next.block != o.block + 1 || !same_stretch { return .Some(next) }
+                if !next.follows(o, stretch) { return .Some(next) }
                 o = next
             }
             got = lead(o, from)
@@ -274,7 +274,7 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
         }
         if sick is .Some(then) && std.sys.Clock.now() - then > HOPE_NS { refused = .Some(500) }
         if refused is .Some(status) {
-            std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.ended = .Some((o.film, .Refused { status })) } })
+            refuse(line, o, .Refused { status })
             say_done(line, ring, o, false)
             return .None
         }

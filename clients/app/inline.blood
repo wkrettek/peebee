@@ -32,7 +32,7 @@ fn App.film_grid(a: App) -> ui.Id {
 fn App.fold_panel(mut a: App) {
     while a.inline_open() {
         let _ = a.screens.pop() ?? break
-        let _ = try a.behind.pop()
+        let _ = a.behind.try_pop()
     }
     let stale = a.panel.stale
     a.panel = Panel {}
@@ -98,7 +98,7 @@ fn inline_details(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                         let clear = v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()) })
                         v.button_box("show", "Poster of ${i.series}", .Fill, .Fill, clear, show_link(a, i))
                     }
-                    if wide is .Some(.Here(p, _)) { inline_picture(a, p, pic, h, ROUND, mut v) }
+                    if wide is .Some(.Here(p, _)) { draw_picture(a, "image", p, pic, h, ROUND, mut v) }
                 }
             }
         }
@@ -109,7 +109,7 @@ fn inline_details(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 v.row("divider", ui.Box { gap: 12.0, align: .Center }) { mut v =>
                     let line = v.style(ui.Style { bg: .Some(t.border) })
                     v.rect("left", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
-                    action_face(mut v, "more", words, words, "", .Fixed(132.0), TALL, .Quiet, .MoreDetails, if a.panel.more { CHEVRON_UP } else { CHEVRON_DOWN }, a.host.web())
+                    action_button(mut v, "more", words, .Fixed(132.0), TALL, .Quiet, .MoreDetails, "", "", if a.panel.more { CHEVRON_UP } else { CHEVRON_DOWN }, a.host.web())
                     v.rect("right", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
                 }
                 if a.panel.more { cast_row(a, c, room, t, mut v) }
@@ -117,12 +117,6 @@ fn inline_details(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         }
         if i.kind == "Series" { seasons(a, i.id, room, t, mut v) }
     }
-}
-
-fn inline_picture(a: App, id: u32, w: f32, h: f32, radius: f32, mut v: ui.View<Msg>) {
-    if a.host.web() { v.surface("image", id, .Fixed(w), .Fixed(h)) }
-    else { v.image_styled("image", ui.Size { w, h }, ui.ImageId { raw: id }, v.style(ui.Style { radius })) }
-    v.decorative()
 }
 
 fn Item.banner(i: Item) -> str { if i.wide.is_empty() { "" } else { "${i.background()}&wide" } }
@@ -138,7 +132,7 @@ fn cast_row(a: App, c: Credits, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
                 let actor = c.actors[n]
                 v.col_ix(n, ui.Box { w: .Fixed(w), align: .Center, gap: 5.0 }) { mut v =>
                     if a.pictures.get_cloned(actor.picture) is .Some(.Here(id, _)) {
-                        inline_picture(a, id, size, size, size / 2.0, mut v)
+                        draw_picture(a, "image", id, size, size, size / 2.0, mut v)
                     } else {
                         let face = v.style(ui.Style { corners: .Circle, bg: .Some(paint(PLATE)) })
                         v.col("initials", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: face }) { mut v =>
@@ -157,7 +151,7 @@ fn cast_row(a: App, c: Credits, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
                     }
                     let font = ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
                     let words = wrap(mut v, actor.name, font, w - 6.0, 2)
-                    for j in 0..words.len() { say(mut v, "name-$j", words[j], ui.Style { font, color: .Some(t.text) }) }
+                    say_lines(mut v, "name", words, ui.Style { font, color: .Some(t.text) })
                     if !actor.role.is_empty() { quiet(mut v, "role", wrap(mut v, actor.role, ui.Font.sized(13.0, ui.FACE_REGULAR), w - 6.0, 1)[0], t) }
                 }
             }
@@ -217,7 +211,7 @@ fn seasons(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
                         v.col("thumbnail", ui.Box { h: .Fixed(r.width * 9.0 / 16.0 + 5.0) }) { mut v =>
                             still(a, e, r.width, t, mut v, .Some(row))
                         }
-                        let title = if e.number is .Some(num) { "$num. ${e.title}" } else { e.title.clone() }
+                        let title = e.numbered_title()
                         let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
                         v.stack("title", ui.Box { h: .Fixed(32.0) }) { mut v =>
                             let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.border), radius: 5.0 })

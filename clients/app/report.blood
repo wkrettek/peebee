@@ -76,7 +76,7 @@ fn App.got_reports(mut a: App, status: u64, body: str) {
         a.report.to = "wkrettek/peebee"
     } else {
         if !a.ours { return }
-        let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return }
+        let v = std.json.Value.parse(body) ?? return
         if !truth(v, "On") { return }
         a.report.to = text(v, "To")
         a.report.able = truth(v, "Token")
@@ -106,8 +106,11 @@ fn App.open_report(mut a: App) {
         r.was = true
     }
     a.report = r
-    a.aim = screen_key("dialog").child("report").child("form").child("words")
+    a.aim = report_box("words")
 }
+
+fn report_box(key: str) -> ui.Id { screen_key("dialog").child("report").child("form").child(key) }
+
 fn App.close_report(mut a: App) {
     if !a.report.open { return }
     a.report.open = false
@@ -122,7 +125,7 @@ fn App.set_up_reports(mut a: App) {
     a.report.stage = if a.report.stage is .Token { .Writing } else { .Token }
     a.report.token.set("")
     a.report.said = ""
-    a.aim = screen_key("dialog").child("report").child("form").child(if a.report.stage is .Token { "token" } else { "words" })
+    a.aim = report_box(if a.report.stage is .Token { "token" } else { "words" })
 }
 /// Gives the token to the server, which never shows it again. The app forgets it at once.
 fn App.keep_token(mut a: App, gone: bool) {
@@ -152,11 +155,12 @@ fn App.gather(mut a: App, after: After) {
     a.todo.push(.Gather { details: a.likes.details })
 }
 /// The host's part is here, and the rest is gathered now.
-fn App.gathered(mut a: App, move id: str, move name: str, move system: str, move screen: str, move driver: str) {
+fn App.gathered(mut a: App, move e: Event) {
+    let .Gathered { id: fresh, name, system, screen, driver } = e else { return }
     let after = std.mem.replace(mut a.report.after, .Nothing)
     if !a.report.open || after == .Nothing { return }
     // The same one until it is sent, so that it can't become two.
-    if a.report.id.is_empty() { a.report.id = id }
+    if a.report.id.is_empty() { a.report.id = fresh }
     let (id, words, build) = (a.report.id.clone(), a.report.words.value.trim().clone(), a.host.version.clone())
     let body = if !a.likes.details {
         if !a.ours { return a.draft(after, words, .None) }
@@ -218,7 +222,7 @@ fn App.got_preview(mut a: App, turn: u64, status: u64, body: str) {
 fn App.keep_report(mut a: App, body: str) {
     if a.likes.unsent.contains(body) { return }
     a.likes.unsent.push(body.clone())
-    if a.likes.unsent.len() > MOST_WAIT { let _ = try a.likes.unsent.remove(0) }
+    if a.likes.unsent.len() > MOST_WAIT { a.likes.unsent.drop_front(1) }
     a.keep_likes()
 }
 /// The server's answer about a report. It counts also if the box was closed in the meantime.
@@ -230,7 +234,7 @@ fn App.reported(mut a: App, turn: u64, body: str, status: u64, answer: str) {
     if status == 413 || status == 429 {
         a.report.stage = .Writing
         a.report.said = if status == 413 { "The report is too long. Shorten it and try again." } else { "Too many reports this hour. Try again later." }
-        a.aim = screen_key("dialog").child("report").child("form").child("words")
+        a.aim = report_box("words")
         return
     }
     // Nothing else is ever opened in the browser.
@@ -266,7 +270,7 @@ fn App.copied(mut a: App, id: str, ok: bool) {
     if !ok {
         a.report.stage = .Writing
         a.report.said = "Could not copy. Allow copying or shorten the text."
-        a.aim = screen_key("dialog").child("report").child("form").child("words")
+        a.aim = report_box("words")
         return
     }
     a.report.stage = .Open { words: "Paste the copied report into the draft and review it before submitting.", long: false }
@@ -331,7 +335,7 @@ fn report_form(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                         for n in 0..all.len() {
                             let words = if all[n].is_empty() { " " } else { all[n] }
                             let parts = wrap(mut v, words, small, room, words.len() + 1)
-                            for i in 0..parts.len() { say(mut v, "said-$n-$i", parts[i], ui.Style { font: small }) }
+                            say_lines(mut v, "said-$n", parts, ui.Style { font: small })
                         }
                     } }
                 }

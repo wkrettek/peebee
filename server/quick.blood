@@ -21,7 +21,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             if a.caller.device_id.is_empty() || a.caller.client.is_empty() { fail peebee.Refuse { status: 400 } }
             let code = fresh()?
             while st.quick.any({ r => r.code == code }) { code = fresh()? }
-            if st.quick.len() >= MOST { let _ = try st.quick.remove(0) }
+            if st.quick.len() >= MOST { st.quick.drop_front(1) }
             let r = Request { secret: peebee.Id.random()?, code, caller: a.caller.clone(), at: now }
             let out = told(r)
             st.quick.push(move r)
@@ -46,7 +46,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             let c = st.quick[n].caller.clone()
             let out = peebee.auth.enter(mut st, user, hash, c, a.outside, peebee.Id.random()?)?
             // It works once. Otherwise it could sign in a device again whose sign-in was ended (DIFF-723).
-            let _ = try st.quick.remove(n)
+            let _ = st.quick.try_remove(n)
             if st.user(user) is .Some(u) {
                 let name = u.name.clone()
                 peebee.activity.signed(mut st, name, true, c.device, a.address)

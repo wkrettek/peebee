@@ -1,9 +1,6 @@
 /// Reads what a media file holds, by asking ffprobe.
 namespace peebee.probe
 
-priv fn text_at(v: std.json.Value, key: str) -> str {
-    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
-}
 /// ffprobe writes some numbers as text, so both forms count.
 priv fn num_at(v: std.json.Value, key: str) -> f64 {
     if v.get_view(key) is .Some(x) {
@@ -30,8 +27,8 @@ priv fn ratio(s: str) -> f64 {
 
 priv fn offer_tags(mut plot: peebee.header.Plot, tags: std.json.Value) {
     for name in ["synopsis", "description", "comment"] {
-        plot.offer(name, text_at(tags, name))
-        plot.offer(name, text_at(tags, std.text.ascii_upper_str(name)))
+        plot.offer(name, peebee.field(tags, name))
+        plot.offer(name, peebee.field(tags, std.text.ascii_upper_str(name)))
     }
 }
 
@@ -46,7 +43,7 @@ priv fn media(v: std.json.Value) -> peebee.Media {
     if v.get_view("format") is .Some(f) {
         let dur = num_at(f, "duration")
         out.ticks = if dur > 0.0 && dur < 31_536_000_000.0 { (dur * 10000000.0).to_i64() } else { 0 }
-        out.container = text_at(f, "format_name")
+        out.container = peebee.field(f, "format_name")
         out.bitrate = int_at(f, "bit_rate")
         if f.get_view("tags") is .Some(tags) { offer_tags(mut plot, tags) }
     }
@@ -54,23 +51,23 @@ priv fn media(v: std.json.Value) -> peebee.Media {
     let video = false
     for i in 0..streams.len() {
         let .Some(s) = streams.at_view(i) else { continue }
-        let kind = match text_at(s, "codec_type") { "video" => "Video", "audio" => "Audio", "subtitle" => "Subtitle", _ => continue }
-        let t = peebee.Track { index: int_at(s, "index"), kind, codec: text_at(s, "codec_name") }
-        t.profile = text_at(s, "profile")
-        t.pixels = text_at(s, "pix_fmt")
+        let kind = match peebee.field(s, "codec_type") { "video" => "Video", "audio" => "Audio", "subtitle" => "Subtitle", _ => continue }
+        let t = peebee.Track { index: int_at(s, "index"), kind, codec: peebee.field(s, "codec_name") }
+        t.profile = peebee.field(s, "profile")
+        t.pixels = peebee.field(s, "pix_fmt")
         t.width = int_at(s, "width")
         t.height = int_at(s, "height")
-        t.fps = ratio(text_at(s, "avg_frame_rate"))
+        t.fps = ratio(peebee.field(s, "avg_frame_rate"))
         t.level = int_at(s, "level")
-        let dots = ratio(text_at(s, "sample_aspect_ratio").replace(":", "/"))
+        let dots = ratio(peebee.field(s, "sample_aspect_ratio").replace(":", "/"))
         // A film that says nothing gives 0:1, and what no screen has is damage.
         if dots > 0.1 && dots < 10.0 { t.dots = dots }
         // A tape is, but its file says so only in the pictures themselves. Only those with 720 lines never are.
-        t.laced = match text_at(s, "field_order") { "tt" | "bb" | "tb" | "bt" => true, _ => t.codec == "dvvideo" && t.height != 720 }
+        t.laced = match peebee.field(s, "field_order") { "tt" | "bb" | "tb" | "bt" => true, _ => t.codec == "dvvideo" && t.height != 720 }
         t.channels = int_at(s, "channels")
         t.rate = int_at(s, "sample_rate")
         t.bitrate = int_at(s, "bit_rate")
-        t.range = match text_at(s, "color_transfer") { "smpte2084" => "HDR10", "arib-std-b67" => "HLG", _ => "SDR" }
+        t.range = match peebee.field(s, "color_transfer") { "smpte2084" => "HDR10", "arib-std-b67" => "HLG", _ => "SDR" }
         t.bits = if t.pixels.contains("10") { 10 } else if t.pixels.contains("12") { 12 } else { 8 }
         if s.get_view("disposition") is .Some(d) {
             // Cover art is a "video" stream of one picture.
@@ -80,8 +77,8 @@ priv fn media(v: std.json.Value) -> peebee.Media {
             t.hearing = int_at(d, "hearing_impaired") == 1
         }
         if s.get_view("tags") is .Some(tags) {
-            t.lang = text_at(tags, "language")
-            t.title = text_at(tags, "title")
+            t.lang = peebee.field(tags, "language")
+            t.title = peebee.field(tags, "title")
             if !video && t.kind == "Video" { offer_tags(mut plot, tags) }
         }
         if t.kind == "Video" { video = true }
@@ -121,7 +118,7 @@ pub fn input(path: str) -> str needs { std.sys.Fs } {
 /// How large a film is, and when it last changed, given that of its first file.
 pub fn extent(path: str, size: i64, modified: i64) -> (i64, i64) needs { std.sys.Fs } {
     let (all, last) = (size, modified)
-    for f in files_of(path)[1..] { if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f))) is .Ok(s) {
+    for f in files_of(path)[1..] { if (try peebee.stat(f)) is .Ok(s) {
         all += s.len.to_i64()
         last = std.num.max(last, s.modified.ns)
     } }

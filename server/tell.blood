@@ -56,7 +56,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             let token: Option<str> = if v.get_view("Token") is .Some(t) { .Some((t.as_str() ?? fail peebee.Refuse { status: 400 }).trim()) } else { .None }
             if v.get_view("On") is .Some(on) {
                 let on = on.as_bool() ?? fail peebee.Refuse { status: 400 }
-                let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('reports', ${if on { "on" } else { "off" }})".exec()?
+                peebee.save_setting("reports", if on { "on" } else { "off" })?
                 st.settings.reports = on
             }
             if token is .Some(t) { keep(st.data, t)? }
@@ -98,7 +98,7 @@ pub fn slow(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mu
     let v = peebee.body_of(req)?
     if !v.is_object() { fail peebee.Refuse { status: 400 } }
     let id = peebee.Id.parse(peebee.field(v, "Id")) ?? fail peebee.Refuse { status: 400 }
-    let details = peebee.pick.flag(v, "Details", false)
+    let details = peebee.flag(v, "Details")
     let film = if details { peebee.Id.parse(peebee.field(v, "ItemId")) } else { Option<peebee.Id>.None }
     let looks = a.route == "POST peebee/report/preview"
     let now = std.sys.Clock.now()

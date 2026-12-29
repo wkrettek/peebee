@@ -129,8 +129,7 @@ fn folders_in(v: std.json.Value) -> Vec<Folder> {
 
 /// Only the last folder chosen can change the list or become the library.
 fn App.forget_folder(mut a: App) {
-    a.waiting.retain { w => !(w.want is .Folder { .. }) }
-    a.held.retain { w => !(w.want is .Folder { .. }) }
+    a.disregard { want => want is .Folder { .. } }
     a.failed.retain { w => !(w.want is .Folder { .. }) }
 }
 
@@ -310,7 +309,7 @@ fn copyable_command(a: App, key: str, cmd: str, room: f32, t: ui.Theme, mut v: u
 /// Text on as many lines as it needs.
 fn lines(mut v: ui.View<Msg>, key: str, words: str, font: ui.Font, room: f32) {
     let all = wrap(mut v, words, font, room, 12)
-    v.col(key, ui.Box { w: .Fill }) { mut v => for n in 0..all.len() { say(mut v, "line-$n", all[n], ui.Style { font }) } }
+    v.col(key, ui.Box { w: .Fill }) { mut v => say_lines(mut v, "line", all, ui.Style { font }) }
 }
 
 /// How to let the server through a home folder that is closed to it.
@@ -364,7 +363,7 @@ fn library_folders(a: App, t: ui.Theme, room: f32, mut v: ui.View<Msg>) {
     let font = ui.Font.sized(15.0, ui.FACE_MEDIUM)
     let lines = wrap(mut v, where_to, font, room, 3)
     if lines.len() == 1 { say(mut v, "path", where_to, ui.Style { font }) } else {
-        v.col("path", ui.Box { w: .Fill }) { mut v => for n in 0..lines.len() { say(mut v, "line-$n", lines[n], ui.Style { font }) } }
+        v.col("path", ui.Box { w: .Fill }) { mut v => say_lines(mut v, "line", lines, ui.Style { font }) }
     }
     v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
         if !d.path.is_empty() && !(d.drives.len() == 1 && d.drives[0].path == d.path) { button(mut v, "up", "Up", .Up) }

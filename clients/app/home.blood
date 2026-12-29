@@ -237,12 +237,10 @@ fn settings_button(a: App, mut v: ui.View<Msg>) {
     })
     v.stack("settings", ui.Box { w: .Fixed(HIT), h: .Fixed(HIT) }) { mut v =>
         v.button_box("open", "Settings", .Fill, .Fill, style, .OpenSettings)
-        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("center", CENTERED) { mut v =>
             let size = HIT - 4.0
             if a.pictures.get_cloned(a.avatar) is .Some(.Here(id, _)) {
-                if a.host.web() { v.surface("avatar", id, .Fixed(size), .Fixed(size)) }
-                else { v.image_styled("avatar", ui.Size { w: size, h: size }, ui.ImageId { raw: id }, v.style(ui.Style { radius: size / 2.0 })) }
-                v.decorative()
+                draw_picture(a, "avatar", id, size, size, size / 2.0, mut v)
             } else {
                 let face = v.style(ui.Style { bg: .Some(paint(PLATE)), corners: .Circle })
                 v.col("profile", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, gap: 3.0, style: face }) { mut v =>
@@ -254,14 +252,14 @@ fn settings_button(a: App, mut v: ui.View<Msg>) {
     }
 }
 
-fn home_logo(a: App, on_home: bool, filtered: bool, mut v: ui.View<Msg>) {
+priv fn home_logo(a: App, on_home: bool, filtered: bool, mut v: ui.View<Msg>) {
     v.stack("logo-home", ui.Box { w: .Fixed(HIT), h: .Fixed(HIT) }) { mut v =>
         if !on_home || filtered || !a.search.value.is_empty() {
             let face = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(look().border), radius: ROUND })
             let action: Msg = if !on_home { .GoHome } else if filtered { .Back } else { .StopSearching }
             v.button_box("open", if filtered { "Back" } else { "Home" }, .Fill, .Fill, face, move action)
         }
-        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => logo(a, mut v, "logo", LOGO) }
+        v.col("center", CENTERED) { mut v => logo(a, mut v, "logo", LOGO) }
         if on_home && !filtered {
             v.text_box("title", "Home", .Fill, .Fill, v.style(ui.Style { color: .Some(ui.Color.clear()) }))
             v.describe(0, HEADING)
@@ -322,7 +320,7 @@ fn libraries(a: App, names: Vec<str>, room: f32, mut v: ui.View<Msg>) {
                     let view = a.views[i]
                     let selected = a.browsing() is .Library { id, .. } && id == view.id
                     let w = std.num.min(button_width(mut v, view.name), room)
-                    action_face(mut v, view.id, view.name, view.name, if selected { "Selected" } else { "" }, .Fixed(w), TALL, if selected { .Chosen } else { .Quiet }, .Open(i))
+                    action_button(mut v, view.id, view.name, .Fixed(w), TALL, if selected { .Chosen } else { .Quiet }, .Open(i), if selected { "Selected" } else { "" })
                 }
             }
         }
@@ -333,7 +331,7 @@ fn search_box(a: App, wide: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let s = a.search
     let has_text = !s.value.is_empty()
     let busy = !s.value.trim().is_empty() && s.value.trim() != a.found_for && a.note.is_empty()
-    let hover_surface = ui.Color.over_srgb(t.surface, paint(BREAD), 0.04)
+    let hover_surface = lit(t, 0.04)
     // `ui` draws an empty box's name in it on Linux only, so that one is hidden and drawn again.
     let face = v.style(ui.Style {
         font: lettered(ui.Font.sized(14.0, ui.FACE_REGULAR), s.value)
@@ -353,13 +351,13 @@ fn search_box(a: App, wide: f32, t: ui.Theme, mut v: ui.View<Msg>) {
                 if busy { ui.kit.spinner(mut v, "searching", 14.0, t.accent) }
                 let clear_style = v.style(ui.Style {
                     bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), corners: .Circle
-                    hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.14))
-                    pressed_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.24))
+                    hover_bg: .Some(lit(t, 0.14))
+                    pressed_bg: .Some(lit(t, 0.24))
                     focus_for: v.scope_id().child("clear").child("open")
                 })
                 v.stack("clear", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0) }) { mut v =>
                     v.button_box("open", "Clear search", .Fill, .Fill, clear_style, .StopSearching)
-                    v.col("x", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.col("x", CENTERED) { mut v =>
                         say(mut v, "mark", "×", ui.Style { color: .Some(t.muted), font: ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, .Center) })
                         v.decorative()
                     }
@@ -490,7 +488,7 @@ fn carousel_button(mut v: ui.View<Msg>, key: str, label: str, mark: str, move ac
     v.stack(key, ui.Box { w: .Fixed(TALL), h: .Fixed(TALL) }) { mut v =>
         v.button_box("open", label, .Fill, .Fill, style, move action)
         if !enabled { v.describe(ui.DISABLED, "") }
-        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("face", CENTERED) { mut v =>
             say(mut v, "mark", mark, ui.Style { font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD), color: .Some(if enabled { t.text } else { t.subtle }) })
             v.decorative()
         }
@@ -499,7 +497,7 @@ fn carousel_button(mut v: ui.View<Msg>, key: str, label: str, mark: str, move ac
 
 fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let h = (w * 9.0 / 16.0).floor()
-    let name = if i.series.is_empty() { i.title.clone() } else { i.series.clone() }
+    let name = i.main_title()
     let target = if is_id(i.show) && !i.series.is_empty() { i.show.clone() } else { i.id.clone() }
     v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0, style: v.style(ui.Style { fade_enter: true }) }) { mut v =>
         v.stack("play", ui.Box { h: .Fixed(h) }) { mut v =>
@@ -513,11 +511,11 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             let inset: f32 = if here || selected { FRAME } else if hot { 2.0 } else { 0.0 }
             wide_picture(a, i, w - 2.0 * inset, h - 2.0 * inset, hot || here, t, mut v)
             if hot || here {
-                v.col("over", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => play_sign(a, 56.0, i.position > 0, mut v) }
+                v.col("over", CENTERED) { mut v => play_sign(a, 56.0, i.position > 0, mut v) }
             }
             if i.position > 0 && i.ticks > 0 {
                 v.col("bar", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0) }) { mut v =>
-                    progress(a, w - 24.0, std.num.min(i.position.to_f32() / i.ticks.to_f32(), 1.0), t, mut v)
+                    progress(a, w - 24.0, i.part(), t, mut v)
                 }
             }
         }
@@ -560,10 +558,10 @@ fn going_words(i: Item) -> str {
 
 /// Fill the card with the wide picture. Until it arrives, show the title.
 fn wide_picture(a: App, i: Item, w: f32, h: f32, playing: bool, t: ui.Theme, mut v: ui.View<Msg>) {
-    v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+    v.col("face", CENTERED) { mut v =>
         if poster(a, i.glimpse(), w, h, mut v) || playing { return }
         let font = ui.Font.aligned(18.0, ui.FACE_SEMIBOLD, .Center)
-        let words = wrap(mut v, if i.series.is_empty() { i.title.clone() } else { i.series.clone() }, font, w - 40.0, 3)
+        let words = wrap(mut v, i.main_title(), font, w - 40.0, 3)
         for n in 0..words.len() {
             v.text_box("words-$n", words[n], .Fill, .Hug, v.style(ui.Style { color: .Some(t.muted), font: lettered(font, words[n]) }))
             v.decorative()

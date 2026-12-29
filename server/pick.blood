@@ -14,7 +14,7 @@ pub enum Way {
 }
 
 /// What a stream is made of.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct Recipe {
     /// The numbers of the tracks in the file.
     pub video: i64, pub audio: Option<i64>
@@ -95,7 +95,7 @@ priv fn meets(c: std.json.Value, t: peebee.Track, second: bool) -> bool {
     let want = said(c, "Value")
     let .Some(is) = property(peebee.field(c, "Property"), t, second) else {
         // Unknown is good enough, unless the device insists.
-        return !flag(c, "IsRequired", false)
+        return !peebee.flag(c, "IsRequired")
     }
     match std.text.ascii_lower_str(peebee.field(c, "Condition")) {
         "equals" => is.eq_ignore_ascii_case(want)
@@ -116,7 +116,6 @@ priv fn said(v: std.json.Value, key: str) -> str {
     if x.as_bool() is .Some(b) { return if b { "true" } else { "false" } }
     if x.as_f64() is .Some(n) { "$n" } else { "" }
 }
-pub fn flag(v: std.json.Value, key: str, otherwise: bool) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? otherwise } else { otherwise } }
 
 priv fn all_met(v: std.json.Value, key: str, t: peebee.Track, second: bool) -> bool {
     let .Some(list) = v.get_view(key) else { return true }

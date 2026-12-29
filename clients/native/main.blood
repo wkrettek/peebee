@@ -209,7 +209,7 @@ priv fn run(asked: Options) -> u8
         subtitles.join()
         std.sync.Shared.with_mutex(ending, { mut e => e = true })
         std.sync.Shared.with_mutex(ear, { mut e => e.over = true })
-        let _ = try std.sys.Net.send(chime, b"!")
+        peebee.source.wake(chime)
         // Nobody is left to hear an answer that is still on its way.
         std.tasks.Task.cancel(move requests)
         std.tasks.Task.cancel(move places)
@@ -261,14 +261,14 @@ priv const ORDER_NS: u64 = 500_000_000
 priv const CAN: str = r#"{"Name":"Peebee","DirectPlayProfiles":[{"Type":"Video","Container":"mp4,m4v,mov,3gp,3g2,mj2,mkv,webm,ts,m2ts,mts,mpegts,avi","VideoCodec":"h264,hevc,av1,vp8,vp9,mpeg4,mpeg2video"},{"Type":"Audio","Container":"mp3,flac","AudioCodec":"mp3,flac"}],"TranscodingProfiles":[{"Container":"ts","Type":"Video","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2"}],"CodecProfiles":[{"Type":"Video","Codec":"h264","Conditions":[{"Condition":"EqualsAny","Property":"VideoProfile","Value":"high|main|baseline|constrained baseline|high 10|high 10 intra","IsRequired":false}]}],"SubtitleProfiles":[{"Format":"ass","Method":"External"},{"Format":"ssa","Method":"External"},{"Format":"vtt","Method":"External"}]}"#
 /// 32 random digits, or nothing if the system has none.
 priv fn hex_name() -> str needs { std.sys.Random } {
-    let b = std.sys.Random.bytes(16) catch { _ => return "" }
+    let b = std.sys.Random.bytes(16) ?? return ""
     std.enc.hex_str(b)
 }
 
 /// Opens a page in the person's browser. The shell only makes sure that nobody waits for it.
 priv fn browse(url: str) needs { std.sys.Process } {
     if !url.starts_with("http://") && !url.starts_with("https://") { return }
-    let _ = std.sys.Process.run(std.sys.Command { program: "sh", args: ["-c", "${if std.os.target() is .MacOs { "/usr/bin/open" } else { "xdg-open" }} \"$1\" >/dev/null 2>&1 &", "sh", url.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 5_000_000_000 }) catch { _ => return }
+    let _ = std.sys.Process.run(std.sys.Command { program: "sh", args: ["-c", "${if std.os.target() is .MacOs { "/usr/bin/open" } else { "xdg-open" }} \"$1\" >/dev/null 2>&1 &", "sh", url.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 5_000_000_000 }) ?? return
 }
 
 /// Where our server lists the pieces of a converted film. The first list only leads there, for the same question, and that
@@ -278,6 +278,8 @@ priv fn straight(url: str) -> str {
     let first = "/master.m3u8"
     if path.ends_with(first) { "${path[0..path.len() - first.len()]}/main.m3u8${url[path.len()..url.len()]}" } else { url.clone() }
 }
+
+fn Loads.address(l: Loads, url: str, pieces: bool) -> str { if pieces { straight(url) } else { l.path(url) } }
 
 /// Draws and listens until the window is closed.
 priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: Keep, line: std.sync.Channel<peebee.app.Do>, lists: std.sync.Channel<Vec<peebee.app.Do>>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, hear: std.os.Fd,
@@ -358,22 +360,22 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Decode { chip } => film.decode(chip)
                 .Volume { level } => std.sync.Shared.with_mutex(ear) { mut e => e.level = level }
                 .Play { url, hls, at, going, sound, .. } => {
-                    let way = if hls && app.ours { straight(url) } else { loads.path(url) }
-                    if other.awaits(way, hls, sound) {
+                    let address = loads.address(url, hls && app.ours)
+                    if other.awaits(address, hls, sound) {
                         film.stop(source[active])
                         other.hurry(film.fast)
                         other.pictures = film.pictures
                         std.mem.swap(mut film, mut other)
                         active = 1 - active
                     } else if other.hidden { other.stop(source[1 - active]) }
-                    film.play(way, hls, at, going, sound, orders[active], source[active])
+                    film.play(address, at, sound, Start { hls, going }, orders[active], source[active])
                 }
                 .Stage { url, hls, sound } => {
                     let now = std.sys.Clock.now()
                     deadline = now + 30_000_000_000
                     other.staging = true
                     other.decode(film.tries)
-                    other.play(if hls && app.ours { straight(url) } else { loads.path(url) }, hls, film.place(now).to_f64() / 1000000.0, false, sound, orders[1 - active], source[1 - active])
+                    other.play(loads.address(url, hls && app.ours), seconds(film.place(now)), sound, Start { hls }, orders[1 - active], source[1 - active])
                 }
                 .Unstage | .NativePlayer | .UpNext { .. } | .Caption { .. } | .Subtitles { .. } => {}
                 .Pause => film.pause()
@@ -381,16 +383,15 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Peek { at, loose } => film.peek(at, loose)
                 .Unpeek => film.unpeek()
                 .Ready { url, at, sound, keep: stays, hls, .. } => {
-                    let way = if hls && app.ours { straight(url) } else { loads.path(url) }
+                    let address = loads.address(url, hls && app.ours)
                     if film.on && !film.hidden {
                         other.decode(film.tries)
-                        other.ready(way, hls, at, sound, stays, orders[1 - active], source[1 - active])
-                    } else { film.ready(way, hls, at, sound, stays, orders[active], source[active]) }
+                        other.ready(address, at, sound, Start { hls, keep: stays }, orders[1 - active], source[1 - active])
+                    } else { film.ready(address, at, sound, Start { hls, keep: stays }, orders[active], source[active]) }
                 }
                 .Shelve { folder, name, text: list } => keep.shelve(folder, name, list)
                 .Recall { folder, name, key, path } => {
                     app.hear(.Recalled { folder: folder.clone(), key: key.clone(), path: path.clone(), text: keep.recall(folder, name) })
-                    scene.invalidate()
                     told = true
                 }
                 .Libraries { folder, names } => keep.libraries(folder, names)
@@ -402,7 +403,6 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Put { to, text: words } => loads.put(to, words)
                 .Read { to } => {
                     app.hear(.Read { to: to.clone(), text: loads.read(to) })
-                    scene.invalidate()
                     told = true
                 }
                 .Unready => {
@@ -426,13 +426,11 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                         let n = std.num.min(FilmScreen.driver(mut words.slice_mut(0, 100)), words.len())
                         .Gathered { id, name: if std.os.target() is .MacOs { "macOS" } else { "Linux" }, system: system_name(), screen, driver: std.text.from_utf8_slice(words.view_of()[0..n]) ?? "" }
                     } else { .Gathered { id, name: "", system: "", screen: "", driver: "" } })
-                    scene.invalidate()
                     told = true
                 }
                 .Browse { url } => browse(url)
                 .Copy { id, text } => {
                     app.hear(.Copied { id: id.clone(), ok: window.clipboard_write(text) })
-                    scene.invalidate()
                     told = true
                 }
                 .FullScreen { .. } => if !mac { ui.engine.Backend.fullscreen(mut window) }
@@ -461,8 +459,8 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             }
         }
         film.sing(ear, chime)
-        if drawn || !news.is_empty() { scene.invalidate() }
         let again = told || !news.is_empty()
+        if drawn || again { scene.invalidate() }
         for e in move news { app.hear(move e) }
         if loads.news(way) is .Some(e) {
             app.hear(e)

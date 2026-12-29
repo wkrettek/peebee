@@ -685,9 +685,13 @@ fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
         picture = a.pictures.get_cloned("$path${a.poster_size(other)}")
     }
     let .Some(.Here(id, _)) = picture else { return false }
-    if a.host.web() { v.surface("poster", id, .Fixed(w), .Fixed(h)) } else { v.image_styled("poster", ui.Size { w, h }, ui.ImageId { raw: id }, v.style(ui.Style { radius: ROUND - 2.0 })) }
-    v.decorative()
+    draw_picture(a, "poster", id, w, h, ROUND - 2.0, mut v)
     true
+}
+fn draw_picture(a: App, key: str, id: u32, w: f32, h: f32, radius: f32, mut v: ui.View<Msg>) {
+    if a.host.web() { v.surface(key, id, .Fixed(w), .Fixed(h)) }
+    else { v.image_styled(key, ui.Size { w, h }, ui.ImageId { raw: id }, v.style(ui.Style { radius })) }
+    v.decorative()
 }
 
 /// A line that isn't a control or a heading.
@@ -695,14 +699,14 @@ fn quiet(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) { say(mut v, ke
 
 /// What is behind a picture that can be pressed. The ring that `ui` draws for the keys is under the picture, so the card has a light
 /// edge itself, FRAME wide, while the keys are on it, and a subtler highlight on hover.
-fn card_face(here: bool, hot: bool, t: ui.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
+priv fn card_face(here: bool, hot: bool, t: ui.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
     let border = if here { t.text } else if hot { ui.Color.over_srgb(t.border, paint(BREAD), 0.35) } else { t.border }
-    let bg = if hot { ui.Color.over_srgb(t.surface, paint(BREAD), 0.08) } else { t.surface }
+    let bg = if hot { lit(t, 0.08) } else { t.surface }
     v.style(ui.Style {
         bg: .Some(bg), color: .Some(ui.Color.clear())
         border: .Some(border), border_w: if here { FRAME } else if hot { 2.0 } else { 1.0 }, radius: ROUND
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.08))
-        pressed_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.16))
+        hover_bg: .Some(lit(t, 0.08))
+        pressed_bg: .Some(lit(t, 0.16))
     })
 }
 const FRAME: f32 = 3.0
@@ -771,7 +775,7 @@ fn cards(a: App, key: str, items: [Item], from: u64, upto: u64, before: u64, t: 
 /// for the edge that shows which card has the focus.
 fn face_of(a: App, i: Item, grid: PosterGrid, face: ui.StyleId, t: ui.Theme, mut v: ui.View<Msg>) {
     v.stack("face", ui.Box { h: .Fixed(grid.poster_h), style: face, pad: ui.Insets.all(3.0) }) { mut v =>
-        v.col("pic", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("pic", CENTERED) { mut v =>
             if poster(a, i.poster, grid.w - 6.0, grid.poster_h - 6.0, mut v) { return }
             let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
             let words = wrap(mut v, i.title, font, grid.w - 24.0, 8)
@@ -790,15 +794,14 @@ fn face_of(a: App, i: Item, grid: PosterGrid, face: ui.StyleId, t: ui.Theme, mut
             }
         } else if i.position > 0 && i.ticks > 0 {
             let bar_w = grid.w - 18.0
-            let part = std.num.min(i.position.to_f32() / i.ticks.to_f32(), 1.0)
             v.col("bar-wrap", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 6.0, specified: true } }) { mut v =>
-                progress(a, bar_w, part, t, mut v)
+                progress(a, bar_w, i.part(), t, mut v)
             }
         }
     }
     let (name_font, small_font) = (ui.Font.sized(13.0, ui.FACE_MEDIUM), ui.Font.sized(12.0, ui.FACE_REGULAR))
     // A film's poster may be a picture out of it, which says nothing of its name.
-    let name = if i.series.is_empty() { i.title.clone() } else { i.series.clone() }
+    let name = i.main_title()
     say(mut v, "title", wrap(mut v, name, name_font, grid.w, 1)[0], ui.Style { color: .Some(t.text), font: lettered(name_font, name) })
     // The button says a film's name to a screen reader already.
     if i.series.is_empty() { v.decorative() }

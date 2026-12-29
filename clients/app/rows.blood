@@ -7,6 +7,7 @@ const SHEET: f32 = 640.0
 fn sheet_room(mut v: ui.View<Msg>) -> f32 { std.num.min(v.width() - 2.0 * EDGE, SHEET) }
 
 /// What is in the middle of a list that scrolls. The list itself is as wide as the window, so that the wheel works beside it.
+const CENTERED: ui.Box = ui.Box { h: .Fill, align: .Center, justify: .Center }
 const MIDDLE: ui.Box = ui.Box { gap: 8.0, align: .Center }
 /// Keep rows compact on a phone on its side, with space to wrap a long name.
 fn low(mut v: ui.View<Msg>) -> bool { v.height() < 480.0 }
@@ -20,8 +21,8 @@ fn section(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) {
 
 /// A row that opens something: its name, and a line about it. `of` is whose first letter stands in front, or empty.
 /// The button is `open` inside `key`.
-fn door(mut v: ui.View<Msg>, key: str, title: str, about: str, of: str, t: ui.Theme, move msg: Msg) {
-    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND, hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.06)), pressed_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.12)) })
+fn door(mut v: ui.View<Msg>, key: str, title: str, about: str, t: ui.Theme, move msg: Msg, of: str = "") {
+    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND, hover_bg: .Some(lit(t, 0.06)), pressed_bg: .Some(lit(t, 0.12)) })
     let (font, small) = (ui.Font.sized(15.0, ui.FACE_MEDIUM), ui.Font.sized(13.0, ui.FACE_REGULAR))
     let slim = low(mut v)
     let opens = !(msg is .SignOut | .NextDecoding)
@@ -37,12 +38,9 @@ fn door(mut v: ui.View<Msg>, key: str, title: str, about: str, of: str, t: ui.Th
         v.row("front", ui.Box { h: .Fill, gap: 12.0, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true } }) { mut v =>
             if badge { initial(mut v, "initial", of) }
             v.col("words", ui.Box { w: .Hug, gap: 3.0 }) { mut v =>
-                for n in 0..names.len() {
-                    say(mut v, "title-$n", names[n], ui.Style { color: .Some(t.text), font })
-                    v.decorative()
-                }
+                say_lines(mut v, "title", names, ui.Style { color: .Some(t.text), font }, true)
                 if !about.is_empty() && !side {
-                    for n in 0..details.len() { say(mut v, "about-$n", details[n], ui.Style { color: .Some(t.muted), font: small }) }
+                    say_lines(mut v, "about", details, ui.Style { color: .Some(t.muted), font: small })
                 }
             }
             v.space()
@@ -70,7 +68,7 @@ fn initial(mut v: ui.View<Msg>, key: str, name: str) {
 fn tick(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: ui.Theme, move msg: Msg) {
     let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
     let room = sheet_room(mut v) - 32.0 - 52.0
-    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND, hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.06)) })
+    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND, hover_bg: .Some(lit(t, 0.06)) })
     let words = wrap(mut v, label, font, room, label.len() + 1)
     let h = if low(mut v) { 40.0 } else { 44.0 }
     v.stack(key, ui.Box { max_w: SHEET, h: .Fixed(h + (words.len().to_f32() - 1.0) * 21.0) }) { mut v =>
@@ -78,10 +76,7 @@ fn tick(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: ui.Theme, move m
         v.describe_switch(on)
         v.row("face", ui.Box { h: .Fill, gap: 12.0, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 14.0, bottom: 0.0, specified: true } }) { mut v =>
             v.col("label", ui.Box { w: .Hug }) { mut v =>
-                for n in 0..words.len() {
-                    say(mut v, "words-$n", words[n], ui.Style { color: .Some(t.text), font })
-                    v.decorative()
-                }
+                say_lines(mut v, "words", words, ui.Style { color: .Some(t.text), font }, true)
             }
             v.space()
             let track = v.style(ui.Style { bg: .Some(if on { paint(PLATE) } else { t.bg }), border: .Some(if on { paint(PLATE) } else { t.subtle }), border_w: 1.5, radius: 12.0 })
@@ -100,6 +95,6 @@ fn empty(mut v: ui.View<Msg>, words: str, hint: str, t: ui.Theme) {
         say(mut v, "none", words, ui.Style { color: .Some(t.text), font })
         if hint.is_empty() { return }
         let all = wrap(mut v, hint, small, room, 4)
-        for n in 0..all.len() { say(mut v, "hint-$n", all[n], ui.Style { color: .Some(t.muted), font: small }) }
+        say_lines(mut v, "hint", all, ui.Style { color: .Some(t.muted), font: small })
     }
 }

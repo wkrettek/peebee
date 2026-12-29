@@ -44,7 +44,7 @@ pub struct Heard { pub at_us: i64, pub place: u64, pub frames: u64 }
 pub enum State { Opening, Seeking, Ready, Failed { code: u64 } }
 
 /// What the window should do.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum Act {
     /// Copies this picture to the screen, before the next `Core.speech`: that gives its memory back.
     Show { picture: Picture }
@@ -71,7 +71,7 @@ pub struct Core {
     /// Sound that lies in the ring and waits, up to where the helper filled it, and up to where it was given back.
     sounds: Vec<Heard> = [], sounds_head: u64 = 0, filled: u64 = 0, freed: u64 = 0
     /// Only the newest goal waits, so an old jump never stands in line.
-    unsaid: Option<Goal> = .None
+    unsaid: bool = false
     out: Vec<std.bytes.Bytes> = [], out_head: u64 = 0
     slots: Vec<Slot> = []
     /// In which slot a block lies, or will.
@@ -92,7 +92,7 @@ pub struct Core {
 }
 
 pub fn Core.new(shape: Shape) -> Core {
-    let c = Core { shape }
+    let c = Core { shape: shape.clone() }
     for _ in 0..shape.blocks { c.slots.push(Slot {}) }
     c.renew()
     c
@@ -143,9 +143,8 @@ pub fn Core.jump_from(mut c: Core, at_us: i64, mode: Mode, byte: Option<u64>) {
     c.following = false
     c.voice += 1
     c.hush()
-    let g = Goal { run: c.run, voice: c.voice, at_us: std.num.clamp(at_us, 0, LONGEST_US), mode, byte, track: c.track }
-    c.goal = .Some(g)
-    c.unsaid = .Some(g)
+    c.goal = .Some(Goal { run: c.run, voice: c.voice, at_us: std.num.clamp(at_us, 0, LONGEST_US), mode, byte, track: c.track })
+    c.unsaid = true
     if c.state == .Ready { c.state = .Seeking }
 }
 
@@ -169,7 +168,7 @@ pub fn Core.choose(mut c: Core, track: Option<u64>, at_us: i64) {
     c.voice += 1
     c.hush()
     // A place that wasn't said yet says it too.
-    if c.unsaid is .Some(g) { c.unsaid = .Some(Goal { voice: c.voice, track, ..g }) } else { c.out.push(say_track(c.run, c.voice, std.num.clamp(at_us, 0, LONGEST_US), track)) }
+    if c.unsaid && c.goal is .Some(g) { c.goal = .Some(Goal { voice: c.voice, track, ..g }) } else { c.out.push(say_track(c.run, c.voice, std.num.clamp(at_us, 0, LONGEST_US), track)) }
 }
 
 /// The next piece of sound. It may be read until [[Core.took_sound]] gives its room back.
@@ -211,11 +210,11 @@ pub fn Core.give(mut c: Core, p: Picture) { if c.kept.remove(p.number) { c.out.p
 /// What the helper should hear next. `heard` takes it away.
 pub fn Core.speech(c: Core) -> Option<std.bytes.Bytes> {
     // It has to know the film first, and a new place goes before everything else.
-    if c.state != .Opening && c.unsaid is .Some(g) { return .Some(say_goal(g)) }
+    if c.state != .Opening && c.unsaid && c.goal is .Some(g) { return .Some(say_goal(g)) }
     c.out.get_cloned(c.out_head)
 }
 pub fn Core.heard(mut c: Core) {
-    if c.state != .Opening && c.unsaid is .Some(_) { c.unsaid = .None } else if c.out_head < c.out.len() {
+    if c.state != .Opening && c.unsaid { c.unsaid = false } else if c.out_head < c.out.len() {
         c.out_head += 1
         if c.out_head >= c.out.len() {
             c.out.clear()
@@ -386,14 +385,14 @@ pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
     let acts = c.take_in(said) ?? return .None
     if !c.veil { return .Some(acts) }
     let now: Vec<Act> = []
-    for a in acts {
+    for a in move acts {
         if a is .Failed { code: _ } {
             now.push(a)
             continue
         }
         // Only the latest picture counts.
         if a is .Show { picture: _ } {
-            for old in std.mem.take(mut c.behind) { if old is .Show { picture } { c.out.push(say_free(picture.run, picture.number)) } else { c.behind.push(old) } }
+            for old in move std.mem.take(mut c.behind) { if old is .Show { picture } { c.out.push(say_free(picture.run, picture.number)) } else { c.behind.push(old) } }
         }
         c.behind.push(a)
     }
@@ -404,7 +403,7 @@ fn Core.take_in(mut c: Core, said: Said) -> Option<Vec<Act>> {
     match said {
         .Kind { track } => {
             if c.state != .Opening || c.tracks.len() >= TRACKS { return .None }
-            c.tracks.push(track)
+            c.tracks.push(track.clone())
             if !track.sound && c.shape.pictures == 0 {
                 // Enough for two bytes a dot, or for colour in every dot. More than 8 at once are never needed.
                 let bytes = (std.num.max(track.w * track.h * 3, 65536) + 4095) / 4096 * 4096
@@ -470,10 +469,11 @@ fn Core.take_in(mut c: Core, said: Said) -> Option<Vec<Act>> {
                 }
                 if !fits { return .None }
             }
+            let (last, at_us) = (picture.last, picture.at_us)
             acts.push(.Show { picture })
-            if picture.last {
+            if last {
                 c.state = .Ready
-                acts.push(.Arrived { at_us: picture.at_us })
+                acts.push(.Arrived { at_us })
             }
         }
         .Sound { run, voice, at_us, place, frames } => {

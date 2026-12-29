@@ -157,7 +157,7 @@ priv fn Ear.fill(mut e: Ear, mut out: [f32], heard: i64) {
         if !made && e.joined && speed != 1.0 { made = e.make(speed) }
         if !made && (e.tapes[0].used >= e.tapes[0].frames() || e.joined && speed != 1.0) {
             // The end of this tape. A new one starts afresh.
-            let _ = e.tapes.remove(0) ?? break
+            e.tapes.drop_front(1)
             e.part()
             continue
         }
@@ -166,7 +166,7 @@ priv fn Ear.fill(mut e: Ear, mut out: [f32], heard: i64) {
         let off = next - e.line.film(heard + at * 1000000000 / RATE)
         if e.joined && !seen {
             seen = true
-            if e.offs.len() >= 5 { let _ = try e.offs.remove(0) }
+            if e.offs.len() >= 5 { e.offs.drop_front(1) }
             e.offs.push(off)
             if e.off() is .Some(o) && (o > FAR || o < -FAR) {
                 e.astray = true
