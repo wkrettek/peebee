@@ -153,6 +153,7 @@ pub struct Player {
     early: bool = false
     /// It plays by the answer from its page, which may be too old.
     prepared: bool = false
+    joining: u64 = 0
     /// Whether the next episode was asked for, to get it ready.
     laid: bool = false
     song: bool = false
@@ -265,6 +266,14 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
     // The server's own answer comes behind it. Until then it hears of this without its number, so that the place is never lost.
     if a.start_prepared() { return }
     let early = a.host.readies && a.start_known()
+    if !early && !song && a.host.overlays && a.host.readies {
+        let wanted = Want.Readied { id: i.id.clone(), quality: a.likes.quality, at: ticks(from) }
+        if a.waiting.find({ w => w.want == wanted }) is .Some(w) {
+            a.player.joining = w.id
+            a.todo.push(.Wake { id: WAKE_PREPARE + w.id, after: 100 })
+            return
+        }
+    }
     if !a.expects(.Stream) { a.ask_stream() }
     a.player.early = early
 }
@@ -285,6 +294,7 @@ fn App.most(a: App) -> str {
 }
 /// Asks the server how to play the film on this device.
 fn App.ask_stream(mut a: App, changing: bool = false) {
+    a.player.joining = 0
     if !changing { a.cancel_change() }
     if !a.player.open { return }
     // An answer that is still on its way is for something else.
@@ -347,7 +357,7 @@ fn App.turned_page(mut a: App) -> bool {
     if !a.host.readies || now == a.page { return false }
     a.page = now
     a.pages += 1
-    a.usual = Usual {}
+    if a.usual.item != a.page { a.usual = Usual {} }
     !a.page.is_empty()
 }
 /// The film that the host gets ready isn't wanted once its page is left, except for the film itself.
@@ -366,16 +376,16 @@ fn App.ask_ready(mut a: App) {
     let .Some(i) = a.item(id) else { return }
     if i.kind == "Series" || i.kind == "Season" || i.kind == "MusicAlbum" || i.ticks == 0 { return }
     if a.ready == id && a.prepared is .Some(p) && p.quality == a.likes.quality { return }
-    if !a.host.overlays || !a.expects(.Readied { id: id.clone(), quality: a.likes.quality }) { a.ask_how(id) }
+    if !a.host.overlays || !a.expects(.Readied { id: id.clone(), quality: a.likes.quality, at: i.position }) { a.ask_how(id) }
 }
 fn App.ask_how(mut a: App, id: str) {
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let sound = if a.usual.item == id { "\"MediaSourceId\":\"${a.usual.source}\",\"AudioStreamIndex\":${a.usual.sound}," } else { "" }
-    let convert = a.screen() is .Page { .. } || a.host.overlays && a.screen() is .Home
+    let convert = a.screen() is .Page { .. } || a.host.overlays
     let from = if a.screen() is .Home && a.laying == id { a.laying_at } else if a.screen() is .Page { .. } && a.item(id) is .Some(i) { i.position } else { 0 }
-    a.ask(.Readied { id: id.clone(), quality: a.likes.quality }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"IsPlayback\":false,\"StartTimeTicks\":$from,\"EnableTranscoding\":$convert${a.most()},\"DeviceProfile\":$can}")
+    a.ask(.Readied { id: id.clone(), quality: a.likes.quality, at: from }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"IsPlayback\":false,\"StartTimeTicks\":$from,\"EnableTranscoding\":$convert${a.most()},\"DeviceProfile\":$can}")
 }
-fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
+fn App.got_ready(mut a: App, item: str, at: i64, v: std.json.Value) {
     // On its page, on Home when it is this one's turn, or behind the episode before it.
     let lays = a.screen() is .Home && a.laying == item
     let follows = a.screen() is .Player && a.player.next == item && a.player.laid
@@ -390,7 +400,7 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
         a.usual = Usual { item: item.clone(), source: text(s, "Id"), sound: if liked >= 0 { liked } else { usual } }
         return a.ask_how(item)
     }
-    if !direct { return a.prepare(item, s, v) }
+    if !direct { return a.prepare(item, at, s, v) }
     a.remember_how(item, s)
     // Home on a phone learns how to play a direct file without downloading video.
     if lays && a.host.overlays { return a.laid_one() }
@@ -402,24 +412,32 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
 }
 
 /// A film as the server would convert it, at the quality `quality`, and the whole `answer` that said so.
-struct Prepared { item: str, quality: i64, answer: str }
+struct Prepared { item: str, quality: i64, at: i64, answer: str }
 
 /// Has the host fetch the list of the pieces, so that Play only has to wait for the first of them.
-fn App.prepare(mut a: App, item: str, source: view std.json.Value, v: view std.json.Value) {
+fn App.prepare(mut a: App, item: str, at: i64, source: view std.json.Value, v: view std.json.Value) {
     let stream = text(source, "TranscodingUrl")
     if stream.is_empty() { return }
-    a.prepared = .Some(Prepared { item: item.clone(), quality: a.likes.quality, answer: std.json.encode<std.json.Value>(v.to_owned()) })
+    a.prepared = .Some(Prepared { item: item.clone(), quality: a.likes.quality, at, answer: std.json.encode<std.json.Value>(v.to_owned()) })
     a.ready = item.clone()
-    a.todo.push(.Ready { url: "${a.me.server}$stream", at: 0.0, sound: -1, hls: true })
+    a.todo.push(.Ready { url: "${a.me.server}$stream", at: at.to_f64() / 10000000.0, sound: -1, hls: true })
 }
 /// Plays the film that was just opened by the answer from its page. Whether there was one.
 fn App.start_prepared(mut a: App) -> bool {
     let p = std.mem.take(mut a.prepared) ?? return false
-    if a.player.song || p.item != a.player.item || p.quality != a.likes.quality { return false }
+    if a.player.song || p.item != a.player.item || p.quality != a.likes.quality || a.host.overlays && p.at != ticks(a.player.at) { return false }
     let v = std.json.Value.parse(p.answer) catch { std.json.Bad { .. } => return false }
     a.got_stream(v)
     a.player.prepared = a.player.started
     a.player.started
+}
+
+/// A metadata reply without a usable stream still needs the normal playback request.
+fn App.finish_preparation(mut a: App, status: u64, body: str) {
+    if status == 200 && (try std.json.Value.parse(body)).ok() is .Some(v) && v.get_view("MediaSources") is .Some(all) && all.at_view(0) is .Some(s) && (truth(s, "SupportsDirectPlay") || !text(s, "TranscodingUrl").is_empty()) {
+        a.got_stream(v)
+        a.player.prepared = a.player.started
+    } else { a.ask_stream() }
 }
 
 /// A saved picture subtitle must not prevent an otherwise playable film from starting.

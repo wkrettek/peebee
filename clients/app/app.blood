@@ -272,7 +272,7 @@ enum Want {
     /// Whether the file of an item that can't be played is there.
     There { item: str }
     /// The same, for the item whose page is open.
-    Readied { id: str, quality: i64 }
+    Readied { id: str, quality: i64, at: i64 }
     /// What a film is that is taken along, how it plays here, whether it is still theirs, and the server knowing its place.
     Packs { id: str, serial: str }, PacksHow { id: str }, PacksSmaller { id: str }, PacksAfter { id: str }, PacksOn, Serial { id: str }, Settled { id: str }, PlaceTold { id: str, date: str }, PacksWords { id: str, index: i64 }
     /// Which previews there are of the film that is playing.
@@ -630,6 +630,9 @@ pub fn App.hear(mut a: App, move e: Event) {
     a.moved = true
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
+        .Awake { id } if id >= WAKE_PREPARE => {
+            if a.player.joining != 0 && a.player.joining == id - WAKE_PREPARE { a.ask_stream() }
+        }
         .Awake { id } => if id == WAKE_START { a.restoring = false } else if id == WAKE_NEXT { a.count_down() } else if id == WAKE_NEWS { a.rested() } else if id == WAKE_HOVER { a.ready_hovered() } else { a.awake() }
         .Told { text } => a.told(text)
         .Deaf => a.deaf()
@@ -983,6 +986,10 @@ struct Credentials {
 fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     let at = a.waiting.find_index({ w => w.id == id }) ?? return
     let w = a.waiting.remove(at) ?? return
+    if a.player.joining == id && id != 0 {
+        a.player.joining = 0
+        if status != 401 { return a.finish_preparation(status, body) }
+    }
     if w.tells() && !a.turn.is_empty() { a.todo.push(a.turn.remove(0) ?? return) }
     if w.want is .Probe { round, address } { return a.probed(round, address, status, body) }
     if w.want is .Check { return a.checked(status, body) }
@@ -1222,7 +1229,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 a.player.next = item
                 a.player.auto = v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay")
             }
-            .Readied { id: item, quality } => if quality == a.likes.quality { a.got_ready(item, v) }
+            .Readied { id: item, quality, at } => if quality == a.likes.quality { a.got_ready(item, at, v) }
             .Packs { id: item, serial } => a.got_packs(item, v, serial)
             .PacksSmaller { id: item } => a.got_smaller(item, v)
             .PacksAfter { id: item } => if a.packed(item) is .Some(n) && v.get_view("Items") is .Some(all) && all.at_view(1) is .Some(x) {
