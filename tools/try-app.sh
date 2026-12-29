@@ -12,6 +12,7 @@ if [ -z "${PEEBEE:-}" ] && [ -x "$server" ]; then export PEEBEE="$server"; fi
 [ $# -gt 0 ] || set -- debian13 ubuntu fedora arch
 bad=0 own=$(mktemp -d /tmp/try-app.XXXXXX) box=
 trap '[ -z "$box" ] || docker rm -f "$box" >/dev/null; rm -rf "$own"' EXIT
+trap 'exit 1' HUP INT TERM
 tar xzf "$archive" -C "$own"; app=$(echo "$own"/peebee-app-*)
 # nsenter needs root. On a hosted runner start the tests with it, so the app keeps the PID the tests follow.
 trial() {
@@ -37,7 +38,7 @@ for what in "$@"; do
   # The same process goes on inside, so the tests find its window. With --pid host it finds itself, too.
   # Our own environment names a graphics driver by a file that other systems call otherwise.
   printf '#!/bin/sh\nunset VK_ICD_FILENAMES\nexec nsenter -t %s -m -- %s/bin/peebee-client "$@"\n' "$pid" "$app" >"$own/app"; chmod +x "$own/app"
-  if trial player APP-3490 APP-34950 >"$own/said" 2>&1 && trial native APP-4790 >"$own/said" 2>&1; then echo "✔ $what"; else bad=1; grep '^✖\|Error' "$own/said" | sort -u; echo "✖ $what"; fi
+  if trial player APP-3490 APP-34950 >"$own/said" 2>&1 && trial native APP-4790 >"$own/said" 2>&1; then echo "✔ $what"; else bad=1; grep -E '^✖|Error' "$own/said" | sort -u | grep . || tail -20 "$own/said"; echo "✖ $what"; fi
   docker rm -f "$box" >/dev/null; box=
 done
 exit "$bad"

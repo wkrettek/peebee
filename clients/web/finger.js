@@ -24,6 +24,7 @@ export function finger(surface, scrolls, at, onBar) {
   })
   listen('pointermove', e => {
     if (e.pointerId !== down?.id) return
+    if (!scrolls()) { down = null; return }
     const x = e.clientX, y = e.clientY
     if (!down.going) {
       if (Math.hypot(x - down.x, y - down.y) < FAR) return
@@ -33,6 +34,7 @@ export function finger(surface, scrolls, at, onBar) {
     }
     e.stopPropagation()
     down.moves.push({ t: e.timeStamp, x, y })
+    while (down.moves.length > 2 && e.timeStamp - down.moves[1].t >= 100) down.moves.shift()
     wheel({ x, y }, down.x - x, down.y - y)
     Object.assign(down, { x, y })
   })

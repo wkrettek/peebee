@@ -12,7 +12,7 @@ function affected() {
   function add(...suites) { for (const suite of suites) selected[suite] = all[suite] }
   for (const file of files.split('\0').filter(Boolean)) {
     if (/\.md$|^(design|packaging|perf)\//.test(file)) continue
-    if (/^e2e\/(server\.test\.mjs|jellyfin-passed|layouts\.json)$/.test(file)) add('peebee')
+    if (/^e2e\/(server\.test\.mjs|jellyfin-passed|layouts\/[^/]+\.json)$/.test(file)) add('peebee')
     else if (/^e2e\/client\.test\.mjs$|^clients\/web\//.test(file)) add('clients')
     else if (file === 'e2e/player.test.mjs') add('player')
     else if (file === 'e2e/source.test.mjs') add('source')

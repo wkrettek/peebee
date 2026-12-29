@@ -30,12 +30,13 @@ export function rate() {
       const [, name] = /\/hls1\/main\/([^?]+)/.exec(url) ?? []
       if (!name) return url
       if (last.name !== name) {
-        const most = +/&VideoBitrate=(\d+)/.exec(url)?.[1] || ANY, before = now, chosen = Math.floor(next(most, have, performance.now()))
-        last = { name, url: `${chosen === most ? url : url.replace(/&VideoBitrate=\d+/, '') + `&VideoBitrate=${chosen}`}${before && before !== now ? '&Joined=1' : ''}` }
+        const most = +/[?&]VideoBitrate=(\d+)/.exec(url)?.[1] || ANY, before = now, chosen = Math.floor(next(most, have, performance.now()))
+        const replaced = /[?&]VideoBitrate=\d+/.test(url) ? url.replace(/([?&])VideoBitrate=\d+/, `$1VideoBitrate=${chosen}`) : `${url}&VideoBitrate=${chosen}`
+        last = { name, url: `${chosen === most ? url : replaced}${before && before !== now ? '&Joined=1' : ''}` }
       }
       return last.url
     },
     /// So many bytes came in so many milliseconds. Few of them say nothing about how fast the line is.
-    came(bytes, ms) { if (bytes >= 16384) { speeds.push(bytes * 8000 / Math.max(ms, 1)); if (speeds.length > 12) speeds.shift() } },
+    came(bytes, ms) { if (Number.isFinite(bytes) && Number.isFinite(ms) && bytes >= 16384) { speeds.push(bytes * 8000 / Math.max(ms, 1)); if (speeds.length > 12) speeds.shift() } },
   }
 }

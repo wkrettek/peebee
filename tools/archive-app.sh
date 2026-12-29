@@ -18,5 +18,6 @@ mkdir -p "$to/graphics-check/films"; cp clients/film/chip/check.sh "$to/graphics
 cp "$out/chip/"*.mp4 "$out/chip/"*.mkv "$out/chip/films.txt" "$to/graphics-check/films/"
 cp docs/desktop-app.md "$to/README.md"
 when="$(git log -1 --format=%ct)"
-tar -C "$out" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$when" -cf - "$name" | gzip -9n >"$out/$name.tar.gz"
+tar -C "$out" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$when" -I 'gzip -9n' -cf "$out/$name.tar.gz.part" "$name"
+mv "$out/$name.tar.gz.part" "$out/$name.tar.gz"
 (cd "$out" && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")
