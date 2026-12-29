@@ -2,11 +2,8 @@
 import AVFoundation
 import Network
 import UIKit
-import VideoToolbox
 
 final class Film: UIView {
-    /// `FILM` in app/player.blood.
-    static let slot: UInt32 = 2_000_000_000
     var hear: (Any) -> Void = { _ in }
 
     weak var system: SystemPlayer? { didSet { system?.controller?.player = player } }
@@ -44,30 +41,6 @@ final class Film: UIView {
     }
 
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError() }
-
-    /// What an iPhone decodes, as Jellyfin's DeviceProfile. HEVC and Dolby sound have been in every one since iOS 17.
-    static func abilities() -> [String: Any] {
-        let video = "h264,hevc" + (VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1) ? ",av1" : "")
-        let audio = "aac,ac3,eac3"
-        func stream(_ container: String, _ codecs: String) -> [String: String] {
-            ["Container": container, "Type": "Video", "Protocol": "hls", "Context": "Streaming",
-             "VideoCodec": codecs, "AudioCodec": audio, "MaxAudioChannels": "6"]
-        }
-        return [
-            "Name": "Peebee iOS",
-            "DirectPlayProfiles": [["Container": "mp4,m4v,mov", "Type": "Video", "VideoCodec": video, "AudioCodec": audio + ",mp3,flac,alac"]],
-            // Jellyfin uses the first profile for forced conversion. Keep H.264 as the fallback.
-            "TranscodingProfiles": [stream("ts", "h264"), stream("mp4", video)],
-            "CodecProfiles": [["Type": "Video", "Codec": "h264", "Conditions": [
-                ["Condition": "LessThanEqual", "Property": "VideoLevel", "Value": "52", "IsRequired": false],
-                ["Condition": "LessThanEqual", "Property": "VideoBitDepth", "Value": "8", "IsRequired": false],
-            ]], ["Type": "VideoAudio", "Conditions": [
-                ["Condition": "Equals", "Property": "IsSecondaryAudio", "Value": "false", "IsRequired": false],
-            ]]],
-            // Request text tracks separately so the player can position them.
-            "SubtitleProfiles": ["vtt", "ass", "ssa"].map { ["Format": $0, "Method": "External"] },
-        ]
-    }
 
     private static func item(_ asset: AVAsset) -> AVPlayerItem {
         let item = AVPlayerItem(asset: asset)

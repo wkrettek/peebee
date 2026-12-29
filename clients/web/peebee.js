@@ -136,10 +136,10 @@ const jobs = {
     for (const img of ahead) { img.onload = img.onerror = null; img.src = '' }
     ahead.clear()
   },
-  Picture({ url, whole }) {
+  Picture({ url, width, height, behind }) {
     const img = new Image(); img.alt = ''; img.decoding = 'async'
-    if (whole) ahead.add(img)
-    else img.className = 'poster'
+    if (!width) ahead.add(img)
+    else img.className = behind ? 'backdrop' : width === height ? 'avatar' : 'poster'
     img.onload = () => { ahead.delete(img); const id = ++lastPicture; pictures.set(id, img); framed(url, id) }
     img.onerror = () => { ahead.delete(img); framed(url, 0) }
     img.src = url
@@ -207,7 +207,7 @@ function hang(places) {
     if (slotId > mark && slotId < mark + 100 && !pictures.has(slotId)) playerMark(slotId)
     const picture = pictures.get(slotId)
     if (!picture || !visible) continue
-    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`, on = sheet(picture.src?.includes('/Images/Backdrop/') && !picture.src.includes('&wide') ? 'behind' : '', ...clip)
+    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`, on = sheet(picture.classList.contains('backdrop') ? 'behind' : '', ...clip)
     count.set(slotId, n + 1); left.delete(key)
     let p = hung.get(key)
     if (!p) { p = { img: picture.cloneNode(true) }; hung.set(key, p) }
@@ -389,7 +389,7 @@ try {
   // Where this tab was before a reload, or where the address leads.
   let to = history.state?.trail
   if (!to) { to = [location.hash.slice(2)].filter(Boolean); history.replaceState({ trail: [] }, '', page()) }
-  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, kept: read('peebee.kept'), loud: film.loud, quick: true, trail: to, overlays: true, listens: true, reports: true, windowed: !!document.fullscreenEnabled, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
+  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, kept: read('peebee.kept'), loud: film.loud, quick: true, trail: to, overlays: true, listens: true, reports: true, windowed: !!document.fullscreenEnabled, sharpness: devicePixelRatio, codecs: abilities() })
   started = true
   send(); settle()
   // The host doesn't pass these on. In the player two of them move the film, and in a list they move the

@@ -261,7 +261,7 @@ icon, so `native/peebee.desktop` names it: Wayland matches that file's name and 
 | File in `clients/ios/` | Owns |
 |---|---|
 | `frame.blood` | what Swift calls: events, typed text, and the app's jobs |
-| `host/Host.swift` | doing those jobs: requests, posters, and where the pictures go |
+| `host/Host.swift` | requests and image uploads to Blood’s Metal renderer |
 | `host/Film.swift` | the film, with `AVPlayer`, under the page |
 | `host/Keep.swift` | the saved sign-in, in the Keychain of this device only |
 | `host/shim.m` | hooks into Blood's own `BloodViewController`, which stays as it ships |

@@ -2,7 +2,7 @@
 import { rate } from './rate.js'
 const FILM = 2_000_000_000 // `FILM` in app/player.blood
 
-// What this browser can decode, as Jellyfin's DeviceProfile. It is asked, never guessed from its name.
+// What this browser can decode. It is asked, never guessed from its name.
 export function abilities() {
   const v = document.createElement('video'), sure = t => v.canPlayType(t) === 'probably'
   const video = { h264: 'avc1.640028', hevc: 'hvc1.1.6.L120.90', av1: 'av01.0.08M.08', vp9: 'vp09.00.40.08', vp8: 'vp8' }
@@ -23,23 +23,8 @@ export function abilities() {
   // What a stream can bring as it is in the file, in pieces of MP4. `hls.js` hands them to the browser this way.
   const source = self.ManagedMediaSource ?? self.MediaSource, takes = c => source?.isTypeSupported(`video/mp4; codecs="${c}"`)
   const newer = ['av1', 'hevc', 'vp9'].filter(c => takes(video[c])).join(), sounds = ['aac', 'ac3', 'eac3', 'flac', 'opus'].filter(c => takes(audio[c])).join()
-  const stream = { Type: 'Video', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }
-  return {
-    // `hls.js` shows each piece at the time that is written in it, wherever the playlist says that it begins.
-    Name: 'Peebee Web', GoesByPieceTimes: !!source && !v.webkitSetPresentationMode, DirectPlayProfiles: direct,
-    TranscodingProfiles: [...(newer ? [{ ...stream, Container: 'mp4', VideoCodec: newer, AudioCodec: sounds }] : []), { ...stream, Container: 'ts', VideoCodec: 'h264', AudioCodec: 'aac' }],
-    CodecProfiles: [
-      ...(hdr ? [] : [{ Type: 'Video', Conditions: [{ Condition: 'Equals', Property: 'VideoRangeType', Value: 'SDR', IsRequired: false }] }]),
-      // A browser plays a file's first sound and offers no other.
-      { Type: 'VideoAudio', Conditions: [{ Condition: 'Equals', Property: 'IsSecondaryAudio', Value: 'false', IsRequired: false }] },
-      { Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoLevel', Value: h264, IsRequired: false },
-        // Browsers show both halves of such a picture at once, so moving things have ragged edges.
-        { Condition: 'NotEquals', Property: 'IsInterlaced', Value: 'true', IsRequired: false }] },
-      ...(flat ? [{ Type: 'Video', Codec: flat, Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: '8', IsRequired: false }] }] : []),
-    ],
-    // Request text tracks separately so the player can position them.
-    SubtitleProfiles: ['vtt', 'ass', 'ssa'].map(Format => ({ Format, Method: 'External' })),
-  }
+  // hls.js shows each piece at its own time, wherever the playlist says it begins.
+  return { direct, hdr, h264, flat, newer, sounds, pieces: !!source && !v.webkitSetPresentationMode }
 }
 
 // `hear` gets the app's events. The jobs are the app's `Do`s of the same names.

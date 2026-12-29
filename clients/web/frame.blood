@@ -47,35 +47,15 @@ pub fn edit_surface(handle: u64, id: u64, time_ns: u64, basis: u64, command: u32
 
 /// Starts the app over with what the page knows, as JSON for [[peebee.app.Host]].
 @export("app_start")
-pub fn app_start(handle: u64, data: [u8]) -> bool {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let host = peebee.app.host_in(std.text.from_utf8_slice(data) ?? "") ?? return false
-    s.app = peebee.app.App.start(move host)
-    s.surface.win.invalidate()
-    true
-}
+pub fn app_start(handle: u64, data: [u8]) -> bool { std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.start_bytes(mut s.surface.win, data) }) ?? false }
 
 /// Tells the app that something happened, as JSON for [[peebee.app.Event]].
 @export("app_hear")
-pub fn app_hear(handle: u64, data: [u8]) -> bool {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let e = peebee.app.event_in(std.text.from_utf8_slice(data) ?? "") ?? return false
-    s.app.hear(move e)
-    s.surface.win.invalidate()
-    true
-}
+pub fn app_hear(handle: u64, data: [u8]) -> bool { std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.hear_bytes(mut s.surface.win, data) }) ?? false }
 
 /// Readies what the app wants done, as a JSON list, and gives its length. Empty lists give 0.
 @export("app_todo")
-pub fn app_todo(handle: u64) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let todo = s.app.take()
-    s.out = if todo.is_empty() { "" } else { std.json.encode<Vec<peebee.app.Do>>(todo) }
-    s.out.len().to_u32()
-}
+pub fn app_todo(handle: u64) -> u32 { std.hot.try_with_box_mut<State, u32>(handle, { mut s => peebee.app.todo_json(s.app.take(), mut s.out) }) ?? 0 }
 
 /// Readies what is on the screen, as a JSON list, and gives its length.
 @export("app_seen")
@@ -154,11 +134,8 @@ pub fn app_mark(handle: u64, number: u32) -> u32 {
 pub fn app_read(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    if out.len() < s.out.len() { return 0 }
-    let src = std.mem.take(mut s.out)
-    let bytes: [u8] = src
-    for i in 0..bytes.len() { out[i] = bytes[i] }
-    bytes.len().to_u32()
+    let len = out.len()
+    peebee.app.read_bytes(mut s.out, mut out[0u64..len])
 }
 
 // Reborrow `out` as `out[0u64..len]` so its scope ends before `defer` restores `s`

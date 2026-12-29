@@ -28,7 +28,7 @@ fn logo(a: App, mut v: ui.View<Msg>, key: str, size: f32) {
         v.canvas_static("sandwich", ui.Size { w: size, h: size }) { mut c => sandwich(mut c, size / 512.0) }
         v.decorative()
         // A browser draws none of this. The page hangs the icon itself in this place.
-        if a.host.overlays { v.surface("icon", ICON, .Fixed(size), .Fixed(size)) }
+        if a.host.web() { v.surface("icon", ICON, .Fixed(size), .Fixed(size)) }
     }
 }
 

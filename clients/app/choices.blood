@@ -147,7 +147,7 @@ fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
                 let w = if b == 0 { row.widths[i] + arrow } else { row.widths[i] }
                 let mark = if b == 0 { if open { CHEVRON_UP } else { CHEVRON_DOWN } } else { 0u32 }
                 action_face(mut v, key, labels[b], labels[b], if open { "open" } else { "" }, .Fixed(std.num.min(w, room)),
-                    if narrow { 44.0 } else { TALL }, if on { .Chosen } else { .Quiet }, move click, mark, a.host.overlays && !a.host.under)
+                    if narrow { 44.0 } else { TALL }, if on { .Chosen } else { .Quiet }, move click, mark, a.host.web())
             }
         }
     }
