@@ -1468,7 +1468,22 @@ scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
     // Somebody who presses on at once gets the last one.
     await chooseSubtitle(words); await chooseSubtitle('Off'); await drawn(false); await moves(); assert.equal(await app.find('In words'), undefined)
     // Whoever changes his mind while the server is away gets the last one too, and nothing that was asked for before it.
-    door.cut(); await chooseSubtitle(picture); await app.see('Try again', { role: 'button', ms: 15000 }); await chooseSubtitle(words); const n = door.log.length; door.mend(); await app.click('Try again', 'button').catch(() => {}); await app.see('In words', { ms: 10000 }); await drawn(false)
+    door.cut(); await chooseSubtitle(picture); await app.see('Try again', { role: 'button', ms: 15000 })
+    // The browser can report a network failure before the app hears about it. Wait for both fetches to reject.
+    if (CLIENT === 'web') await app.page.evaluate(() => {
+      const ask = window.fetch, pending = window.subtitleRequests = new Set(['/Subtitles/', '/PlaybackInfo'])
+      window.fetch = (...args) => {
+        const reply = ask(...args)
+        reply.catch(() => {
+          for (const path of pending) if (String(args[0]).includes(path)) pending.delete(path)
+          if (!pending.size) window.fetch = ask
+        })
+        return reply
+      }
+    })
+    await chooseSubtitle(words)
+    if (CLIENT === 'web') await app.page.waitForFunction(() => !window.subtitleRequests.size, null, { timeout: 15000 })
+    const n = door.log.length; door.mend(); await app.click('Try again', 'button').catch(() => {}); await app.see('In words', { ms: 10000 }); await drawn(false); await moves()
     assert.equal(door.log.slice(n).filter(l => /PlaybackInfo/.test(l)).length, CLIENT === 'native' ? 0 : 1, 'only a change of video needs another stream')
   } finally { await api.del('/Library/VirtualFolders?name=Discs'); rmSync(dir, { recursive: true, force: true }) }
 }, 90000)
