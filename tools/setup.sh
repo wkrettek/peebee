@@ -34,26 +34,7 @@ install_packages() {
     $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null
   fi
 }
-packages() {
-  missing='' repair=''
-  for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
-  [ -z "$missing" ] && return
-  if [ -n "${PEEBEE_CI:-}" ] && [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP/packages" ]; then
-    # The packages job already resolved dependencies. Keep apt for different runner images.
-    if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
-      # shellcheck disable=SC2086
-      $sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-unsafe-io -G --install \
-        "$RUNNER_TEMP"/packages/*.deb && dpkg -s $missing >/dev/null && return
-      # dpkg may have unpacked packages before a dependency failed.
-      repair="--fix-broken --no-remove"
-    fi
-    # APT otherwise prefers the runner's mirrors even for the same version of a local package.
-    : > "$RUNNER_TEMP/packages.list"
-    # shellcheck disable=SC2086
-    install_packages $repair --no-install-recommends -o "Dir::Etc::sourcelist=$RUNNER_TEMP/packages.list" \
-      -o Dir::Etc::sourceparts=- "$RUNNER_TEMP"/packages/*.deb $missing && return
-    echo "runner packages differ, fetching from Ubuntu"
-  fi
+update_packages() {
   echo "updating package lists"
   # A package server that takes the connection and says nothing would hold it up for half an hour.
   quick='-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=4'
@@ -66,12 +47,41 @@ packages() {
   fi
   # shellcheck disable=SC2086
   $sudo apt-get update -qq $quick
-  if [ "${PEEBEE_CI:-}" = packages ]; then
+}
+packages() {
+  missing='' repair=''
+  for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
+  [ -z "$missing" ] && return
+  if [ "${PEEBEE_CI:-}" = packages ] || [ "${PEEBEE_CI:-}:${FETCH_BUILD_DEBS:-}" = build:true ]; then
+    : "${RUNNER_TEMP:?}"
+    update_packages
+    # A failed cache restore may leave a partial archive.
+    rm -f "$RUNNER_TEMP"/packages/*.deb "$RUNNER_TEMP"/packages/partial/*
     mkdir -p "$RUNNER_TEMP/packages/partial"
     # shellcheck disable=SC2086
     $sudo apt-get install -y -qq $quick --download-only -o "Dir::Cache::archives=$RUNNER_TEMP/packages" $missing
-    return
+    [ "$PEEBEE_CI" = packages ] && return
   fi
+  if [ -n "${PEEBEE_CI:-}" ] && [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP/packages" ]; then
+    # APT already resolved dependencies. Keep it as a fallback for different runner images.
+    if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+      # shellcheck disable=SC2086
+      if $sudo env DEBIAN_FRONTEND=noninteractive dpkg --force-unsafe-io -G --install \
+        "$RUNNER_TEMP"/packages/*.deb && dpkg -s $missing >/dev/null; then
+        if [ "${FETCH_BUILD_DEBS:-}" = true ]; then echo 'cache_debs=true' >> "$GITHUB_OUTPUT"; fi
+        return
+      fi
+      # dpkg may have unpacked packages before a dependency failed.
+      repair="--fix-broken --no-remove"
+    fi
+    # APT otherwise prefers the runner's mirrors even for the same version of a local package.
+    : > "$RUNNER_TEMP/packages.list"
+    # shellcheck disable=SC2086
+    install_packages $repair --no-install-recommends -o "Dir::Etc::sourcelist=$RUNNER_TEMP/packages.list" \
+      -o Dir::Etc::sourceparts=- "$RUNNER_TEMP"/packages/*.deb $missing && return
+    echo "runner packages differ, fetching from Ubuntu"
+  fi
+  update_packages
   echo "installing$missing"
   # shellcheck disable=SC2086
   install_packages $repair $quick $missing

@@ -56,12 +56,21 @@ jobs:
         run: |
           digest=$(git ls-files -s -z -- . ':!e2e' ':!docs' | sha256sum | cut -d' ' -f1)
           echo "key=verified-$ImageVersion-$digest" >> "$GITHUB_OUTPUT"
+          echo "debs=build-debs-$ImageVersion-$(date -u +%G-%V)-${{ hashFiles('tools/setup.sh') }}" >> "$GITHUB_OUTPUT"
       - id: verified
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: build.tar.gz, key: "${{ steps.inputs.outputs.key }}" }
-      - if: steps.verified.outputs.cache-hit != 'true'
+      - id: debs
+        if: steps.verified.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "${{ runner.temp }}/packages/*.deb", key: "${{ steps.inputs.outputs.debs }}" }
+      - id: setup
+        if: steps.verified.outputs.cache-hit != 'true'
         run: tools/setup.sh clients
-        env: { PEEBEE_CI: build }
+        env: { PEEBEE_CI: build, FETCH_BUILD_DEBS: "${{ steps.debs.outputs.cache-hit != 'true' }}" }
+      - if: github.event_name == 'push' && steps.setup.outputs.cache_debs == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: "${{ runner.temp }}/packages/*.deb", key: "${{ steps.inputs.outputs.debs }}" }
       # What Blood compiled for main, so that only the change is compiled here. A pull request reads it and never writes it.
       - if: steps.verified.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -73,7 +82,7 @@ jobs:
           # Keep Blood's incremental objects across setup scheduling changes.
           restore-keys: |
             compiled-${{ hashFiles('tools/setup.sh', 'package.lock', 'clients/package.lock') }}-
-            compiled-dbc1cda3a88bfa5239f725ffb112651e734e92da75b07e3724a135f8a99a3aab-
+            compiled-305059027d45ec9dd47d6618b997ee08ff76d1e3a8dd5f215a33ff310e312283-
       # FFmpeg and dav1d for the Linux app's player, which take minutes to build and seldom change.
       - id: film
         if: steps.verified.outputs.cache-hit != 'true'
