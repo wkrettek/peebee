@@ -120,7 +120,7 @@ fn App.slide_row(mut a: App, row: Carousel, dx: f32, at: u64) {
     if row is .Season { first, last } {
         let start = std.num.clamp(a.panel.starts.get(first) ?? first, first, last)
         let to = if dx > 0.0 { std.num.min(last, start + steps) } else { std.num.max(first, start.saturating_sub(steps)) }
-        if to != start { a.season_page(first, to, last) }
+        let _ = a.panel.starts.insert(first, to)
         return
     }
     let count = a.going_on().len()
