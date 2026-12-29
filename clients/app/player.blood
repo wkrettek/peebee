@@ -151,6 +151,8 @@ pub struct Player {
     /// Whether the host has been given something to play.
     started: bool = false
     system_controls: bool = false
+    shown_track: Option<u64> = .None
+    video_aspect: f32 = 0.0
     /// It plays by what was known, and the server's answer is still on its way.
     early: bool = false
     /// It plays by the answer from its page, which may be too old.
@@ -177,6 +179,7 @@ pub struct Player {
     tracks: Vec<Track> = []
     /// Which of `tracks` is on.
     track: Option<u64> = .None
+    native_subtitle: bool = false
     /// The film's sounds, and the index of the one that is on, or -1. `wish` is one that the person picked.
     tongues: Vec<Tongue> = [], tongue: i64 = -1, wish: i64 = -1
     /// The picture subtitle that the server was asked to draw, -1 for none, or nothing if it chooses.
@@ -791,11 +794,11 @@ struct Report {
     @std.Json(rename: "CanSeek") seek: bool
     @std.Json(rename: "PlayMethod") how: str
     @std.Json(rename: "AudioStreamIndex") sound: Option<i64>
-    @std.Json(rename: "SubtitleStreamIndex") subtitle: i64
+    @std.Json(rename: "SubtitleStreamIndex") subtitle: Option<i64>
 }
 
 fn Player.report(p: Player) -> str {
-    let subtitle = if p.track is .Some(i) && i < p.tracks.len() { p.tracks[i].index } else { -1 }
+    let subtitle: Option<i64> = if p.native_subtitle { .None } else if p.track is .Some(i) && i < p.tracks.len() { .Some(p.tracks[i].index) } else { .Some(-1) }
     std.json.encode<Report>(Report {
         item: p.item.clone(), source: p.source.clone(), session: p.session.clone(), at: ticks(p.at)
         paused: !p.going, seek: true, how: if p.direct { "DirectPlay" } else { "Transcode" }, sound: if p.tongue >= 0 { .Some(p.tongue) } else { .None }, subtitle
@@ -1171,6 +1174,7 @@ fn App.apply_sound(mut a: App, index: i64) {
 }
 
 struct StreamChange {
+    native: bool = false
     which: Option<u64> = .None, picture: i64, audio: i64 = -1, quality: i64 = -1, direct: bool = false, session: str = "", repacked: bool = false
 }
 
@@ -1233,6 +1237,7 @@ fn App.staged(mut a: App, ok: bool, why: str = "playback failed") {
         a.player.awake = a.player.at + STAY
         let what = if c.audio >= 0 { "audio" } else if c.quality >= 0 { "quality" } else { "subtitles" }
         a.note = "Couldn't switch $what · $why"
+        if c.native { a.send_subtitles() }
         return
     }
     a.player.direct = c.direct
@@ -1247,11 +1252,16 @@ fn App.staged(mut a: App, ok: bool, why: str = "playback failed") {
     }
     if c.picture != a.picture() {
         a.player.drawn = .Some(c.picture)
-        a.apply_subtitle(c.which)
+        a.apply_subtitle(c.which, c.native)
     } else if c.audio >= 0 { a.tell_now(.Ignored) }
 }
 
-fn App.subtitle(mut a: App, which: Option<u64>) {
+fn App.send_subtitles(mut a: App) {
+    let selected = if a.player.track is .Some(i) { i.to_i64() } else { -1 }
+    a.todo.push(.Subtitles { names: a.player.subtitle_names(), selected, picture: a.picture() >= 0 })
+}
+
+fn App.subtitle(mut a: App, which: Option<u64>, native: bool = false) {
     a.player.choosing = .Nothing
     if !a.player.open || which is .Some(i) && i >= a.player.tracks.len() { return }
     let was = a.picture()
@@ -1259,12 +1269,14 @@ fn App.subtitle(mut a: App, which: Option<u64>) {
     if a.host.stages && a.player.started && !a.player.failed {
         let c = a.requested()
         c.which = which
+        c.native = native
         c.picture = picture
         a.switch_to(move c)
         if picture != was { return }
     }
-    if which == a.player.track { return }
-    a.apply_subtitle(which)
+    let save_off = !native && which.is_none() && a.system_player() && a.player.system_controls
+    if which == a.player.track && native == a.player.native_subtitle && !save_off { return }
+    a.apply_subtitle(which, native)
     if picture == was || a.player.failed { return }
     a.player.drawn = .Some(picture)
     a.player.started = false
@@ -1274,7 +1286,8 @@ fn App.subtitle(mut a: App, which: Option<u64>) {
     a.ask_stream()
 }
 
-fn App.apply_subtitle(mut a: App, which: Option<u64>) {
+fn App.apply_subtitle(mut a: App, which: Option<u64>, native: bool = false) {
+    a.player.native_subtitle = native
     a.player.track = which
     a.player.cues = []
     a.player.script = .None
@@ -1282,6 +1295,7 @@ fn App.apply_subtitle(mut a: App, which: Option<u64>) {
     a.player.line = ""
     a.player.alert = -1.0
     a.player.awake = a.player.at + STAY
+    if native { return a.fetch_cues() }
     let (language, name) = if a.player.track is .Some(i) && a.player.tracks.get_view(i) is .Some(t) { (likes_of(t), t.name.clone()) } else { ("off", "") }
     let chosen = a.show_tracks(a.player.item)
     if chosen.show.is_empty() { a.likes.subtitles = language } else { a.keep_show(ShowTracks { subtitles: language, subtitles_name: name, ..chosen }) }
@@ -1541,7 +1555,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             let bottom = std.num.max(a.safe.bottom, edge + (a.controls_height(v.width()) + gap - edge) * opacity)
             let space = v.height() - top - bottom
             v.col("captions", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: side, right: side, top, bottom } }) { mut v =>
-                floating_captions(a, space, mut v)
+                floating_captions(a, top, space, mut v)
             }
         }
     }
@@ -1616,7 +1630,7 @@ pub struct SubtitleImage { pub ready: bool = false, pub id: u32 = 0, pub rect: u
 fn Player.caption_opacity(p: Player) -> f32 { if p.overlay.ready { 0.001 } else { 1.0 } }
 
 /// Wrap enlarged text first. Leave the controls clear when the screen is short.
-fn floating_captions(a: App, space: f32, mut v: ui.View<Msg>) {
+fn floating_captions(a: App, top: f32, space: f32, mut v: ui.View<Msg>) {
     let p = a.player
     let room = a.player_room(v.width()) - 20.0
     let lines = p.line.split("\n")
@@ -1637,7 +1651,11 @@ fn floating_captions(a: App, space: f32, mut v: ui.View<Msg>) {
     }
     size = std.num.min(size, std.num.max(1.0, (space / rows.len().to_f32() - 8.0).floor() / 1.25))
     caption_rows(a, mut v, rows, 0, upper, true, size)
-    v.space()
+    if p.video_aspect > 0.0 && v.height() > v.width() && upper == 0 {
+        let below = (v.height() + v.width() / p.video_aspect) * 0.5 + 8.0 - top
+        let room = space - rows.len().to_f32() * ((size * 1.25).ceil() + 8.0)
+        v.spacer("below-picture", .Fill, .Fixed(std.num.max(0.0, std.num.min(below, room))))
+    } else { v.space() }
     caption_rows(a, mut v, rows, upper, rows.len(), false, size)
 }
 

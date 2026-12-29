@@ -92,6 +92,7 @@ pub enum Do {
     FullScreen { on: bool }
     NativePlayer
     Caption { line: str }
+    Subtitles { names: Vec<str>, selected: i64, picture: bool }
     /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
     /// Crop to this shape and size at most. A preview sheet has zero bounds and stays whole.
     Picture { url: str, width: u64, height: u64, behind: bool = false }
@@ -143,6 +144,7 @@ pub enum Event {
     /// A finger came down in the player. Send it before what the finger does.
     Touched
     SafeArea { side: f32, top: f32, bottom: f32 }
+    VideoAspect { ratio: f32 }
     /// The window fills the screen now, or no longer does, whoever did that.
     FullScreen { on: bool }
     /// The window is closing. Do what [[App.take]] then gives before it does.
@@ -151,6 +153,8 @@ pub enum Event {
     Follow { trail: Vec<str> }
     /// Someone used a media key, the lock screen or a headset.
     Remote { press: Remote }
+    SelectSubtitle { index: i64 }
+    NativeSubtitle
     /// `id` is the host's number for the picture, or 0 if there is none to be had.
     Picture { url: str, id: u32 }
     /// Whether the text reached the clipboard.
@@ -618,6 +622,13 @@ pub fn App.start(move host: Host) -> App {
 pub fn App.take(mut a: App) -> Vec<Do> {
     a.doze()
     a.tune()
+    if a.system_player() && a.player.system_controls {
+        let which = a.player.track
+        if a.player.shown_track != which || a.todo.any({ d => d is .NativePlayer }) {
+            a.player.shown_track = which
+            a.send_subtitles()
+        }
+    }
     std.mem.take(mut a.todo)
 }
 
@@ -661,6 +672,7 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.player.awake = a.player.at + STAY
             a.lay_following()
         }
+        .VideoAspect { ratio } => a.player.video_aspect = ratio
         .SafeArea { side, top, bottom } => a.safe = ui.Insets { left: side, right: side, top, bottom }
         .Touched => {
             a.player.touch = true
@@ -676,6 +688,10 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Copied { id, ok } => a.copied(id, ok)
         .Gathered { id, name, system, screen, driver } => a.gathered(move id, move name, move system, move screen, move driver)
         .Remote { press } => a.remote(press)
+        .NativeSubtitle => if a.system_player() && a.player.system_controls { a.subtitle(.None, true) }
+        .SelectSubtitle { index } => if a.system_player() && a.player.system_controls && index >= -1 {
+            a.subtitle(if index == -1 { .None } else { .Some(index.to_u64()) })
+        }
         .Follow { trail } => a.follow_trail(trail)
     }
     a.tidy_ready()

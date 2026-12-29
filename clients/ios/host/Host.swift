@@ -31,6 +31,10 @@ final class Host {
             // A touch brings the player's controls back.
             if kind == UInt32(PEEBEE_TOUCHED), !Host.shared.film.isHidden { Host.shared.hear("Touched") }
         }
+        system.selectSubtitle = { [weak self] index in
+            if let index { self?.hear(["SelectSubtitle": ["index": index]]) }
+            else { self?.hear("NativeSubtitle") }
+        }
         film.hear = { [weak self] event in
             if let media = (event as? [String: Any])?["Media"] as? [String: Any],
                media["now"] as? String == "Ended" {
@@ -179,6 +183,9 @@ final class Host {
             film.play(url, at: at, going: !background && (d["going"] as? Bool ?? true))
         case "NativePlayer":
             if let page, UIApplication.shared.applicationState != .background { system.show(from: page, film: film) }
+        case "Subtitles":
+            system.subtitles(d["names"] as? [String] ?? [], selected: d["selected"] as? Int ?? -1,
+                             picture: d["picture"] as? Bool ?? false)
         case "Caption": system.caption(d["line"] as? String ?? "")
         case "FullScreen": page?.setFullScreen(d["on"] as? Bool ?? false)
         case "Speed": film.setSpeed(d["rate"] as? Float ?? 1)
@@ -269,6 +276,7 @@ final class Host {
 
     private func showFilm(_ showing: Bool) {
         if film.isHidden == showing {
+            page?.setPlaying(showing)
             film.isHidden = !showing
             NSLayoutConstraint.deactivate(showing ? embedded : edgeToEdge)
             NSLayoutConstraint.activate(showing ? edgeToEdge : embedded)

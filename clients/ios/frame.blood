@@ -97,7 +97,7 @@ pub fn todo(handle: u64) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let all = s.app.take()
-    if s.caption != s.app.player.line {
+    if s.caption != s.app.player.line || all.any({ d => d is .NativePlayer }) {
         s.caption = s.app.player.line.clone()
         all.push(.Caption { line: s.caption.clone() })
     }

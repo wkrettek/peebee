@@ -26,8 +26,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 final class PlayerViewController: BloodViewController {
     private var fullScreen = false
     private var restorePortrait = false
+    private var playing = false
 
-    override var prefersStatusBarHidden: Bool { fullScreen }
+    override var prefersStatusBarHidden: Bool { fullScreen || playing }
     override var prefersHomeIndicatorAutoHidden: Bool { fullScreen }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         fullScreen && traitCollection.userInterfaceIdiom == .phone ? .landscape : super.supportedInterfaceOrientations
@@ -53,6 +54,11 @@ final class PlayerViewController: BloodViewController {
         Host.shared.safeArea(view.safeAreaInsets)
     }
 
+    func setPlaying(_ on: Bool) {
+        playing = on
+        setNeedsStatusBarAppearanceUpdate()
+    }
+
     func setFullScreen(_ on: Bool) {
         guard fullScreen != on, let scene = view.window?.windowScene else { return }
         if on { restorePortrait = scene.effectiveGeometry.interfaceOrientation.isPortrait }
@@ -71,7 +77,8 @@ final class PlayerViewController: BloodViewController {
 final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
     private(set) var controller: AVPlayerViewController?
     private(set) var inPicture = false
-    private let subtitle = UILabel()
+    private let subtitle = SubtitleOverlay()
+    var selectSubtitle: (Int?) -> Void = { _ in }
     private var prepared: AVPlayerViewController?
     private weak var presenter: UIViewController?
 
@@ -96,37 +103,24 @@ final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
         vc.allowsPictureInPicturePlayback = true
         vc.canStartPictureInPictureAutomaticallyFromInline = true
         vc.view.accessibilityIdentifier = "PeebeeSystemPlayer"
-        if let overlay = vc.contentOverlayView {
-            subtitle.translatesAutoresizingMaskIntoConstraints = false
-            subtitle.numberOfLines = 0
-            subtitle.textAlignment = .center
-            subtitle.font = .systemFont(ofSize: 20, weight: .semibold)
-            subtitle.textColor = .white
-            subtitle.backgroundColor = UIColor.black.withAlphaComponent(0.68)
-            subtitle.layer.cornerRadius = 4
-            subtitle.clipsToBounds = true
-            overlay.addSubview(subtitle)
-            let guide = overlay.safeAreaLayoutGuide
-            NSLayoutConstraint.activate([
-                subtitle.centerXAnchor.constraint(equalTo: guide.centerXAnchor),
-                subtitle.widthAnchor.constraint(lessThanOrEqualTo: guide.widthAnchor, constant: -32),
-                subtitle.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -54)
-            ])
-        }
         presenter = page
         controller = vc
         film.system = self
+        subtitle.attach(to: vc, select: selectSubtitle)
         page.present(vc, animated: false)
     }
 
-    func caption(_ line: String) { subtitle.text = line }
+    func caption(_ line: String) { subtitle.caption(line) }
+    func subtitles(_ names: [String], selected: Int, picture: Bool = false) {
+        subtitle.tracks(names, selected: selected, picture: picture)
+    }
 
     func close() {
         guard let vc = controller else { return }
         controller = nil
         inPicture = false
         vc.delegate = nil
-        subtitle.removeFromSuperview()
+        subtitle.detach()
         vc.player = nil
         if vc.presentingViewController != nil && !vc.isBeingDismissed { vc.dismiss(animated: false) }
     }
