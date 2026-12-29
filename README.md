@@ -4,16 +4,17 @@
 
 A media server and clients in [Blood](https://github.com/anomalyco/blood) that speak Jellyfin's API.
 
-**Status:** young, and ready to be tried. New builds are under [Releases](https://github.com/wkrettek/peebee/releases). The server plays films, shows and music, converts them
+**Status:** young, and ready to be tried. The server plays films, shows and music, converts them
 for devices that need it, and takes over from Jellyfin. It has a web client and a desktop app for Linux and [Apple Silicon Macs](docs/desktop-app.md#apple-silicon-macs). The desktop app works with a
 Jellyfin server too.
 [SPEC.md](SPEC.md) says what it must do, and `e2e/` checks it. Not affiliated with the Jellyfin project.
 
-## Untagged builds
+## Downloads
 
-Each push to main builds the desktop app and server for both platforms. Download `linux-x86-64` or
-`macos-arm64` from a successful **release** workflow run. Each contains two archives and their SHA-256 checksums.
-The **ci** workflow's `build` artifact is for tests. Nightlies and tags use the release archives from the same commit.
+- [Nightly releases](https://github.com/wkrettek/peebee/releases?q=nightly) — Open **Assets** under the latest nightly and download the archive for your platform.
+- [Latest build artifacts](https://github.com/wkrettek/peebee/actions/workflows/release.yml?query=is%3Asuccess) — Sign in to GitHub and open the newest run with **Artifacts**. Choose `linux-x86-64` or `macos-arm64` (Apple Silicon).
+
+Use `peebee-app-<version>` for the desktop app and `peebee-<version>` for the server and web client.
 
 ## Try the server locally
 
