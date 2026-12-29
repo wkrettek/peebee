@@ -50,13 +50,15 @@ const leave = async () => {
   const page = ms => until('Play on the film page', async () => await app.find('Add to a list', 'button') && await app.find('Play', 'button'), ms)
   // The first press may only leave the full screen. A second one too early would leave the film's page as well.
   await app.key('Escape'); await page(1500).catch(() => app.key('Escape')); await page(10000)
-  await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+  await app.click('Back', 'button'); await app.gone('Add to a list'); await app.see('Films', { role: 'heading' })
 }
 /// Opens a film, does something in it, and goes back to the list.
 let began = 0
 const watching = async (name, what) => {
   // What the eye says is read late while a key is pressed, so what it saw of the film before may still come.
-  await app.click(named(name), 'button'); await app.see('Play', { role: 'button' }); await eye.still(150); eye.seen.length = 0; began = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
+  await app.click(named(name), 'button')
+  await Promise.all([app.see(named(name), { role: 'heading' }), waitForPlay(10000), eye.still(150)])
+  eye.seen.length = 0; began = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   try { await what(truth(name)) } finally { await leave() }
 }
 /// Stops at the film's very start.
@@ -87,13 +89,13 @@ for (const name of FILMS) {
   }))
 }
 
-const waitForPlay = async () => {
+const waitForPlay = async (ms = 5000) => {
   let previous
   await until('Play to settle inside the window', async () => {
     const play = await app.find('Play', 'button'), settled = play && play.y === previous && play.y >= 0 && play.y + play.h <= SIZE.height
     previous = play?.y
     return settled
-  }, 5000)
+  }, ms)
 }
 
 test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
@@ -426,7 +428,8 @@ test('APP-34956 a song plays, stands still, jumps and ends', { timeout: 40000 },
 })
 
 test('APP-3518 a film that the server converts', { timeout: 90000 }, async () => {
-  await app.click('Other', 'button'); eye.seen.length = 0; await room.listen(); const tried = door.log.length; await app.click('Resume from 3:23', 'button')
+  await eye.still(150); eye.seen.length = 0
+  await app.click('Other', 'button'); await room.listen(); const tried = door.log.length; await app.click('Resume from 3:23', 'button')
   // The numbers and the spoken seconds begin anew every 20 s. A keyframe may show first, and an encoder can make a number unreadable.
   const all = [], shown = () => eye.seen.filter(s => s.top >= 0), here = async (what, to) => {
     const n = Math.round(to % 20 * 24), right = s => s.t >= at + 100 && Math.abs(s.top - n) < 6; await until(what, () => shown().some(right), 15000); await until('it plays on', () => shown().length > shown().findIndex(right) + 36, 5000)
