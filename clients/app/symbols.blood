@@ -185,8 +185,11 @@ fn player_hint(a: App, sign: Sign, mut v: ui.View<Msg>) {
     v.col("hint", ui.Box { align, h: .Fixed(0.0), justify: if top { .Start } else { .End } }) { mut v =>
         if top { v.spacer("above", .Fill, .Fixed(HIT + 6.0)) }
         v.col("tip", ui.Box { w: .Fixed(wide), align: .Center, style }) { mut v =>
-            say(mut v, "name", hint, ui.Style { font, color: .Some(paint(0xffffff)) })
-            v.decorative()
+            let lines = wrap(mut v, hint, font, wide - 18.0, 2)
+            for i in 0..lines.len() {
+                say(mut v, "line$i", lines[i], ui.Style { font, color: .Some(paint(0xffffff)) })
+                v.decorative()
+            }
         }
         if !top { v.spacer("below", .Fill, .Fixed(if below { 94.0 } else { 44.0 })) }
     }

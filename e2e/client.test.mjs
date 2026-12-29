@@ -1276,6 +1276,8 @@ scenario('APP-1110 the next episode starts by itself', async () => {
   // The last one of a season, and then the last one of all.
   await app.click('Full screen', 'button'); await until('a full screen', () => app.full(), 5000)
   await app.see('Play now', { role: 'button', ms: 25000 }); await app.see('Pause', { role: 'button' })
+  await app.key('tab')
+  await until('Tab goes straight from full screen to Play now', async () => (await focused())?.name === 'Play now', 3000)
   await app.click('Play now', 'button')
   await until('the next one', () => playing(three), 25000); assert.equal(await seen(two), true); assert.equal(await app.full(), true); await moves()
   await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(one.Name, { role: 'heading' }); await until('the server to know', () => seen(three), 5000); assert.equal(await app.full(), false)
@@ -2229,7 +2231,12 @@ scenario('APP-1229 faster and slower', async () => {
     await sleep(3000)
     return (await app.position() - from) / ((performance.now() - t) / 1000)
   }
-  await home(); await play('Long Drift'); await moves(); await is('1×'); await app.click('Speed', 'button'); await app.click('1.25×', 'button'); await is('1.25×'); for (const k of [']', '>', ']']) await app.key(k)
+  await home(); await play('Long Drift'); await moves(); await is('1×'); await app.click('Speed', 'button')
+  await until('focus on the current speed', async () => (await focused())?.name === '1× Normal', 3000)
+  for (let i = 0; i < 4; i++) await app.key('down')
+  await until('focus on the last speed', async () => (await focused())?.name === '2×', 3000)
+  await app.resize(480, 500); await app.key('enter'); await is('2×')
+  await app.resize(1280, 720); await app.click('Speed', 'button'); await app.click('1.25×', 'button'); await is('1.25×'); for (const k of [']', '>', ']']) await app.key(k)
   await is('2×'); await app.key(']'); await is('2×'); near(await pace(), 2, 0.4, 'twice as fast is')
   await app.key('right'); await moves(); await is('2×')
   if (CLIENT === 'web') assert.deepEqual(await app.page.evaluate(() => { const v = document.querySelector('video'); return [v.playbackRate, v.preservesPitch] }), [2, true])

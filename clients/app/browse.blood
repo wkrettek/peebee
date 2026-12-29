@@ -246,12 +246,13 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     if a.scroll_to.is_some() { return false }
     let over = area.y - it.y
     let under = it.y + it.h - area.y - area.h
+    let ahead = if list == a.player.menu_id() { std.num.min(it.h + 4.0, std.num.max(area.h - it.h - 2.0, 0.0)) } else { PEEK }
     // The way that the person is going comes first, if both don't fit.
-    let spare = std.num.min(std.num.max((area.h - it.h) / 2.0, 0.0), PEEK)
+    let spare = std.num.min(std.num.max((area.h - it.h) / 2.0, 0.0), ahead)
     let by = if y < was {
-        if over + PEEK > 0.0 { -(over + PEEK) } else if under + spare > 0.0 { under + spare } else { 0.0 }
+        if over + ahead > 0.0 { -(over + ahead) } else if under + spare > 0.0 { under + spare } else { 0.0 }
     } else {
-        if under + PEEK > 0.0 { under + PEEK } else if over + spare > 0.0 { -(over + spare) } else { 0.0 }
+        if under + ahead > 0.0 { under + ahead } else if over + spare > 0.0 { -(over + spare) } else { 0.0 }
     }
     scroll(mut scene, list, by)
 }
