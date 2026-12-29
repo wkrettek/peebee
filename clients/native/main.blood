@@ -357,7 +357,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Resume => film.resume()
                 .Peek { at, loose } => film.peek(at, loose)
                 .Unpeek => film.unpeek()
-                .Ready { url, at, sound, keep: stays, hls } => {
+                .Ready { url, at, sound, keep: stays, hls, .. } => {
                     let way = if hls && app.ours { straight(url) } else { loads.path(url) }
                     if film.on && !film.hidden {
                         other.decode(film.tries)

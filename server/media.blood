@@ -525,7 +525,7 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
         }
         .Master { plan, copied, encoded } => {
             let i = m.stream(move plan)
-            if move waiter is .Some(w) { m.reply(move w, .Reply(http.Response.text(200, if m.streams[i].mp4() { copied } else { encoded }).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store"))) }
+            if move waiter is .Some(w) { m.reply(move w, .Reply(http.Response.text(200, if m.streams[i].copy { copied } else { encoded }).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store"))) }
         }
         .Head(plan) => {
             let i = m.stream(move plan)

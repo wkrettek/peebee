@@ -1,16 +1,55 @@
 // Runs the iPhone tests in a simulator against our server. On a Mac, after clients/build.sh ios:
 //   node e2e/ios.mjs SIMULATOR_ID [RESULT_FOLDER]
-import { spawnSync } from 'node:child_process'
-import { rmSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PASS, USER, readyServer } from './lib.mjs'
+import { openDoor } from './door.mjs'
+import { MEDIA, PASS, USER, readyServer, until } from './lib.mjs'
 const [phone, out = '/tmp/peebee-ios'] = process.argv.slice(2), ios = join(dirname(fileURLToPath(import.meta.url)), '../clients/ios')
-const { server } = await readyServer()
+const { server, admin } = await readyServer(), door = await openDoor(server.url)
+const green = await admin.movie('A Green Sea')
+const clip = readFileSync(join(MEDIA, 'movies/A Green Sea (2005)/A Green Sea (2005).mp4'))
+let partial = false
+const hold = createServer(async (request, response) => {
+  if (request.url === '/pending') {
+    try { await until('an unfinished range', () => partial, 5000); response.end('partial') }
+    catch { response.writeHead(500).end() }
+    return
+  }
+  if (request.url !== '/') {
+    const size = clip.length
+    if (request.headers.range !== `bytes=0-${size - 1}`) return response.writeHead(416).end()
+    const from = request.url === '/wrong' ? 1 : 0
+    response.writeHead(206, { 'Content-Range': `bytes ${from}-${size - 1}/${size}`, 'Content-Length': size })
+    response.write(clip.subarray(0, 100), () => {
+      if (request.url === '/cut') response.destroy()
+      else if (request.url === '/hold') partial = true
+      else response.end(clip.subarray(100))
+    })
+    return
+  }
+  // Leave metadata and authorization available while withholding the film after relaunch.
+  try {
+    await until('the direct file to be buffered', () => door.log.some(l => l.path.includes(green.Id) && l.ended === 'whole' && l.given > 0), 10000)
+    door.always({ late: Infinity })
+    response.end('held')
+  } catch { response.writeHead(500).end() }
+})
+hold.listen(0, '127.0.0.1')
+await once(hold, 'listening')
 rmSync(`${out}.xcresult`, { recursive: true, force: true })
 // Signed for this Mac only: without any signature, iOS keeps the Keychain from the app.
 // What starts with TEST_RUNNER_ reaches the test without it.
-const r = spawnSync('xcodebuild', ['test', '-project', 'Peebee.xcodeproj', '-scheme', 'Peebee', '-destination', `id=${phone}`, '-derivedDataPath', 'build', '-resultBundlePath', `${out}.xcresult`, 'CODE_SIGN_IDENTITY=-'],
-  { cwd: ios, stdio: 'inherit', env: { ...process.env, TEST_RUNNER_PEEBEE_SERVER: server.url, TEST_RUNNER_PEEBEE_USER: USER, TEST_RUNNER_PEEBEE_PASS: PASS } })
-await server.close()
-process.exit(r.status ?? 1)
+try {
+  const r = spawn('xcodebuild', ['test', '-project', 'Peebee.xcodeproj', '-scheme', 'Peebee', '-destination', `id=${phone}`, '-derivedDataPath', 'build', '-resultBundlePath', `${out}.xcresult`, 'CODE_SIGN_IDENTITY=-'],
+    { cwd: ios, stdio: 'inherit', env: { ...process.env, TEST_RUNNER_PEEBEE_SERVER: door.url, TEST_RUNNER_PEEBEE_SIZE: String(clip.length), TEST_RUNNER_PEEBEE_HOLD: `http://127.0.0.1:${hold.address().port}`, TEST_RUNNER_PEEBEE_USER: USER, TEST_RUNNER_PEEBEE_PASS: PASS } })
+  const [status] = await once(r, 'exit')
+  process.exitCode = status ?? 1
+} finally {
+  hold.close()
+  await door.close()
+  await server.close()
+}

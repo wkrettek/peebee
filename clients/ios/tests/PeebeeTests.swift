@@ -207,5 +207,36 @@ final class PeebeeTests: XCTestCase {
         app.launch()
         see("Movies", 20)
         picture("6 started again")
+
+        // APP-4730: reload a direct file from disk after losing the media connection.
+        tap("Movies")
+        tap("A Green Sea")
+        see("Play")
+        let hold = try XCTUnwrap(URL(string: try XCTUnwrap(env["PEEBEE_HOLD"])))
+        let held = expectation(description: "server holds media requests")
+        URLSession.shared.dataTask(with: hold) { data, _, _ in
+            XCTAssertEqual(data, Data("held".utf8))
+            held.fulfill()
+        }.resume()
+        wait(for: [held], timeout: 12)
+        app.terminate()
+        app.launch()
+        tap("Movies")
+        tap("A Green Sea")
+        tap("Play")
+        XCTAssertTrue(system.waitForExistence(timeout: 10))
+        close.tap()
+        see("Pause", 5)
+        let cached = XCUIScreen.main.screenshot()
+        picture("7 cached", cached)
+        let screen = try XCTUnwrap(cached.image.cgImage)
+        let center = try XCTUnwrap(screen.cropping(to: CGRect(x: screen.width / 2, y: screen.height / 2, width: 1, height: 1)))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        try pixel.withUnsafeMutableBytes { bytes in
+            let c = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.draw(center, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        XCTAssertTrue(pixel[1] > 80 && pixel[0] < 50 && pixel[2] < 50, "Expected green video, got \(pixel)")
     }
 }

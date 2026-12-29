@@ -63,10 +63,24 @@ final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
     private(set) var controller: AVPlayerViewController?
     private(set) var inPicture = false
     private let subtitle = UILabel()
+    private var prepared: AVPlayerViewController?
+
+    func prepare(_ player: AVPlayer) {
+        guard controller == nil && prepared == nil else { return }
+        let vc = AVPlayerViewController()
+        vc.updatesNowPlayingInfoCenter = false
+        vc.allowsPictureInPicturePlayback = false
+        vc.player = player
+        prepared = vc
+    }
+
+    func unprepare() { prepared = nil }
 
     func show(from page: UIViewController, film: Film) {
         guard controller == nil, page.presentedViewController == nil, page.view.window != nil else { return }
-        let vc = AVPlayerViewController()
+        let vc = prepared ?? AVPlayerViewController()
+        prepared = nil
+        vc.updatesNowPlayingInfoCenter = true
         vc.modalPresentationStyle = .fullScreen
         vc.delegate = self
         vc.allowsPictureInPicturePlayback = true
