@@ -32,7 +32,7 @@ enum Hunt {
     /// To offer what is there, because nothing is where it should be.
     Offer
     /// To find the server that was saved.
-    Moved
+    Moved { retry: bool }
 }
 
 /// An address in its parts. What wasn't typed is empty.
@@ -191,11 +191,11 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
         return
     }
     if round != a.round || !a.hunting { return }
-    if a.hunt is .Moved && address == a.me.server && got is .Some(f) {
+    if a.hunt is .Moved { retry } && address == a.me.server && got is .Some(f) {
         if a.servers.matches(a.me, f) {
             a.stop_hunting()
             a.inspected(address, status, body)
-            return a.trust()
+            return a.trust(retry)
         }
         a.stranger = true
     }
@@ -209,7 +209,7 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
             if a.found.is_empty() { a.nobody_there() } else { a.note = "Choose a server" }
         }
         .Offer => a.nobody_there()
-        .Moved => {
+        .Moved { retry } => {
             // Wherever it is, it has to be the same one.
             let same = a.found.find_index({ f => a.servers.matches(a.me, f) })
             if same is .Some(n) {
@@ -224,7 +224,7 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
                 a.server.set(a.me.server)
                 a.picked = a.me.server.clone()
                 a.remember()
-                a.trust()
+                a.trust(retry)
             } else {
                 a.note = if a.stranger { "Server identity changed" } else { "Can't reach the server" }
                 if !a.player.started && a.held.any({ w => w.want is .Stream }) {
@@ -277,7 +277,7 @@ fn App.check(mut a: App) {
     a.knock(.Check, a.me.server, PATIENT)
 }
 
-fn App.checked(mut a: App, status: u64, body: str) {
+fn App.checked(mut a: App, status: u64, body: str, retry: bool = false) {
     // A pending recovery reply could otherwise verify a different address after a move.
     a.waiting.retain { w => !(w.want is .Back) }
     let got = server_in(a.me.server, status, body)
@@ -285,15 +285,15 @@ fn App.checked(mut a: App, status: u64, body: str) {
     if got is .Some(f) {
         if a.servers.matches(a.me, f) {
             a.inspected(a.me.server.clone(), status, body)
-            return a.trust()
+            return a.trust(retry)
         }
         a.stranger = true
     }
     // A lost connection says nothing about whether the server moved.
-    a.hunt_for(.Moved, a.me.server, if status == 0 { "" } else { a.me.server })
+    a.hunt_for(.Moved { retry }, a.me.server, if status == 0 { "" } else { a.me.server })
 }
 
-fn App.trust(mut a: App) {
+fn App.trust(mut a: App, retry: bool) {
     a.known = true
     a.stranger = false
     let held = std.mem.take(mut a.held)
@@ -301,7 +301,8 @@ fn App.trust(mut a: App) {
     a.failed.retain { w => !(w.want is .SignIn) && !held.any({ h => h.id == w.id }) }
     if a.failed.is_empty() { a.note = "" }
     for w in held { a.post(a.renewed(w.clone())) }
-    if a.away { a.retry_reads() }
+    // An ordinary identity check only releases held requests. Failed reads wait for the timer.
+    if retry && a.away { a.retry_reads() }
 }
 
 // PlaybackInfo uses POST to read the available streams.
@@ -339,7 +340,7 @@ fn App.came_back(mut a: App, status: u64, body: str) {
     if !a.misses() || a.expects(.Check) { return }
     if a.asks_server() && !a.me.id.is_empty() {
         a.known = false
-        return a.checked(status, body)
+        return a.checked(status, body, true)
     }
     if server_in(a.me.server, status, body).is_some() { a.retry_reads() }
 }
@@ -349,7 +350,7 @@ fn App.retry_reads(mut a: App) {
     let missing = std.mem.take(mut a.failed)
     a.note = ""
     for w in missing {
-        if w.read_only() { a.send(a.renewed(Waiting { again: false, ..w.clone() })) } else {
+        if w.read_only() { a.send(a.renewed(w.clone())) } else {
             a.failed.push(w.clone())
             a.note = "Can't reach the server"
         }

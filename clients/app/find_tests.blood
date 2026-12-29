@@ -212,6 +212,29 @@ test "two presses while it makes sure of the server are still one change at a ti
     assert sent_by(mut a).filter({ q => q.1.contains("/UserPlayedItems/") }).len() == 1
 }
 
+test "APP-2860 staggered read failures wait for the next recovery timer" {
+    let a = lone(SAVED)
+    let server: Vec<(str, str, str)> = [("http://nas:8096", "aa", "den")]
+    answer(mut a, server)
+    let reads = sent_by(mut a)
+    a.hear(.Reply { id: reads[0].0, status: 0, body: "" })
+    answer(mut a, server)
+    let first = sent_by(mut a)[0]
+    a.hear(.Reply { id: first.0, status: 0, body: "" })
+    a.hear(.Reply { id: reads[1].0, status: 0, body: "" })
+    answer(mut a, server)
+    let second = sent_by(mut a)
+    assert second.len() == 1 && second[0].1 == reads[1].1
+    a.hear(.Reply { id: second[0].0, status: 0, body: "" })
+    assert sent_by(mut a).is_empty() && a.dozing
+    a.hear(.Awake { id: WAKE_BACK })
+    answer(mut a, server)
+    let retried = sent_by(mut a)
+    assert retried.len() == 2
+    for q in retried { a.hear(.Reply { id: q.0, status: 0, body: "" }) }
+    assert sent_by(mut a).is_empty() && a.dozing
+}
+
 // Only what was read is asked for again. A film marked twice does no harm, but a second person or library would.
 test "a change that got no answer isn't sent again by itself" {
     let a = signed_in()
