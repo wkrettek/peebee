@@ -886,6 +886,13 @@ scenario('APP-1113 sorting a library', async () => {
   // It stays, here and after closing.
   await app.click('Back', 'button'); await library('Movies'); await order('again', [green, long, red, blue, deep]); app = await person.reopen(); await app.see('Movies', { role: 'button' }); if (!await app.find('Sort: Release date', 'button')) await library('Movies'); await order('after closing', [green, long, red, blue, deep])
   await app.click('Sort: Release date', 'button'); await app.click('Name', 'button'); await order('by name again', FILMS)
+  const random = () => door.log.filter(l => l.includes('sortBy=Random')).length, before = random()
+  await app.click('Random', 'button'); await until('one random order', () => random() > before, 5000)
+  await app.key('escape'); await app.click(blue, 'button'); await app.click('Mark watched', 'button')
+  const { Id } = await movie(blue)
+  await until('marked watched', async () => (await api.state(Id)).Played, 5000)
+  await app.click(deep, 'button'); await app.see(deep, { role: 'heading' })
+  assert.equal(random(), before + 1)
 })
 scenario('APP-1114 filtering a library', async () => {
   const [blue, red] = (await api.movies()).Items.filter(i => /Blue Reef|Red Tide/.test(i.Name)); await api.watched(blue.Id); await api.post(`/UserFavoriteItems/${red.Id}?userId=${api.userId}`)
@@ -1042,9 +1049,11 @@ scenario('APP-15 watched and favourite change at once', async () => {
   if (CLIENT === 'web') {
     await app.click('Back', 'button'); await app.resize(600, 1050)
     await app.click('Filter', 'button'); await app.click('Unwatched', 'button'); await app.key('escape')
-    await app.click('Blue Reef', 'button'); await app.click('Mark watched', 'button')
+    await app.click('Blue Reef', 'button'); door.hold(/^\/UserPlayedItems\//i); await app.click('Mark watched', 'button')
+    await until('the pending mark', () => door.queue.length > 0, 5000)
+    await app.click('Long Drift', 'button'); await app.see('Long Drift', { role: 'heading' }); door.open()
     await until('Blue Reef watched', async () => (await api.state(Id)).Played, 5000)
-    await app.click('Long Drift', 'button'); await app.gone('Blue Reef')
+    await app.gone('Blue Reef')
     const title = await app.see('Long Drift', { role: 'heading' })
     assert.ok(title.y < (await app.see('Red Tide', { role: 'button' })).y, 'details under the new first row')
   }
