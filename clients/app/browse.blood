@@ -626,7 +626,7 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
             else if behind || path.contains(WIDE_MARK) { (1920u64, 1080u64) } else { (450u64, 675u64) }
         a.todo.push(.Picture { url: "${a.me.server}$path", width, height, behind })
     }
-    if a.pictures.len() > KEPT || a.picture_pixels > MAX_PIXELS {
+    if a.pictures.len() > KEPT || a.picture_pixels > MAX_PIXELS && !(a.screen() is .Player) {
         // Keep the other size if it is here, without asking for it.
         if !other.is_empty() { need.push(other) }
         a.keep_pictures(need)

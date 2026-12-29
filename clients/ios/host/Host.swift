@@ -126,7 +126,7 @@ final class Host {
         jobs()
         if pendingSystem || resumeWhenVisible { presentPlayer() }
         showFilm(showing)
-        let keyboard: UIKeyboardType = field?.accessibilityLabel == "Server" ? .URL : .default
+        let keyboard: UIKeyboardType = field.map { $0.accessibilityLabel == "Server" ? .URL : .default } ?? input.keyboardType
         if input.isSecureTextEntry != secret || input.keyboardType != keyboard {
             input.isSecureTextEntry = secret
             input.keyboardType = keyboard
