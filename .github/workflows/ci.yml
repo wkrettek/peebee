@@ -41,9 +41,35 @@ jobs:
       - if: steps.which.outputs.code == 'true' && steps.debs.outputs.cache-hit != 'true'
         run: tools/setup.sh
         env: { PEEBEE_CI: packages }
+      # Encode the shared library and numbered test films once with this week's FFmpeg.
+      - id: media
+        if: steps.which.outputs.code == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &media
+          path: ${{ runner.temp }}/packages/media.tar
+          key: media-${{ steps.inputs.outputs.debs }}-${{ hashFiles('e2e/fixtures.sh', 'e2e/films.mjs') }}
+      - if: steps.which.outputs.code == 'true' && steps.media.outputs.cache-hit != 'true'
+        run: |
+          PEEBEE_CI=peebee tools/setup.sh
+          . ~/.peebee/env
+          e2e/fixtures.sh "$MEDIA" &
+          library=$!
+          FILMS="$HOME/.peebee/films" node e2e/films.mjs h264.mp4 opengop.mkv record.ts vfr.mkv small.webm line.mp4
+          wait "$library"
+          tar cf "$RUNNER_TEMP/packages/media.tar" -C "$HOME" .peebee/media .peebee/films
       - if: steps.which.outputs.code == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with: { name: packages, path: "${{ runner.temp }}/packages/*.deb", compression-level: 0, retention-days: 1, if-no-files-found: error }
+        with:
+          name: packages
+          path: |
+            ${{ runner.temp }}/packages/*.deb
+            ${{ runner.temp }}/packages/media.tar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - if: github.event_name == 'push' && steps.media.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *media
       - if: github.event_name == 'push' && steps.debs.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: *packages
@@ -201,6 +227,7 @@ jobs:
       - run: |
           from="$RUNNER_TEMP/${{ steps.fetch.outcome == 'success' && 'incoming' || 'retry' }}"
           mv "$from/packages" "$RUNNER_TEMP/packages"
+          tar xf "$RUNNER_TEMP/packages/media.tar" -C "$HOME"
           tar xzf "$from/native/build.tar.gz"
           tar xzf "$from/web/build.tar.gz"
           tar xzf "$from/server/build.tar.gz"
@@ -211,9 +238,8 @@ jobs:
           E2E_SHARD: ${{ matrix.shard }}
         run: |
           . ~/.peebee/env
-          export E2E_SHOTS=$PWD/shots PEEBEE_TRY=$PWD/build/peebee-try
+          export E2E_SHOTS=$PWD/shots PEEBEE_TRY=$PWD/build/peebee-try FILMS="$HOME/.peebee/films"
           clients() {
-            e2e/fixtures.sh "$MEDIA"
             # Each runner takes one of each client. Split the third slot evenly.
             i=${E2E_SHARD%/*} n=${E2E_SHARD#*/}
             (( n % 2 == 0 ))
