@@ -273,7 +273,7 @@ final class Host {
         resumeWhenVisible = false
         film.pause()
         hear("Closing")
-        hear(["Remote": ["press": "Pause"]])
+        hear(["Remote": ["press": pendingSystem ? "Stop" : "Pause"]])
         jobs()
         DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: finish)
     }

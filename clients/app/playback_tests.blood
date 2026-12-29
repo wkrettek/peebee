@@ -56,3 +56,20 @@ test "APP-20 the next part opens once in the system player" {
     assert start.filter({ d => d is .Play { going: true, .. } }).len() == 1
     assert start.filter({ d => d is .NativePlayer }).len() == 1
 }
+
+test "APP-20 backgrounding before iOS takes a ready film cancels its presentation" {
+    let a = signed_in()
+    a.host.overlays = true
+    a.host.under = true
+    let _ = a.take()
+    press(mut a, .Play { id: "f1", from: 0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: STREAM })
+    assert a.player.started && a.todo.any({ d => d is .NativePlayer })
+    a.hear(.Closing)
+    a.hear(.Remote { press: .Pause })
+    let jobs = a.take()
+    assert !jobs.any({ d => d is .Play { .. } | .NativePlayer }) && jobs.any({ d => d is .Stop })
+    a.hear(.Foreground)
+    assert !a.player.open && a.screen() is .Home
+}
