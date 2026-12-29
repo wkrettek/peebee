@@ -1567,12 +1567,13 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         let floating = !p.offering() && (!shown || !p.failed && p.choosing == .Nothing && a.note.is_empty() && (a.host.overlays || p.change.is_none()))
         let gap = if v.height() < SHORT_PLAYER { 4.0 } else { SIDE }
         let top = a.safe.top + HIT + 2.0 * BAR_PAD + gap
-        let bottom = a.controls_height(v.width()) + gap
+        let bar_height = a.controls_height(v.width())
+        let bottom = bar_height + gap
         let words = floating && !p.line.is_empty()
         let layout = if words { caption_layout(a, top, v.height() - top - bottom, mut v) } else { CaptionLayout {} }
         let loading = words && p.waiting && !a.awaiting_video()
-        let seek: Option<f64> = if words && shown && !loading && p.length > 0.0 { p.looked_at() } else { .None }
-        let tight = loading && layout.free < 46.0 || seek.is_some() && layout.free < 36.0
+        let seek: Option<f64> = if shown && !p.failed && !loading && p.choosing == .Nothing && p.length > 0.0 { p.looked_at() } else { .None }
+        let tight = loading && layout.free < 46.0
         v.col("over", ui.Box { h: .Fill }) { mut v =>
             v.col("above", ui.Box { style: bar(a, opacity, true, mut v) }) { mut v => player_top(a, tight, mut v) }
             v.stack("between", ui.Box { h: .Fill }) { mut v =>
@@ -1583,7 +1584,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                         if !p.failed { soft_edge(mut v, "ground", false) }
                     }
                 }
-                player_middle(a, t, floating, mut v)
+                player_middle(a, t, floating, seek, mut v)
                 if p.offering() && !offer_in_bar(v.width(), v.height()) {
                     // Leave room for two lines even between cues. A subtitle ending mustn't move the button.
                     let small = v.height() < SHORT_PLAYER
@@ -1606,10 +1607,9 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 v.col("between", ui.Box { h: if below_picture { .Fixed(layout.free) } else { .Fill }, align: .Center, justify: .Center }) { mut v =>
                     if loading && !tight { buffering(t, mut v) }
                 }
-                if !tight && seek is .Some(at) {
+                if seek is .Some(at) {
                     v.col("peek", ui.Box { h: .Fixed(0.0), justify: .End }) { mut v =>
-                        // Leave 24 points for the time, 4 below the picture and 12 above the dialogue.
-                        preview(a, at, layout.free - 40.0, mut v)
+                        preview(a, at, layout.free - 12.0, mut v)
                         v.spacer("gap", .Fill, .Fixed(12.0))
                     }
                 }
@@ -1618,9 +1618,19 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             if tight {
                 // With no room between cues, use the title area even if the bars have faded.
                 v.col("status", ui.Box { align: .Center, pad: ui.Insets { top: a.safe.top + BAR_PAD } }) { mut v =>
-                    if seek is .Some(at) { on_black(a, mut v, "time", clock(ticks(at)), 14.0) }
-                    else { buffering(t, mut v) }
+                    buffering(t, mut v)
                 }
+            }
+        }
+        if seek is .Some(at) {
+            let side = a.player_inset(v.width())
+            let room = a.player_room(v.width())
+            let middle = seek_center(room, at / p.length)
+            let above = if v.height() < SHORT_PLAYER { 12.0f32 } else { 16.0 }
+            let base = bar_height - BAR_PAD - HIT / 2.0 + above
+            let pad = ui.Insets { left: side + middle - TIME_ROOM / 2.0, right: side + room - middle - TIME_ROOM / 2.0, bottom: base }
+            v.col("seek", ui.Box { h: .Fill, align: .Center, justify: .End, pad }) { mut v =>
+                on_black(a, mut v, "time", clock(ticks(at)), 14.0)
             }
         }
     }
@@ -1635,7 +1645,7 @@ fn buffering(t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 /// Messages, subtitles and previews go over the shades at either end of the picture.
-fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
+fn player_middle(a: App, t: ui.Theme, floating: bool, seek: Option<f64>, mut v: ui.View<Msg>) {
     let p = a.player
     let shown = a.controls_shown()
     let compact = p.offering() && v.height() < SHORT_PLAYER || p.choosing != .Nothing && a.compact_menu(v.width(), v.height())
@@ -1683,7 +1693,7 @@ fn player_middle(a: App, t: ui.Theme, floating: bool, mut v: ui.View<Msg>) {
         if !p.failed { note(a, t, mut v) }
         // A preview grows upwards from just above the captions without displacing them.
         v.col("peek", ui.Box { h: .Fixed(0.0), justify: .End }) { mut v =>
-            if (!floating || p.line.is_empty()) && p.looked_at() is .Some(at) && shown && !p.failed && p.length > 0.0 && p.choosing == .Nothing {
+            if (!floating || p.line.is_empty()) && seek is .Some(at) {
                 let reserved = if captions { p.caption_height(v.width(), v.height(), compact) * p.line.split("\n").len().to_f32() } else { 0.0 }
                 preview(a, at, std.num.max(44.0, v.height() - 128.0 - reserved - a.controls_height(v.width())), mut v)
             }
@@ -2052,28 +2062,26 @@ const PREVIEW: f32 = 240.0
 /// Room for the time alone, also where letters count as wide, so that it stays on one line.
 const TIME_ROOM: f32 = 120.0
 
-/// What the film shows at `at`, and the time there, over that place on the slider. Until there is a picture it
-/// is the time alone.
+/// Centre of the seek thumb, measured from the start of the time row.
+fn seek_center(room: f32, fraction: f64) -> f32 {
+    let from = TIME_WIDTH + 12.0 + THUMB / 2.0
+    from + (room - 2.0 * from) * std.num.clamp(fraction.to_f32(), 0.0, 1.0)
+}
+
+/// Only the picture needs to clear the subtitles. The time stays next to the slider.
 fn preview(a: App, at: f64, high: f32, mut v: ui.View<Msg>) {
     let p = a.player.previews
-    let room = a.player_room(v.width())
-    // The middle of the thumb, from where this row starts.
-    let from = TIME_WIDTH + 12.0 + THUMB / 2.0
-    let part = std.num.min(std.num.max((at / a.player.length).to_f32(), 0.0), 1.0)
-    let middle = from + (room - 2.0 * from) * part
+    if p.count == 0 || high < 44.0 { return }
     let n = p.number(at)
     let each = p.across * p.down
-    let picture = if p.count > 0 && high >= 44.0 { p.picture(n / each) } else { Option<u32>.None }
-    let w = if picture is .Some(_) {
-        let fit = high * p.w.to_f32() / std.num.max(p.h.to_f32(), 1.0)
-        std.num.min(std.num.min(PREVIEW, p.w.to_f32()), std.num.min(fit, room))
-    } else { std.num.min(TIME_ROOM, room) }
-    let left = std.num.min(std.num.max(middle - w / 2.0, 0.0), room - w)
-    v.row("preview", ui.Box { pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.col("both", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
-            if picture is .Some(id) { cell(id, n % each, w, p, a.host.web(), mut v) }
-            on_black(a, mut v, "time", clock(ticks(at)), 14.0)
-        }
+    let .Some(id) = p.picture(n / each) else { return }
+    let room = a.player_room(v.width())
+    let middle = seek_center(room, at / a.player.length)
+    let fit = high * p.w.to_f32() / std.num.max(p.h.to_f32(), 1.0)
+    let w = std.num.min(std.num.min(PREVIEW, p.w.to_f32()), std.num.min(fit, room))
+    let left = std.num.clamp(middle - w / 2.0, 0.0, room - w)
+    v.row("preview", ui.Box { pad: ui.Insets { left } }) { mut v =>
+        cell(id, n % each, w, p, a.host.web(), mut v)
     }
 }
 
