@@ -66,6 +66,7 @@ pub struct Likes {
     pub shows: Vec<ShowTracks> = []
     pub skip: i64 = 10
     pub autoplay: bool = true
+    pub peebee_player: bool = false
     /// How many bits a second a film may take, or 0 for any number.
     pub quality: i64 = 0
     /// The same for films that are taken along.
@@ -149,6 +150,7 @@ pub struct Player {
     before: Option<Lost> = .None
     /// Whether the host has been given something to play.
     started: bool = false
+    system_controls: bool = false
     /// It plays by what was known, and the server's answer is still on its way.
     early: bool = false
     /// It plays by the answer from its page, which may be too old.
@@ -251,7 +253,7 @@ fn App.play(mut a: App, item: str, from: f64) {
 fn App.open_film(mut a: App, i: Item, from: f64) {
     let song = a.music && i.kind == "Audio"
     a.player = Player {
-        open: true, caption_size: a.likes.caption_size, item: i.id.clone(), title: i.title.clone(), song
+        open: true, system_controls: !a.likes.peebee_player, caption_size: a.likes.caption_size, item: i.id.clone(), title: i.title.clone(), song
         length: i.ticks.to_f64() / 10000000.0, at: from, told_at: from, awake: from + STAY
         before: if from == 0.0 { i.to_lose("Started from the beginning.") } else { .None }
     }
@@ -522,6 +524,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
         a.direct_start(s, url.clone(), a.player.at, -1, false)
     }
     a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, sound: if a.player.direct { stream_of(a.player.tongues, a.player.tongue) } else { -1 } })
+    if a.system_player() && a.player.system_controls { a.todo.push(.NativePlayer) }
     a.ready = ""
     // After a film that had to be converted after all, they are here or on their way.
     if a.player.cues.is_empty() && !a.expects(.Cues) { a.fetch_cues() }
