@@ -1,7 +1,7 @@
 // Only narrow a pull request when every file has known consumers.
 import { execFileSync } from 'node:child_process'
 
-const all = { clients: 8, player: 5, source: 1, film: 1, peebee: 2, sound: 1 }
+const all = { clients: 10, player: 5, source: 1, film: 1, peebee: 2, sound: 1 }
 function affected() {
   if (process.env.GITHUB_EVENT_NAME !== 'pull_request') return all
   let files

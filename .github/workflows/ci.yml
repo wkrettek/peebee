@@ -46,8 +46,8 @@ jobs:
         if: steps.which.outputs.code == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: &media
-          path: ${{ runner.temp }}/packages/media.tar
-          key: media-${{ steps.inputs.outputs.debs }}-${{ hashFiles('e2e/fixtures.sh', 'e2e/films.mjs') }}
+          path: ${{ runner.temp }}/packages/*.tar
+          key: media-v2-${{ steps.inputs.outputs.debs }}-${{ hashFiles('e2e/fixtures.sh', 'e2e/films.mjs') }}
       - if: steps.which.outputs.code == 'true' && steps.media.outputs.cache-hit != 'true'
         run: |
           PEEBEE_CI=peebee tools/setup.sh
@@ -56,7 +56,8 @@ jobs:
           library=$!
           FILMS="$HOME/.peebee/films" node e2e/films.mjs h264.mp4 opengop.mkv record.ts vfr.mkv small.webm line.mp4
           wait "$library"
-          tar cf "$RUNNER_TEMP/packages/media.tar" -C "$HOME" .peebee/media .peebee/films
+          tar cf "$RUNNER_TEMP/packages/media.tar" -C "$HOME" .peebee/media
+          tar cf "$RUNNER_TEMP/packages/films.tar" -C "$HOME" .peebee/films
       - if: steps.which.outputs.code == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -64,6 +65,14 @@ jobs:
           path: |
             ${{ runner.temp }}/packages/*.deb
             ${{ runner.temp }}/packages/media.tar
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - if: contains(fromJSON(steps.which.outputs.matrix).*.suite, 'player')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: player
+          path: ${{ runner.temp }}/packages/films.tar
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
@@ -216,31 +225,33 @@ jobs:
     name: ${{ matrix.suite }} ${{ matrix.shard }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      SUITE: ${{ matrix.suite }}
     steps:
       - run: *warm
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      # Fetch all archives together. A stalled transfer gets one retry in a clean directory.
+      # Only player jobs need the numbered films. Retry a stalled transfer in a clean directory.
       - id: fetch
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { pattern: '{native,web,server,packages}', path: "${{ runner.temp }}/incoming" }
+        with: { pattern: &archives "{native,web,server,packages,${{ matrix.suite }}}", path: "${{ runner.temp }}/incoming" }
         timeout-minutes: 1
         continue-on-error: true
       - if: steps.fetch.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { pattern: '{native,web,server,packages}', path: "${{ runner.temp }}/retry" }
+        with: { pattern: *archives, path: "${{ runner.temp }}/retry" }
         timeout-minutes: 1
       - run: |
           from="$RUNNER_TEMP/${{ steps.fetch.outcome == 'success' && 'incoming' || 'retry' }}"
           mv "$from/packages" "$RUNNER_TEMP/packages"
           tar xf "$RUNNER_TEMP/packages/media.tar" -C "$HOME"
+          if [ "$SUITE" = player ]; then tar xf "$from/player/films.tar" -C "$HOME"; fi
           tar xzf "$from/native/build.tar.gz"
           tar xzf "$from/web/build.tar.gz"
           tar xzf "$from/server/build.tar.gz"
       - run: tools/setup.sh ${{ matrix.suite != 'peebee' && 'clients' || '' }}
         env: { PEEBEE_CI: "${{ matrix.suite }}" }
       - env:
-          SUITE: ${{ matrix.suite }}
           E2E_SHARD: ${{ matrix.shard }}
         run: |
           . ~/.peebee/env

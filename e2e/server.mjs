@@ -88,11 +88,14 @@ export class Server {
     let gone = null
     this.proc.on('exit', (code, signal) => { gone = `${code ?? signal}` })
     this.exited = new Promise(r => this.proc.on('exit', r))
-    for (let i = 0; i < 240; i++) {
+    let pause = TARGET === 'peebee' ? 10 : 250
+    for (let remaining = 60000; remaining > 0; ) {
       if (gone !== null) throw Error(`the server exited (${gone}) while starting:\n${this.log}`)
       const r = await fetch(`${this.url}/System/Info/Public`).catch(() => null)
       if (r?.status === 200 && (await r.json().catch(() => null))?.Id) return
-      await new Promise(r => setTimeout(r, 250))
+      await new Promise(r => setTimeout(r, pause))
+      remaining -= pause
+      pause = Math.min(250, pause * 2, remaining)
     }
     throw Error(`the server did not answer within 60 s:\n${this.log}`)
   }
