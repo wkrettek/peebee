@@ -296,6 +296,33 @@ diff -ru a/package.blood b/package.blood
      if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return false; }
      return true;
  }
+@@ -581,7 +582,9 @@
+     (void)p; (void)t;
+     LinuxShell *s = d;
+-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
+-    double dy = -wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4);
+-    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = xkb_mods(s->xkb_st), .b = clamp_fp16(dy), .t_ns = mono_ns() });
++    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL && axis != WL_POINTER_AXIS_HORIZONTAL_SCROLL) return;
++    int32_t delta = clamp_fp16(-wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4));
++    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = xkb_mods(s->xkb_st),
++                                  .a = axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL ? delta : 0,
++                                  .b = axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? delta : 0, .t_ns = mono_ns() });
+ }
+ static void ptr_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
+--- a/linux/x11_linux.c
++++ b/linux/x11_linux.c
+@@ -1222,7 +1222,9 @@
+                     push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, x11_pointer_mods(s, bp->state),
+                                bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+-                } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
++                } else if (type == XCB_BUTTON_PRESS && bp->detail >= 4 && bp->detail <= 7) {
++                    int32_t delta = (bp->detail == 4 || bp->detail == 6 ? 24 : -24) * 16;
+                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = x11_pointer_mods(s, bp->state),
+-                                                 .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = mono_ns() });
++                                                 .a = bp->detail >= 6 ? delta : 0, .b = bp->detail < 6 ? delta : 0,
++                                                 .t_ns = mono_ns() });
+                 }
+             }
 --- a/ios/surface.blood
 +++ b/ios/surface.blood
 @@ -440,17 +440,24 @@
