@@ -444,7 +444,7 @@ final class Film: UIView {
         guard on, let item = player.currentItem, item.status != .failed else { return }
         let visible = system?.controller?.isReadyForDisplay ?? picture.isReadyForDisplay
         let local = system?.inPicture != true && !player.isExternalPlaybackActive
-        if let startupVolume, visible || !local {
+        if let startupVolume, visible || !local, playWhenVisible || player.timeControlStatus != .paused {
             self.startupVolume = nil
             player.volume = startupVolume
             if playWhenVisible {
@@ -456,9 +456,8 @@ final class Film: UIView {
         }
         let playing = player.timeControlStatus == .playing
         let jumping = (item as? FilmItem)?.pending == true
-        // Only an advancing clock with neither view ready indicates missing video.
-        let attaching = startupVolume != nil && (picture.isReadyForDisplay || item.timebase.map(CMTimebaseGetEffectiveRate) == 0)
-        let stalled = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || playing && (jumping || attaching)
+        let stopped = !visible && local && item.timebase.map(CMTimebaseGetEffectiveRate) == 0
+        let stalled = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || playing && (jumping || stopped)
         if !over && (playWhenVisible || stalled) {
             guard buffering == nil else { return }
             let work = DispatchWorkItem { [weak self] in
@@ -468,6 +467,11 @@ final class Film: UIView {
                     overlay.addSubview(self.waiting)
                 }
                 self.tell("Waiting")
+                // Some prepared items need a moving clock before AVKit displays a frame.
+                if self.playWhenVisible {
+                    self.playWhenVisible = false
+                    self.player.playImmediately(atRate: self.player.defaultRate)
+                }
             }
             buffering = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
@@ -475,7 +479,12 @@ final class Film: UIView {
         }
         clearWait()
         if over { return tell("Ended") }
-        if startupVolume != nil && playing && UIApplication.shared.applicationState == .active {
+        if jumping { return }
+        if !visible && local && playing && UIApplication.shared.applicationState == .active {
+            if startupVolume == nil {
+                startupVolume = player.volume
+                player.volume = 0
+            }
             return tell("NoPicture")
         }
         tell(playing ? "Playing" : "Paused")
