@@ -41,7 +41,7 @@ export function finger(surface, scrolls, at, onBar, small) {
   })
   listen('pointerup', e => {
     if (e.pointerId !== down?.id) return
-    const { going, moves, x, y } = down
+    const { going, moves, x, y, from: origin } = down
     down = null
     if (!going) return
     // Its speed over the last tenth of a second. A finger that rested before lifting has none.
@@ -52,6 +52,7 @@ export function finger(surface, scrolls, at, onBar, small) {
     if (time <= 0) return
     let vx = (from.x - x) / time, vy = (from.y - y) / time, last = performance.now()
     if (Math.hypot(vx, vy) <= SLOW) return
+    const target = small() ? origin : { x, y }
     const step = now => {
       const by = Math.min(now - last, 50)
       // The first frame can come at once. Even at SLOW, 2 ms is enough for the wheel
@@ -60,7 +61,7 @@ export function finger(surface, scrolls, at, onBar, small) {
       const fade = Math.exp(-by / FADE)
       last = now
       const was = at()
-      wheel({ x, y }, vx * by, vy * by)
+      wheel(target, vx * by, vy * by)
       vx *= fade; vy *= fade
       // At the end of the list it is over, or the next tap would only stop what nobody sees.
       glide = Math.hypot(vx, vy) > SLOW && scrolls() && at() !== was ? requestAnimationFrame(step) : 0

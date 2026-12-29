@@ -46,7 +46,6 @@ fn App.fold_panel(mut a: App) {
 fn App.start_reveal(mut a: App) {
     a.reveal += 1
     a.scrolling = true
-    a.panel.last = .None
     a.panel.steps = REVEAL_STEPS
 }
 

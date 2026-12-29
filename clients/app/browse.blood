@@ -86,6 +86,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         if a.panel.depth > 0 {
             a.moved = true
             if a.inline_open() {
+                a.panel.last = .None
                 a.start_reveal()
                 let _ = a.reveal_panel(mut scene)
             }
