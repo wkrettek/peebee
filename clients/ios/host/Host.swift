@@ -163,6 +163,8 @@ final class Host {
             // One of the app's `Do`: {"Fetch":{...}}, or only its name if it carries nothing.
             if let name = job as? String { run(name, [:]) } else if let (name, data) = (job as? [String: Any])?.first { run(name, data as? [String: Any] ?? [:]) }
         }
+        // Play may have used the prepared item in the same batch.
+        if film.preparing && film.isHidden { system.prepare(film.player) }
     }
 
     /// Blood draws the boxes, and the text goes through one hidden `UITextField`. iOS has to know which
@@ -210,8 +212,6 @@ final class Host {
         case "Ready":
             film.prepare(url, at: at, hls: d["hls"] as? Bool ?? false, tag: d["tag"] as? String ?? "",
                          size: d["size"] as? Int64 ?? 0, container: d["container"] as? String ?? "")
-            // When Play follows Ready in this frame, start the video load before setting up AVKit.
-            if film.isHidden && !app_showing(handle) { system.prepare(film.player) }
         case "Only": VideoRanges.clear()
         case "Unready": system.unprepare(); film.unprepare()
         case "Stage": film.stage(url)
