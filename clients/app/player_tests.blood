@@ -331,7 +331,7 @@ test "a finger on hidden controls only shows them" {
 fn sheets(mut a: App) -> Vec<str> {
     let out: Vec<str> = []
     for d in a.take() {
-        if d is .Picture { url, whole: true } { out.push(url.clone()) }
+        if d is .Picture { url, width: 0, .. } { out.push(url.clone()) }
         if d is .Drop { id } { out.push("drop $id") }
     }
     out

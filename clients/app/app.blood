@@ -4,6 +4,9 @@
 /// something it was asked for is done. After each of these it takes the new [[Do]]s and does them.
 namespace peebee.app
 
+/// Only the browser layers its pictures and controls above the canvas.
+fn Host.web(h: Host) -> bool { h.overlays && !h.under }
+
 /// Something only the host can do.
 @derive(std.Json, Eq, Show)
 pub enum Do {
@@ -88,8 +91,8 @@ pub enum Do {
     /// Fill the screen with the window, or stop that. Only for hosts that said they can.
     FullScreen { on: bool }
     /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
-    /// `whole` is a sheet of previews, which must keep its size. Others are posters.
-    Picture { url: str, whole: bool }
+    /// Crop to this shape and size at most. A preview sheet has zero bounds and stays whole.
+    Picture { url: str, width: u64, height: u64, behind: bool = false }
     /// The picture that was given this number isn't needed any more.
     Drop { id: u32 }
     /// Answer with [[Event.Gathered]]. With `details` it says what this device is, and else only the `id`. Only for hosts
@@ -202,8 +205,7 @@ pub struct Host {
     pub stages: bool = false
     /// What this device can play, as the JSON of Jellyfin's `DeviceProfile`.
     pub can: str = ""
-    /// Whether the host lays pictures over the page itself, in slots that [[draw]] keeps free. If not,
-    /// a picture's number is one `ui` can draw.
+    /// Whether the film has its own surface slot.
     pub overlays: bool = false
     /// Whether the host draws the film itself, under the page. Then the page leaves its place empty.
     pub under: bool = false

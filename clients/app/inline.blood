@@ -108,7 +108,7 @@ fn inline_details(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 v.row("divider", ui.Box { gap: 12.0, align: .Center }) { mut v =>
                     let line = v.style(ui.Style { bg: .Some(t.border) })
                     v.rect("left", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
-                    action_face(mut v, "more", words, words, "", .Fixed(132.0), TALL, .Quiet, .MoreDetails, if a.panel.more { CHEVRON_UP } else { CHEVRON_DOWN }, a.host.overlays && !a.host.under)
+                    action_face(mut v, "more", words, words, "", .Fixed(132.0), TALL, .Quiet, .MoreDetails, if a.panel.more { CHEVRON_UP } else { CHEVRON_DOWN }, a.host.web())
                     v.rect("right", ui.Box { w: .Fill, h: .Fixed(1.0), style: line })
                 }
                 if a.panel.more { cast_row(a, c, room, t, mut v) }
@@ -119,7 +119,7 @@ fn inline_details(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 fn inline_picture(a: App, id: u32, w: f32, h: f32, radius: f32, mut v: ui.View<Msg>) {
-    if a.host.overlays { v.surface("image", id, .Fixed(w), .Fixed(h)) }
+    if a.host.web() { v.surface("image", id, .Fixed(w), .Fixed(h)) }
     else { v.image_styled("image", ui.Size { w, h }, ui.ImageId { raw: id }, v.style(ui.Style { radius })) }
     v.decorative()
 }

@@ -594,7 +594,10 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
     for path in need {
         if a.pictures.contains(path) { continue }
         a.pictures.insert(path.clone(), .Coming)
-        a.todo.push(.Picture { url: "${a.me.server}$path", whole: false })
+        let behind = path.contains("/Images/Backdrop/") && !path.contains(WIDE_MARK)
+        let (width, height) = if path.starts_with("/UserImage?") || path.contains("&cast&") { (675u64, 675u64) }
+            else if behind || path.contains(WIDE_MARK) { (1920u64, 1080u64) } else { (450u64, 675u64) }
+        a.todo.push(.Picture { url: "${a.me.server}$path", width, height, behind })
     }
     if a.pictures.len() > KEPT {
         // Keep the other size if it is here, without asking for it.
@@ -648,7 +651,7 @@ fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
         picture = a.pictures.get_cloned("$path${a.poster_size(other)}")
     }
     let .Some(.Here(id)) = picture else { return false }
-    if a.host.overlays { v.surface("poster", id, .Fixed(w), .Fixed(h)) } else { v.image_styled("poster", ui.Size { w, h }, ui.ImageId { raw: id }, v.style(ui.Style { radius: ROUND - 2.0 })) }
+    if a.host.web() { v.surface("poster", id, .Fixed(w), .Fixed(h)) } else { v.image_styled("poster", ui.Size { w, h }, ui.ImageId { raw: id }, v.style(ui.Style { radius: ROUND - 2.0 })) }
     v.decorative()
     true
 }
@@ -746,7 +749,7 @@ fn face_of(a: App, i: Item, grid: PosterGrid, face: ui.StyleId, t: ui.Theme, mut
         }
         if i.played {
             v.row("badge-row", ui.Box { h: .Fill, align: .Start, justify: .End, pad: ui.Insets.all(6.0) }) { mut v =>
-                if a.host.overlays {
+                if a.host.web() {
                     v.surface("watched", SIGN_WATCHED, .Fixed(22.0), .Fixed(22.0))
                     v.decorative()
                 } else { seen_mark(mut v) }

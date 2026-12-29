@@ -12,10 +12,6 @@ struct State {
 /// The most a box may hold, in bytes.
 priv const MOST_TYPED: u32 = 4096
 
-/// Where the host puts a picture or the film, in points.
-@repr(C) @derive(Copy)
-struct Place { id: u32, x: f32, y: f32, w: f32, h: f32, clip_x: f32, clip_y: f32, clip_w: f32, clip_h: f32 }
-
 @export("blood_ios_open")
 pub fn open(_saved: [u8]) -> u64 {
     std.hot.box_new<State>(State {
@@ -84,50 +80,22 @@ priv fn inside(b: u8) -> bool { b & 0xc0 == 0x80 }
 
 /// Starts the app over with what the host knows, as JSON for [[peebee.app.Host]].
 @export("app_start")
-pub fn start(handle: u64, data: [u8]) -> bool {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let host = peebee.app.host_in(std.text.from_utf8_slice(data) ?? "") ?? return false
-    s.app = peebee.app.App.start(move host)
-    s.surface.window.invalidate()
-    true
-}
+pub fn start(handle: u64, data: [u8]) -> bool { std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.start_bytes(mut s.surface.window, data) }) ?? false }
 
 /// Tells the app that something happened, as JSON for [[peebee.app.Event]].
 @export("app_hear")
-pub fn hear(handle: u64, data: [u8]) -> bool {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let e = peebee.app.event_in(std.text.from_utf8_slice(data) ?? "") ?? return false
-    s.app.hear(move e)
-    s.surface.window.invalidate()
-    true
-}
+pub fn hear(handle: u64, data: [u8]) -> bool { std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.hear_bytes(mut s.surface.window, data) }) ?? false }
 
 /// Readies what the app wants done, as a JSON list, and gives its length. Empty lists give 0.
 @export("app_todo")
-pub fn todo(handle: u64) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let all = s.app.take()
-    s.out = if all.is_empty() { "" } else { std.json.encode<Vec<peebee.app.Do>>(all) }
-    s.out.len().to_u32()
-}
+pub fn todo(handle: u64) -> u32 { std.hot.try_with_box_mut<State, u32>(handle, { mut s => s.app.todo_json(mut s.out) }) ?? 0 }
 
-/// Copy visible placements. If the buffer is too small, return the count needed.
-@export("app_places")
-pub fn places(handle: u64, mut out: [Place]) -> u32 {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+@export("app_showing")
+pub fn showing(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    let count = 0u64
-    for p in s.surface.window.surfaces() {
-        if !p.visible { continue }
-        if count < out.len() {
-            out[count] = Place { id: p.slot_id, x: p.rect.x, y: p.rect.y, w: p.rect.w, h: p.rect.h, clip_x: p.clip.x, clip_y: p.clip.y, clip_w: p.clip.w, clip_h: p.clip.h }
-        }
-        count += 1
-    }
-    count.to_u32()
+    for p in s.surface.window.surfaces() { if p.visible && p.slot_id == peebee.app.FILM { return true } }
+    false
 }
 
 /// Readies the box that is being typed in, as a JSON list of one [[peebee.app.Seen]] or none, and gives its length.
@@ -147,10 +115,8 @@ pub fn typing(handle: u64) -> u32 {
 pub fn read(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let bytes: [u8] = s.out
-    if out.len() < bytes.len() { return 0 }
-    for i in 0..bytes.len() { out[i] = bytes[i] }
-    bytes.len().to_u32()
+    let len = out.len()
+    peebee.app.read_bytes(mut s.out, mut out[0u64..len])
 }
 
 test "only what changed is passed on" {

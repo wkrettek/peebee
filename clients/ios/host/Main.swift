@@ -1,5 +1,4 @@
-// The app's window. Blood draws everything in it but the film, which lies under, and the posters,
-// which lie on top.
+// Blood draws the page over the film.
 import UIKit
 
 @main

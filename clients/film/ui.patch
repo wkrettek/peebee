@@ -362,7 +362,22 @@ diff -ru a/package.blood b/package.blood
 +@property(nonatomic) BOOL stopping;
  @property(nonatomic) BOOL dragging, controlDrag, wantsKeyboard, mirroring, suspended, retry, inFlight;
  @property(nonatomic) CGSize size;
-@@ -241,4 +244,5 @@
+@@ -70,4 +73,6 @@
+ }
+
++UiMetal *peebee_renderer(UIView *view) { return [(BloodSurface *)view renderer]; }
++
+ static BloodSurface *surface(uint64_t h) {
+     if (!h || !NSThread.isMainThread) return nil;
+@@ -101,6 +106,5 @@
+-    if (!s || (flags & ~known_flags) != 0uLL || sidebar || (nq | nt | ni | nr | nl | nc) > UINT32_MAX) return 0;
++    if (!s || (flags & ~known_flags) != 0uLL || sidebar || (nq | nt | ni | nr | nl | nm | nc) > UINT32_MAX) return 0;
+     bool offscreen = (flags & UI_PRESENT_OFFSCREEN) != 0uLL;
+     bool sync_tx = ((flags & UI_PRESENT_SYNC_TX) != 0uLL) && [NSThread isMainThread];
+-    if (nm) NSLog(@"Blood iOS: image uploads unavailable");
+     // Extend a solid root behind the safe area, using the same linear sRGB as Metal.
+     if (!offscreen && nq && q[0].fill[3] == 1 && q[0].rect[2] >= s.size.width && q[0].rect[3] >= s.size.height) {
+@@ -241,4 +245,5 @@
      (void)notification;
      _finger = nil;
 +    _glide = (Glide){0};

@@ -1,11 +1,8 @@
 // Plays films as the app asks, and says where they are. The app draws the controls over it.
 import AVFoundation
 import UIKit
-import VideoToolbox
 
 final class Film: UIView {
-    /// `FILM` in app/player.blood.
-    static let slot: UInt32 = 2_000_000_000
     var hear: (Any) -> Void = { _ in }
 
     private let player = AVPlayer()
@@ -28,22 +25,6 @@ final class Film: UIView {
     }
 
     @available(*, unavailable) required init?(coder _: NSCoder) { fatalError() }
-
-    /// What an iPhone decodes, as Jellyfin's DeviceProfile. HEVC and Dolby sound have been in every one since iOS 17.
-    static func abilities() -> [String: Any] {
-        let av1 = VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
-        return [
-            "Name": "Peebee iOS",
-            "DirectPlayProfiles": [["Container": "mp4,m4v,mov", "Type": "Video", "VideoCodec": "h264,hevc" + (av1 ? ",av1" : ""), "AudioCodec": "aac,mp3,ac3,eac3,flac,alac"]],
-            "TranscodingProfiles": [["Container": "ts", "Type": "Video", "Protocol": "hls", "Context": "Streaming", "VideoCodec": "h264", "AudioCodec": "aac", "MaxAudioChannels": "2"]],
-            "CodecProfiles": [["Type": "Video", "Codec": "h264", "Conditions": [
-                ["Condition": "LessThanEqual", "Property": "VideoLevel", "Value": "52", "IsRequired": false],
-                ["Condition": "LessThanEqual", "Property": "VideoBitDepth", "Value": "8", "IsRequired": false],
-            ]]],
-            // Request text tracks separately so the player can position them.
-            "SubtitleProfiles": ["vtt", "ass", "ssa"].map { ["Format": $0, "Method": "External"] },
-        ]
-    }
 
     func play(_ url: String, at: Double, going: Bool) {
         stop()
