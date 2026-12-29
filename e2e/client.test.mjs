@@ -1351,7 +1351,10 @@ scenario('APP-1117 a film goes into a list and out of it', async () => {
     await app.click('Mine', 'switch'); await until('the change to be made', () => door.queue.length, 5000)
     await app.key('escape'); await app.click('Blue Reef', 'button'); await app.see('Blue Reef', { role: 'heading' })
     await app.click('Add to a list', 'button'); await app.see('Lists for Blue Reef', { role: 'heading' })
-    assert.equal(await on('Mine'), true); assert.equal(await on('Tonight'), false); door.open()
+    assert.equal(await on('Mine'), true); assert.equal(await on('Tonight'), false)
+    await app.key('escape'); await app.click('Red Tide', 'button'); await app.see('Red Tide', { role: 'heading' })
+    await app.click('Add to a list', 'button'); await app.see('Lists for Red Tide', { role: 'heading' })
+    assert.equal(await on('Mine'), true); door.open()
     // Who isn't an administrator has no collections there.
     await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Back', 'button'); await out(); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await film('Red Tide'); await app.click('Add to a list', 'button')
     assert.equal(await on('Not mine'), false); assert.equal(await app.find('Mine'), undefined); assert.equal(await app.find('Qxbox (collection)'), undefined)
