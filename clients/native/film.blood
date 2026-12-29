@@ -460,6 +460,7 @@ fn Own.act_on(mut f: Own, acts: Vec<peebee.film.Act>, line: std.sync.Shared<std.
             }
             .Missed { code: _ } => {
                 f.since = 0
+                f.pause()
                 news.push(.Media { now: .Paused, at: seconds(f.at) })
             }
             .Over => f.over = true

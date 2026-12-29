@@ -1383,7 +1383,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         a.stop_playing()
     }
     // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
-    let touch = if msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Qualities | .Quality(_) | .Mute | .Volume { .. } | .Faster(_) | .Speeds | .FullScreen | .NextEpisode | .Back {
+    let touch = if msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Qualities | .Quality(_) | .Mute | .Volume { .. } | .Faster(_) | .Speeds | .FullScreen | .NextEpisode | .NativePlayer | .Back {
         std.mem.take(mut a.player.touch)
     } else { false }
     if a.player.waking && (touch || msg is .Drag { .. } | .Slide { .. } | .Undrag | .Volume { .. }) {

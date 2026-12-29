@@ -42,9 +42,12 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         let route = kind
         let sideways = false
         // Metal retries a missed frame as a resize at the same size.
-        if kind == ui.engine.EV_RESIZE && s.app.pan.is_some() {
+        if kind == ui.engine.EV_RESIZE {
             let size = s.surface.window.vp()
-            if a.to_f32() != size.w * 16.0 || b.to_f32() != size.h * 16.0 { s.app.pan = .None }
+            if a.to_f32() == size.w * 16.0 && b.to_f32() == size.h * 16.0 {
+                route = ui.engine.EV_TICK
+                s.surface.window.invalidate()
+            } else { s.app.pan = .None }
         }
         if s.app.settle_row(now_ns, reduced) { s.surface.window.invalidate() }
         if kind == GRAB_ROW || kind == ui.engine.EV_DOWN {
@@ -59,14 +62,14 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
             route = ui.engine.EV_BLUR
             s.surface.window.invalidate()
         }
+        if kind == ui.engine.EV_DOWN && showing(s) {
+            s.app.hear(.Touched)
+            s.surface.window.invalidate()
+        }
         if kind == ui.engine.EV_COMMIT {
             typed(mut s, text, now_ns)
         } else if kind != ui.engine.EV_PREEDIT {
             ui.ios.route_with(mut s.surface.window, mut s.app, ui.engine.HostEvent { kind: route, mods, a, b, t_ns: now_ns }, peebee.app.draw, peebee.app.on)
-        }
-        if kind == ui.engine.EV_DOWN && showing(s) {
-            s.app.hear(.Touched)
-            s.surface.window.invalidate()
         }
         s.surface.step_hidden_with(s.app, handle, peebee.app.draw)
         if s.app.follow(mut s.surface.window) {
