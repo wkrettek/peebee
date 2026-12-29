@@ -136,6 +136,34 @@ fn App.coast(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
 fn App.resume_start(a: App, count: u64, across: u64) -> u64 {
     std.num.min(a.resume_from, count.saturating_sub(across))
 }
+
+fn Item.resume_target(i: Item) -> str {
+    if is_id(i.show) && !i.series.is_empty() { i.show.clone() } else { i.id.clone() }
+}
+
+/// A refresh can move the open title, even while the player covers its details.
+fn App.fit_home_row(mut a: App, across: u64, wide: u64) {
+    if a.panel.depth == 0 || a.panel.depth >= a.screens.len() { return }
+    let .Page { id } = a.screens[a.panel.depth] else { return }
+    if a.panel.grid == in_rows().child("latest").child("cards") {
+        if !a.host.ios() {
+            if a.panel.index >= across { a.more_latest = true }
+            return
+        }
+        let .Some(s) = a.shelf("latest") else { return }
+        let selected = s.items.find_index({ i => i.id == id }) ?? return
+        if a.more_latest { a.panel.index = selected; return }
+        a.recent_from = a.panel.fit_row(selected, a.recent_start(s.items.len(), across), across)
+    } else if a.host.ios() && a.panel.grid == in_rows().child("resume") {
+        let row = a.going_on()
+        let selected = a.resume_start(row.len(), a.wide) + a.panel.index
+        if selected >= row.len() || row[selected].resume_target() != id {
+            selected = row.find_index({ i => i.resume_target() == id }) ?? return
+        }
+        a.resume_from = a.panel.fit_row(selected, a.resume_start(row.len(), wide), wide)
+    }
+}
+
 fn App.resume_end(a: App, count: u64, across: u64) -> u64 {
     std.num.min(count, a.resume_start(count, across) + across + if a.glide.part > 0.0 { 1 } else { 0 })
 }
@@ -546,7 +574,7 @@ fn going_on(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             let row = if a.host.ios() { a.strip(.Continue, start, all.len(), across, room) }
                 else { Strip { first: start, end: a.resume_end(all.len(), across), width: .Fixed(room + part * (w + GAP)) } }
             v.row("line", ui.Box { w: row.width, gap: GAP }) { mut v =>
-                for n in row.first..row.end { going_card(a, all[n], w, t, mut v) }
+                for n in row.first..row.end { going_card(a, all[n], n - row.first, w, t, mut v) }
             }
         }
         // Keep a swipe going across the gaps.
@@ -571,10 +599,10 @@ fn carousel_button(mut v: ui.View<Msg>, key: str, label: str, mark: str, move ac
     }
 }
 
-fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+fn going_card(a: App, i: Item, index: u64, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let h = (w * 9.0 / 16.0).floor()
     let name = i.main_title()
-    let target = if is_id(i.show) && !i.series.is_empty() { i.show.clone() } else { i.id.clone() }
+    let target = i.resume_target()
     v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
         v.stack("play", ui.Box { h: .Fixed(h) }) { mut v =>
             let open = v.scope_id().child("open")
@@ -609,7 +637,7 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
         v.stack("name", ui.Box { h: .Fixed(UNDER_H) }) { mut v =>
             // In a browser `ui` shows it here by itself.
             let here = !a.host.overlays && a.focus == v.scope_id().child("open")
-            v.button_box("open", name, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), border: .Some(if here { t.text } else { ui.Color.clear() }), border_w: 2.0, radius: 6.0 }), .Card { id: target, grid: in_rows().child("resume"), index: 0 })
+            v.button_box("open", name, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), border: .Some(if here { t.text } else { ui.Color.clear() }), border_w: 2.0, radius: 6.0 }), .Card { id: target, grid: in_rows().child("resume"), index })
             carousel_wheel(mut v, .Continue)
             v.col("words", ui.Box { h: .Fill, gap: 3.0, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
                 let (big, small) = (ui.Font.sized(15.0, ui.FACE_SEMIBOLD), ui.Font.sized(13.0, ui.FACE_REGULAR))
