@@ -89,7 +89,7 @@ pub enum Do {
     FullScreen { on: bool }
     NativePlayer
     Caption { line: str }
-    Subtitles { names: Vec<str>, selected: i64 }
+    Subtitles { names: Vec<str>, selected: i64, picture: bool }
     /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
     /// `whole` is a sheet of previews, which must keep its size. Others are posters.
     Picture { url: str, whole: bool }
@@ -151,6 +151,7 @@ pub enum Event {
     /// Someone used a media key, the lock screen or a headset.
     Remote { press: Remote }
     SelectSubtitle { index: i64 }
+    NativeSubtitle
     /// `id` is the host's number for the picture, or 0 if there is none to be had.
     Picture { url: str, id: u32 }
     /// Whether the text reached the clipboard.
@@ -620,10 +621,10 @@ pub fn App.take(mut a: App) -> Vec<Do> {
     a.doze()
     a.tune()
     if a.system_player() && a.player.system_controls {
-        let which = a.player.selected_subtitle()
+        let which = a.player.track
         if a.player.shown_track != which || a.todo.any({ d => d is .NativePlayer }) {
             a.player.shown_track = which
-            a.todo.push(.Subtitles { names: a.player.subtitle_names(), selected: if which is .Some(i) { i.to_i64() } else { -1 } })
+            a.send_subtitles()
         }
     }
     std.mem.take(mut a.todo)
@@ -685,8 +686,10 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Copied { id, ok } => a.copied(id, ok)
         .Gathered { id, name, system, screen, driver } => a.gathered(move id, move name, move system, move screen, move driver)
         .Remote { press } => a.remote(press)
+        .NativeSubtitle => if a.system_player() && a.player.system_controls { a.subtitle(.None, true) }
         .SelectSubtitle { index } => if a.system_player() && a.player.system_controls && index >= -1 {
-            a.subtitle(if index == -1 { .None } else { .Some(index.to_u64()) })
+            if index == -1 && a.player.track.is_none() && a.player.change.is_none() { a.apply_subtitle(.None) }
+            else { a.subtitle(if index == -1 { .None } else { .Some(index.to_u64()) }) }
         }
         .Follow { trail } => a.follow_trail(trail)
     }

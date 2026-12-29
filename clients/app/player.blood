@@ -1173,6 +1173,7 @@ fn App.apply_sound(mut a: App, index: i64) {
 }
 
 struct StreamChange {
+    native: bool = false
     which: Option<u64> = .None, picture: i64, audio: i64 = -1, quality: i64 = -1, direct: bool = false, session: str = "", repacked: bool = false
 }
 
@@ -1235,6 +1236,7 @@ fn App.staged(mut a: App, ok: bool, why: str = "playback failed") {
         a.player.awake = a.player.at + STAY
         let what = if c.audio >= 0 { "audio" } else if c.quality >= 0 { "quality" } else { "subtitles" }
         a.note = "Couldn't switch $what · $why"
+        if c.native { a.send_subtitles() }
         return
     }
     a.player.direct = c.direct
@@ -1249,11 +1251,16 @@ fn App.staged(mut a: App, ok: bool, why: str = "playback failed") {
     }
     if c.picture != a.picture() {
         a.player.drawn = .Some(c.picture)
-        a.apply_subtitle(c.which)
+        a.apply_subtitle(c.which, c.native)
     } else if c.audio >= 0 { a.tell_now(.Ignored) }
 }
 
-fn App.subtitle(mut a: App, which: Option<u64>) {
+fn App.send_subtitles(mut a: App) {
+    let selected = if a.player.track is .Some(i) { i.to_i64() } else { -1 }
+    a.todo.push(.Subtitles { names: a.player.subtitle_names(), selected, picture: a.picture() >= 0 })
+}
+
+fn App.subtitle(mut a: App, which: Option<u64>, native: bool = false) {
     a.player.choosing = .Nothing
     if !a.player.open || which is .Some(i) && i >= a.player.tracks.len() { return }
     let was = a.picture()
@@ -1261,12 +1268,13 @@ fn App.subtitle(mut a: App, which: Option<u64>) {
     if a.host.stages && a.player.started && !a.player.failed {
         let c = a.requested()
         c.which = which
+        c.native = native
         c.picture = picture
         a.switch_to(move c)
         if picture != was { return }
     }
     if which == a.player.track { return }
-    a.apply_subtitle(which)
+    a.apply_subtitle(which, native)
     if picture == was || a.player.failed { return }
     a.player.drawn = .Some(picture)
     a.player.started = false
@@ -1276,7 +1284,7 @@ fn App.subtitle(mut a: App, which: Option<u64>) {
     a.ask_stream()
 }
 
-fn App.apply_subtitle(mut a: App, which: Option<u64>) {
+fn App.apply_subtitle(mut a: App, which: Option<u64>, native: bool = false) {
     a.player.track = which
     a.player.cues = []
     a.player.script = .None
@@ -1284,6 +1292,7 @@ fn App.apply_subtitle(mut a: App, which: Option<u64>) {
     a.player.line = ""
     a.player.alert = -1.0
     a.player.awake = a.player.at + STAY
+    if native { return a.fetch_cues() }
     let (language, name) = if a.player.track is .Some(i) && a.player.tracks.get_view(i) is .Some(t) { (likes_of(t), t.name.clone()) } else { ("off", "") }
     let chosen = a.show_tracks(a.player.item)
     if chosen.show.is_empty() { a.likes.subtitles = language } else { a.keep_show(ShowTracks { subtitles: language, subtitles_name: name, ..chosen }) }

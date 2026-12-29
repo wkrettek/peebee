@@ -57,7 +57,7 @@ targets:
   PeebeeTests:
     type: bundle.ui-testing
     platform: iOS
-    sources: [ tests, host/VideoRanges.swift ]
+    sources: [ tests, host/VideoRanges.swift, host/SubtitleOverlay.swift ]
     settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: org.peebee.tests, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.0", ARCHS: arm64 } }
     dependencies: [ { target: Peebee } ]
 schemes:

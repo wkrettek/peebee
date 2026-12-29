@@ -30,6 +30,7 @@ pub fn event_in(said: str) -> Option<Event> {
         "Copied" => .Some(.Copied { id: text(x, "id"), ok: truth(x, "ok") })
         "Gathered" => .Some(.Gathered { id: text(x, "id"), name: text(x, "name"), system: text(x, "system"), screen: text(x, "screen"), driver: text(x, "driver") })
         "Follow" => .Some(.Follow { trail: listed(x, "trail") })
+        "NativeSubtitle" => .Some(.NativeSubtitle)
         "SelectSubtitle" => .Some(.SelectSubtitle { index: x.get_view("index")?.as_i64()? })
         "Remote" => .Some(.Remote { press: remote(x.get_view("press")?)? })
         "Picture" => .Some(.Picture { url: text(x, "url"), id: whole(x, "id").to_u32() })

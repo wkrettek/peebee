@@ -79,7 +79,7 @@ final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
     private(set) var controller: AVPlayerViewController?
     private(set) var inPicture = false
     private let subtitle = SubtitleOverlay()
-    var selectSubtitle: (Int) -> Void = { _ in }
+    var selectSubtitle: (Int?) -> Void = { _ in }
     private var prepared: AVPlayerViewController?
     private weak var presenter: UIViewController?
 
@@ -112,7 +112,9 @@ final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
     }
 
     func caption(_ line: String) { subtitle.caption(line) }
-    func subtitles(_ names: [String], selected: Int) { subtitle.tracks(names, selected: selected) }
+    func subtitles(_ names: [String], selected: Int, picture: Bool = false) {
+        subtitle.tracks(names, selected: selected, picture: picture)
+    }
 
     func close() {
         guard let vc = controller else { return }

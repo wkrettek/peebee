@@ -10,6 +10,13 @@ func subtitleFrame(safe: CGRect, video: CGRect, size: CGSize, controls: Bool) ->
     return CGRect(x: safe.midX - size.width / 2, y: max(safe.minY, y), width: size.width, height: size.height)
 }
 
+func subtitleText(_ strings: [NSAttributedString]) -> String {
+    var seen = Set<String>()
+    return strings.flatMap { $0.string.components(separatedBy: .newlines) }
+        .map { $0.trimmingCharacters(in: .whitespaces) }
+        .filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: "\n")
+}
+
 final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
     private weak var player: AVPlayerViewController?
     private let label = UILabel()
@@ -22,10 +29,12 @@ final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
     private var native: AVMediaSelectionOption?
     private var names: [String] = []
     private var selected = -1
+    private var picture = false
+    private var restoring: Any?
     private var controls = false
-    private var select: ((Int) -> Void)?
+    private var select: ((Int?) -> Void)?
 
-    func attach(to player: AVPlayerViewController, select: @escaping (Int) -> Void) {
+    func attach(to player: AVPlayerViewController, select: @escaping (Int?) -> Void) {
         guard let overlay = player.contentOverlayView else { return }
         self.player = player
         self.select = select
@@ -76,6 +85,8 @@ final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
         watches = []
         stopWatching()
         names = []
+        restoring = nil
+        picture = false
         selected = -1
         select = nil
         player?.view.removeGestureRecognizer(tap)
@@ -96,7 +107,8 @@ final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
         setNeedsLayout()
     }
 
-    func tracks(_ names: [String], selected: Int) {
+    func tracks(_ names: [String], selected: Int, picture: Bool) {
+        self.picture = picture
         self.names = names
         self.selected = selected
         if selected >= 0 { clearNative() }
@@ -104,6 +116,7 @@ final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
     }
 
     private func clearNative() {
+        restoring = nil
         guard native != nil, let group else { return }
         native = nil
         item?.select(nil, in: group)
@@ -120,8 +133,7 @@ final class SubtitleOverlay: UIView, UIGestureRecognizerDelegate {
             let index = offset - 1
             return UIAction(title: name, state: native == nil && index == selected ? .on : .off) { [weak self, weak player] _ in
                 guard let self, let player, player === self.player else { return }
-                clearNative()
-                if selected == index { updateMenu() }
+                if selected == index { clearNative(); updateMenu() }
                 select?(index)
             }
         }
@@ -183,20 +195,24 @@ extension SubtitleOverlay: AVPlayerItemLegibleOutputPushDelegate {
     private func watchItem() async {
         let current = player?.player?.currentItem
         guard item !== current else { return }
+        if let native { restoring = native.propertyList() }
         stopWatching()
         updateMenu()
         guard let current else { return }
         item = current
         guard let group = try? await current.asset.loadMediaSelectionGroup(for: .legible), item === current else { return }
         self.group = group
-        if !names.isEmpty { current.select(nil, in: group) }
+        if let restoring {
+            self.restoring = nil
+            current.select(group.mediaSelectionOption(withPropertyList: restoring), in: group)
+        } else if !names.isEmpty { current.select(nil, in: group) }
         let output = current.outputs.first { $0 is AVPlayerItemLegibleOutput } as? AVPlayerItemLegibleOutput
         output?.setDelegate(self, queue: .main)
         selectionWatch = NotificationCenter.default.addObserver(forName: AVPlayerItem.mediaSelectionDidChangeNotification,
                                                                 object: current, queue: .main) { [weak self] _ in
             self?.selectionChanged()
         }
-        if names.isEmpty { selectionChanged() }
+        selectionChanged()
     }
 
     private func selectionChanged() {
@@ -205,15 +221,14 @@ extension SubtitleOverlay: AVPlayerItemLegibleOutputPushDelegate {
         guard option != native else { return }
         native = option
         display("")
-        if native != nil && selected >= 0 { select?(-1) }
+        if native != nil && selected >= 0 { select?(nil) }
         updateMenu()
     }
 
     func legibleOutput(_ output: AVPlayerItemLegibleOutput, didOutputAttributedStrings strings: [NSAttributedString],
                        nativeSampleBuffers: [Any], forItemTime time: CMTime) {
         guard native != nil, player?.player?.currentItem?.outputs.contains(output) == true else { return }
-        var seen = Set<String>()
-        display(strings.map(\.string).filter { seen.insert($0).inserted }.joined(separator: "\n"))
+        if !picture { display(subtitleText(strings)) }
     }
 
     func outputSequenceWasFlushed(_ output: AVPlayerItemOutput) {

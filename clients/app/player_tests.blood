@@ -1257,7 +1257,7 @@ test "APP-20 closing the iOS player stops the film and returns to Home" {
     a.hear(.Reply { id, status: 200, body: FILE })
     let started = a.take()
     assert started.any({ d => d is .NativePlayer })
-    assert started.any({ d => d is .Subtitles { names, selected } && names == ["English", "French"] && selected == 0 })
+    assert started.any({ d => d is .Subtitles { names, selected, .. } && names == ["English", "French"] && selected == 0 })
     let .Some(off) = event_in(r#"{"SelectSubtitle":{"index":-1}}"#) else { assert false; return }
     a.hear(move off)
     assert a.player.track.is_none() && a.take().any({ d => d is .Subtitles { selected, .. } && selected == -1 })
@@ -1292,4 +1292,31 @@ test "APP-20 stay in the selected iOS player when retrying a missing picture" {
     a.hear(.Reply { id, status: 200, body: STREAM })
     assert a.take().any({ d => d is .NativePlayer })
     assert a.likes.peebee_player
+}
+
+test "APP-27 a native caption choice keeps the saved language and waits for picture switches" {
+    let a = watching(48.0, FILE)
+    a.host.stages = true
+    a.host.overlays = true
+    a.host.under = true
+    a.likes.subtitles = "eng"
+    heard(mut a)
+    let .Some(native) = event_in("\"NativeSubtitle\"") else { assert false; return }
+    a.hear(move native)
+    let work = a.take()
+    assert a.player.track.is_none() && a.likes.subtitles == "eng" && !work.any({ d => d is .Keep { .. } })
+    a.player.tracks.push(Track { index: 4, name: "Disc", url: "", language: "eng" })
+    a.hear(.SelectSubtitle { index: 2 })
+    assert !a.take().any({ d => d is .Subtitles { .. } })
+    a.hear(.Staged { ok: false })
+    assert !a.take().any({ d => d is .Subtitles { .. } }) && a.player.track.is_none()
+    a.hear(.SelectSubtitle { index: 2 })
+    a.hear(.Staged { ok: true })
+    assert a.take().any({ d => d is .Subtitles { selected: 2, .. } })
+    let saved = a.likes.subtitles.clone()
+    a.hear(.NativeSubtitle)
+    a.hear(.Staged { ok: true })
+    assert a.player.track.is_none() && a.likes.subtitles == saved && !a.take().any({ d => d is .Keep { .. } })
+    a.hear(.SelectSubtitle { index: -1 })
+    assert a.likes.subtitles == "off"
 }
