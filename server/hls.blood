@@ -123,12 +123,13 @@ priv fn file_info(mut j: peebee.J, a: peebee.Ask, body: std.json.Value, profile:
         .Stream(recipe) => {
             let rough = recipe.copy_video && !recipe.mp4 && recording(i) && profile is .Some(p) && peebee.pick.flag(p, "GoesByPieceTimes", false)
             let plan = make_plan(i, peebee.pick.Recipe { rough, follows: !recipe.copy_video && peebee.talk.with_ours(a, st), ..recipe }, i.beside.len().to_i64(), session, me, st)
+            plan.start_ticks = asked_number(a, body, "StartTimeTicks")? ?? 0
             j.all(["SupportsDirectPlay", "SupportsDirectStream"], false)
             j.b("SupportsTranscoding", true)
-            j.s("TranscodingUrl", "/videos/${i.file_id().hex()}/master.m3u8?${plan.query}")
+            j.s("TranscodingUrl", "/videos/${i.file_id().hex()}/master.m3u8?${plan.playlist_query()}")
             j.s("TranscodingSubProtocol", "hls")
             j.s("TranscodingContainer", if recipe.mp4 { "mp4" } else { "ts" })
-            if likely && asked_flag(a, body, "IsPlayback") { st.orders.push(.Prepare { plan, at: std.num.max(asked_number(a, body, "StartTimeTicks")? ?? 0, 0) / 10 }) }
+            if likely && asked_flag(a, body, "IsPlayback") { st.orders.push(.Prepare(plan)) }
         }
     }
     j.key("MediaStreams")
@@ -251,7 +252,9 @@ priv fn plan_of(a: peebee.Ask, st: peebee.State) -> peebee.media.Plan fails { pe
         copy_video: draw is .None && (mp4 || a.q_is("VideoCodec", "copy") && v.codec == "h264"), copy_audio: a.q_is("AudioCodec", "copy") && sound is .Some(s) && (peebee.pick.stream_carries(s.codec) || mp4 && peebee.pick.mp4_carries(s.codec))
         video_rate: between(a.q_int("VideoBitrate")? ?? 0, 0, peebee.pick.MOST_RATE), height: between(a.q_int("MaxHeight")? ?? 0, 0, 4320), channels: between(a.q_int("MaxAudioChannels")? ?? 2, 1, peebee.pick.MOST_CHANNELS)
     }
-    make_plan(i, r, beside, a.q("PlaySessionId") ?? "", a.user()?, st)
+    let plan = make_plan(i, r, beside, a.q("PlaySessionId") ?? "", a.user()?, st)
+    plan.start_ticks = a.q_int("StartTimeTicks")? ?? 0
+    plan
 }
 priv fn between(n: i64, low: i64, high: i64) -> i64 { std.num.max(low, std.num.min(n, high)) }
 priv fn find(i: peebee.Item, kind: str, index: i64) -> Option<view peebee.Track> from { i } {
@@ -274,7 +277,7 @@ priv fn master(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.
         size = ",RESOLUTION=${(if r.copy_video { v.width } else { peebee.tracks.shown_width(v) }) * height / v.height / 2 * 2}x${height / 2 * 2}"
     }
     let rate = if r.video_rate > 0 { r.video_rate + peebee.pick.SOUND_RATE } else if i.media.bitrate > 0 { i.media.bitrate } else { 8000000 }
-    let (start, end) = ("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=$rate$size", "\nmain.m3u8?${p.query}\n")
+    let (start, end) = ("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=$rate$size", "\nmain.m3u8?${p.playlist_query()}\n")
     if r.mp4 && find(i, "Video", r.video) is .Some(v) {
         // A player goes by these words to decide whether it can play the stream at all.
         let sound = if r.audio is .Some(n) && find(i, "Audio", n) is .Some(t) { ",${if r.copy_audio { sound_words(t.codec) } else { "mp4a.40.2" }}" } else { "" }
