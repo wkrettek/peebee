@@ -1,47 +1,76 @@
-# Makes a release from a tag:
-#   tools/version.sh 0.2.0, merge that, then:  git tag v0.2.0 && git push origin v0.2.0
-# It builds the archives and the container image, tries them, and leaves a draft of the release for the maintainer to
-# read and publish. Publishing it brings out the image too, as ghcr.io/OWNER/peebee:0.2.0, from the server's archive in it.
-#   gh workflow run release     does the same without a tag, and then keeps and publishes nothing
+# Build deployable archives on main or by hand. Tags promote the tested files from main.
 name: release
 on:
   push:
+    branches: [main]
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   release: { types: [published] }
   workflow_dispatch: {}
 permissions: { contents: read }
-concurrency: { group: release }
 jobs:
-  release:
-    if: github.event_name != 'release'
-    # As new as the oldest system that the desktop app runs on. The server is built on Debian 12, in a container.
+  linux:
+    if: github.ref_type == 'branch'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    permissions:
-      contents: write # the draft
-      id-token: write # the attestation, and the next one too
-      attestations: write
     steps:
-      # This repository has SHA-256 object names. Checkout before 6.0.3 can't fetch them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: Is the tag the version that the programs say?
-        run: |
-          version="$(tools/version.sh)"
-          [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "The tag is $GITHUB_REF_NAME, but this is $version. Run tools/version.sh first."; exit 1; }
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.peebee/film-*, key: "film-${{ hashFiles('clients/film/build.sh') }}" }
       - run: tools/setup.sh clients
       - run: . ~/.peebee/env && tools/archive.sh && tools/archive-app.sh && tools/image.sh
       # The tests of what they do have run before the merge. This is only whether they install and start.
       - run: . ~/.peebee/env && tools/try-install.sh debian12 && tools/try-image.sh && tools/try-app.sh debian13
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: linux-x86-64
+          path: build/peebee-*-linux-x86-64.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
 
+  mac:
+    if: github.ref_type == 'branch'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.peebee/film-*, key: "film-mac-${{ hashFiles('clients/film/build.sh') }}" }
+      - run: tools/setup.sh mac
+      - run: brew install esbuild llvm@22 lld@22
+      - run: . ~/.peebee/env && tools/archive-mac.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: macos-arm64
+          path: build/peebee-*-macos-arm64.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          version="$(tools/version.sh)"
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "Expected v$version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          tools/download-release.sh
       # GitHub signs which commit and workflow made these files. In a private repository that needs its Enterprise plan.
       # To check one:  gh attestation verify FILE --repo OWNER/peebee
-      - if: github.ref_type == 'tag' && !github.event.repository.private
+      - if: github.event.repository.private == false
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: { subject-path: build/peebee-*.tar.gz }
-      - if: github.ref_type == 'tag'
-        name: A draft of the release
+      - name: A draft of the release
         env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
         run: |
           sed "s/VERSION/$VERSION/g" packaging/release-notes.md >build/notes.md
