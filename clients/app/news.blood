@@ -76,7 +76,9 @@ fn App.rested(mut a: App) {
     }
     let stale = std.mem.replace(mut a.tuned.stale, false)
     a.tuned.onward = false
-    if a.panel.depth > 0 { a.panel.stale = true }
+    if a.panel.depth > 0 {
+        if stale { a.panel.stale = true } else { a.panel.onward = true }
+    }
     if !stale {
         if a.screen() is .Home {
             a.tuned.resting = true

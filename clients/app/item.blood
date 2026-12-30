@@ -470,14 +470,14 @@ fn App.marked(mut a: App, id: str, what: Flag, sent: bool, v: std.json.Value) {
         a.changes[at].upto = a.last_id
         // It may also have changed what belongs on another screen, if the person is there by now.
         let here = a.screen() is .Page { id: on } && on == id
-        if a.sorted() is .Some(grid) {
+        if a.sorted(true) is .Some(grid) {
             let part = a.part(grid)
             let changed = if what is .Favourite { part.favourites } else { part.seen != .All || a.order(grid).0 == .Watched }
             if changed {
-                if here { a.panel.stale = true }
+                if here || a.panel.depth > 0 && !a.inline_open() { a.panel.stale = true }
                 else if a.inline_open() || what is .Favourite { a.ask_grid(grid, false) }
             }
-            if what is .Played && grid == EVERYTHING && a.inline_open() { a.panel.onward = true }
+            if what is .Played && grid == EVERYTHING && a.panel.depth > 0 { a.panel.onward = true }
         }
         if what is .Played && (!here || a.changes[at].doubt) { a.enter() }
     }

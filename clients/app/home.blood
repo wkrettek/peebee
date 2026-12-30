@@ -41,8 +41,9 @@ fn App.home_shortcut(mut a: App, search: bool) {
 }
 
 /// What the choices above a list are for.
-fn App.sorted(a: App) -> Option<str> {
-    match a.browsing() {
+fn App.sorted(a: App, behind: bool = false) -> Option<str> {
+    let screen = if behind && a.panel.depth > 0 && a.panel.depth < a.screens.len() { a.screens[a.panel.depth - 1].clone() } else { a.browsing() }
+    match screen {
         .Library { id, .. } => .Some(id)
         .Home => .Some(EVERYTHING)
         _ => .None
