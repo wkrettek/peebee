@@ -320,7 +320,8 @@ nearest row of posters before the rest of the detail artwork. It counts decoded 
 targets 256 MiB of recent images and halves that target down to 64 MiB on iOS memory warnings.
 Returning to the foreground restores one step. The native renderers reserve 32 of their 256 image
 slots for other work. Desktop dispatches up to four picture requests per session across five
-workers. A previous session’s requests can still finish after sign-out. Each host echoes the
+workers. The browser limits pictures to five so an API request can use the sixth HTTP/1.1
+connection. iOS allows six pictures. Requests can finish after sign-out. Each host echoes the
 session number so the app can discard those replies even if the new session requests the same URL.
 
 A poster stays in `~/.cache/peebee/posters` under the SHA-256 of its address, which has a tag that changes with

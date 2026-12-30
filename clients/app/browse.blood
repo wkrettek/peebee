@@ -779,7 +779,7 @@ enum PictureUse { Visible, Nearby, Detail }
 
 /// Reconsider unsent work on every viewport change. Already sent requests occupy a slot until the host replies.
 fn App.request_pictures(mut a: App, paths: [str], kind: PictureUse = .Visible) {
-    let slots: u64 = if a.host.ios() { 6 } else { 4 }
+    let slots: u64 = if a.host.ios() { 6 } else if a.host.web() { 5 } else { 4 }
     // The first warning releases detail artwork, the next one also releases nearby rows.
     let release = kind is .Detail || kind is .Nearby && a.picture_limit < MAX_PIXELS
     let full = !(kind is .Visible) && a.picture_pixels >= a.picture_limit
