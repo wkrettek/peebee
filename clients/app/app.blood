@@ -739,7 +739,10 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.picture_limit = std.num.max(MAX_PIXELS / 4, a.picture_limit / 2)
             a.trim_pictures(true)
         }
-        .Foreground => a.foreground()
+        .Foreground => {
+            a.picture_limit = std.num.min(MAX_PIXELS, a.picture_limit * 2)
+            a.foreground()
+        }
         .Closing => {
             a.pan = .None
             a.closing()

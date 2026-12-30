@@ -316,8 +316,10 @@ Draw them with `poster()` in `browse.blood`.
 native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
 
 The shared app requests visible pictures before nearby rows. It counts decoded pixels across hosts,
-targets 256 MiB of recent images and reduces that target on iOS memory warnings. The native renderers reserve 32 of their 256 image slots for other work. Desktop allows four
-picture requests across five workers so one stays available for playback requests.
+targets 256 MiB of recent images and halves that target down to 64 MiB on iOS memory warnings.
+Returning to the foreground restores one step. The native renderers reserve 32 of their 256 image
+slots for other work. Desktop allows four picture requests across five workers so one stays
+available for playback requests.
 
 A poster stays in `~/.cache/peebee/posters` under the SHA-256 of its address, which has a tag that changes with
 the picture. A worker trims the oldest entries to 896 MiB when the folder exceeds 1 GiB. `perf/native.mjs` measures the native client.

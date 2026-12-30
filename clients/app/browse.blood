@@ -743,32 +743,38 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>, first: u64, s
     if a.browsing() is .Home && a.trusts() && !a.avatar.is_empty() { need.push(a.avatar.clone()) }
     let art: Vec<str> = []
     if a.host.ios() { a.warm_cards(scene, mut art) }
-    a.picture_round += 1
+    // Keep two ages per viewport so a warning can release prefetches first.
+    a.picture_round += 2
     if !other.is_empty() { let _ = a.touch_picture(other) }
     if !background.is_empty() { a.request_pictures([background]) }
     a.request_pictures(need)
     if a.picture_limit > MAX_PIXELS / 4 {
         if !banner.is_empty() { a.request_pictures([banner]) }
-        a.request_pictures(art, true)
-        a.request_pictures(nearby, true)
+        if a.picture_limit == MAX_PIXELS { a.request_pictures(art, .Detail) }
+        a.request_pictures(nearby, .Nearby)
     }
     if !(a.screen() is .Player) || a.player.song { a.trim_pictures(false) }
 }
 
-fn App.touch_picture(mut a: App, path: str) -> bool {
+fn App.touch_picture(mut a: App, path: str, expendable: bool = false) -> bool {
     let round = a.picture_round
     a.pictures.modify(path) { mut p =>
-        if p is .Here(id, n, _) { p = .Here(id, n, round) }
+        if p is .Here(id, n, used) && used != round { p = .Here(id, n, if expendable { round - 1 } else { round }) }
         else if p is .Failed(_) { p = .Failed(round) }
     }
 }
 
+@derive(Copy)
+enum PictureUse { Visible, Nearby, Detail }
+
 /// Reconsider unsent work on every viewport change. Already sent requests occupy a slot until the host replies.
-fn App.request_pictures(mut a: App, paths: Vec<str>, speculative: bool = false) {
+fn App.request_pictures(mut a: App, paths: Vec<str>, kind: PictureUse = .Visible) {
     let slots: u64 = if a.host.ios() { 6 } else { 4 }
-    let full = speculative && a.picture_pixels >= a.picture_limit
+    // The first warning releases detail artwork, the next one also releases nearby rows.
+    let release = kind is .Detail || kind is .Nearby && a.picture_limit < MAX_PIXELS
+    let full = !(kind is .Visible) && a.picture_pixels >= a.picture_limit
     for path in paths {
-        if a.touch_picture(path) || full || a.loading_pictures.len() >= slots { continue }
+        if a.touch_picture(path, release) || full || a.loading_pictures.len() >= slots { continue }
         let url = "${a.me.server}$path"
         if !a.loading_pictures.insert(url.clone()) { continue }
         a.pictures.insert(path.clone(), .Coming)
@@ -785,8 +791,9 @@ fn App.trim_pictures(mut a: App, pressure: bool) {
     if !pressure && a.pictures.len() <= kept && a.picture_pixels <= a.picture_limit { return }
     let old: Vec<(u64, str)> = []
     let round = a.picture_round
+    let cutoff = if pressure { round } else { round.saturating_sub(1) }
     a.pictures.for_each { path, p =>
-        if p is .Here(_, _, used) && used != round { old.push((used, path.clone())) }
+        if p is .Here(_, _, used) && used < cutoff { old.push((used, path.clone())) }
     }
     a.pictures.retain { _, p => !(p is .Failed(used) && used != round) }
     old.sort_by { x, y => x.0.cmp(y.0) }
