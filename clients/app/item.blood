@@ -43,6 +43,8 @@ pub struct Item {
 pub struct Shelf { pub key: str, pub items: Vec<Item>, partial: bool = false
     /// Whether it is only what was known before, and the server is still being asked.
     old: bool = false
+    /// Prepared for this card and kept current alongside the visible lists.
+    card: str = "", asked: u64 = 0
 }
 
 /// What the person last chose for an item. An answer to request `upto` or an earlier one may be older
@@ -75,6 +77,7 @@ fn App.undo(mut a: App) {
 }
 
 fn App.restore_place(mut a: App, l: Lost) {
+    a.cancel_card_requests()
     for s in mut a.shelves { for i in mut s.items { if i.id == l.id {
         i.played = l.played
         i.position = l.position
@@ -256,7 +259,7 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
         if first < row.len() { row[first].id.clone() } else { "" }
     } else { "" }
     a.shelves.retain { s => s.key != key }
-    a.shelves.push(Shelf { key: key.clone(), partial: total > items.len().to_i64(), items })
+    a.put_shelf(Shelf { key: key.clone(), partial: total > items.len().to_i64(), asked, items })
     if !visible.is_empty() && a.going_on().find_index({ i => i.id == visible }) is .Some(n) { a.resume_from = n }
     // An item opened by its address is only now known to be a show or album.
     if a.screen() is .Page { id } && key == "page/$id" && a.shelf("show/$id") is .None && !a.expects(.Shelf { key: "show/$id" }) {
@@ -288,11 +291,20 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
 
 /// What is known about an item: its own page's answer if that is in, or else any list it is in.
 pub fn App.item(a: App, id: str) -> Option<Item> {
-    if a.shelf("page/$id") is .Some(s) && !s.items.is_empty() { return .Some(s.items[0].clone()) }
+    if a.shelf("page/$id") is .Some(s) && s.card.is_empty() && !s.items.is_empty() { return .Some(s.items[0].clone()) }
     if a.host.ios() && a.shelf("resume") is .Some(s) {
         for i in s.items { if i.id == id { return .Some(i.clone()) } }
     }
-    for s in a.shelves { for i in s.items { if i.id == id { return .Some(i.clone()) } } }
+    for s in a.shelves {
+        if !s.card.is_empty() { continue }
+        for i in s.items { if i.id == id { return .Some(i.clone()) } }
+    }
+    // An episode in Continue watching can be the only card for its show.
+    if a.host.ios() && a.screen() is .Page { id: open } && open == id && a.expects(.Shelf { key: "page/$id" }) {
+        for e in a.going_on() { if e.show == id && !e.series.is_empty() {
+            return .Some(Item { id: e.show.clone(), kind: "Series", title: e.series.clone(), poster: e.poster.clone() })
+        } }
+    }
     // Without the server, what is known of a film that is taken along.
     a.packed_item(id)
 }
@@ -339,6 +351,7 @@ fn plays_songs(profile: str) -> bool {
 fn App.enter(mut a: App) {
     if a.screens.len() <= a.panel.depth { a.panel = Panel {} }
     let user = "userId=${a.me.user}"
+    if a.host.ios() && a.screen() is .Home | .Library { .. } { a.keep_cards() }
     // A poster that couldn't be had gets another chance.
     a.pictures.retain { _, p => !(p is .Failed) }
     // A bookmark can open before the library kinds arrive.
@@ -352,7 +365,7 @@ fn App.enter(mut a: App) {
         .InLists { id } => a.ask_lists(id)
         .Home => {
             let song = if a.player.song { a.player.item.clone() } else { "" }
-            a.shelves.retain { s => !s.key.contains("/") || !song.is_empty() && s.key.starts_with("tracks/") && s.items.any({ i => i.id == song }) }
+            a.shelves.retain { s => !s.card.is_empty() || !s.key.contains("/") || !song.is_empty() && s.key.starts_with("tracks/") && s.items.any({ i => i.id == song }) }
             a.recall("views", "/UserViews?$user")
             a.ask(.Views, "GET", "/UserViews?$user", "")
             a.ask_reports()
@@ -364,9 +377,12 @@ fn App.enter(mut a: App) {
         }
         .Library { id, name: _ } => if a.lists.get_cloned(id) is .Some(kind) { a.ask_list(id, kind) } else { a.ask_grid(id, false) }
         .Page { id } => {
+            for s in mut a.shelves { if s.card == id { s.card = "" } }
             a.ask_for("page/$id", "/Items/$id?$user")
             let show = a.item(id) is .Some(i) && i.kind == "Series" || a.shelf("show/$id") is .Some(_) || a.expects(.Shelf { key: "show/$id" })
-            if show { a.ask_for("show/$id", "/Shows/$id/Episodes?$user") }
+            if a.waiting.find_index({ w => w.want is .CardShow { id: item } && item == id }) is .Some(n) {
+                a.waiting[n].want = .Shelf { key: "show/$id" }
+            } else if show { a.ask_for("show/$id", "/Shows/$id/Episodes?$user") }
         }
     }
 }
@@ -425,6 +441,7 @@ fn App.found(mut a: App, term: str, episodes: bool, move items: Vec<Item>, asked
 }
 
 fn App.set_flag(mut a: App, id: str, what: Flag, to: bool) {
+    a.cancel_card_requests()
     for s in mut a.shelves { for i in mut s.items { if i.id == id { i.set(what, to) } } }
 }
 fn Item.set(mut i: Item, what: Flag, to: bool) {

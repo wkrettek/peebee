@@ -855,6 +855,7 @@ fn Player.report(p: Player) -> str {
 /// The film's page is right at once, by the server's usual rule, and not only when it has answered: nothing to
 /// resume in the first 5% or in anything shorter than five minutes, and watched after 90%.
 fn App.left_at(mut a: App, id: str, at: i64) {
+    a.cancel_card_requests()
     for s in mut a.shelves { for i in mut s.items { if i.id == id && i.ticks > 0 {
         let seen = at > i.ticks / 10 * 9
         i.position = if seen || i.ticks < ticks(300.0) || at < i.ticks / 20 { 0 } else { at }
