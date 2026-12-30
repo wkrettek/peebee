@@ -140,7 +140,7 @@ fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>, row: Option<
             hears(a.plays(e), mut v, row)
             if a.adrift && a.focus == play { v.key(.Enter, ui.Mods {}, .Play { id: e.id.clone(), from: e.position }) }
             let hot = v.is_hovered(play) || a.focus == play
-            if !poster(a, e.still, w, h, mut v) && !hot && e.number is .Some(n) {
+            if !poster(a, e.still, w, h, mut v, true) && !hot && e.number is .Some(n) {
                 v.col("fallback", CENTERED) { mut v =>
                     say(mut v, "number", "$n", ui.Style { color: .Some(t.subtle), font: ui.Font.sized(24.0, ui.FACE_BOLD) })
                     v.decorative()

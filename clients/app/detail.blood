@@ -57,7 +57,7 @@ fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
     let list = i.kind is "Series" | "MusicAlbum"
     let above = if wide && !list { std.num.max((v.height() - 540.0) * 0.38, 0.0) } else { 0.0 }
     let tint = ui.Color.over_srgb(t.bg, paint(PLATE), 0.24)
-    let behind = a.pictures.get_cloned(i.background())
+    let behind: Option<Picture> = if a.loading_card { .None } else { a.pictures.get_cloned(a.backdrop_path(i)) }
     // In a browser that picture is under the canvas, so nothing may be painted over it here.
     let page = v.style(if !(behind is .Some(.Here(_, _, _))) { ui.Style { gradient: .Some(ui.Gradient { from: tint, to: t.bg, vertical: true }) } } else { ui.Style { bg: .Some(if a.host.web() { ui.Color.clear() } else { t.bg }) } })
     v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
@@ -80,7 +80,7 @@ fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
                         about_film(a, i, room, false, t, mut v)
                     }
                 }
-                parts(a, i, room, t, mut v)
+                if !a.loading_card { parts(a, i, room, t, mut v) }
             }
             mini_player(a, t, mut v)
         }
@@ -201,11 +201,17 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
             let words = wrap(mut v, kind, label, room, 1)[0]
             if !a.inline_open() || !source.is_empty() { say(mut v, "kind", words, ui.Style { font: label, color: .Some(t.muted) }) }
             film_title(i.title, room, a.inline_open(), align, t, mut v)
-            if !facts.is_empty() {
+            if !a.loading_card && !facts.is_empty() {
                 let small = ui.Font.sized(15.0, ui.FACE_MEDIUM)
                 let words = wrap(mut v, std.text.join(facts, " · "), small, room, 2)
                 say_lines(mut v, "facts", words, ui.Style { font: small, color: .Some(t.muted) })
             }
+        }
+        if a.loading_card {
+            v.spacer("before", .Fill, .Fixed(gap))
+            quiet(mut v, "loading", "Loading…", t)
+            v.describe(0, STATUS)
+            return
         }
         // The confirmation uses the space of the bar and its margins, so no button jumps.
         if place > 0 {

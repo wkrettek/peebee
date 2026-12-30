@@ -1,0 +1,272 @@
+/// Detail pages for the cards currently in view. A tap still asks for current progress and permissions.
+namespace peebee.app
+
+struct ReadyCard {
+    id: str, series: bool
+    asked_page: bool = false, asked_show: bool = false
+    poster: str = "", wide: str = ""
+}
+
+const RECENT_CARDS: u64 = 16
+
+fn collect_cards(items: [Item], first: u64, end: u64, resume: bool, mut cards: Vec<ReadyCard>) {
+    for n in std.num.min(first, items.len())..std.num.min(end, items.len()) {
+        let i = items[n]
+        if !(i.kind is "Movie" | "Episode" | "Series") { continue }
+        let id = if resume { i.resume_target() } else { i.id.clone() }
+        if is_id(id) && !cards.any({ c => c.id == id }) {
+            let wide = if id == i.id || i.wide.starts_with("/Items/$id/") { i.wide.clone() } else { "" }
+            cards.push(ReadyCard { series: i.kind == "Series" || id != i.id, poster: i.poster.clone(), wide, id })
+        }
+    }
+}
+
+@derive(Copy, Eq)
+struct Rows { first: u64 = 0, end: u64 = 0 }
+
+@derive(Copy, Eq)
+struct CardRows {
+    resume: bool = false
+    recent: Rows = Rows {}
+    films: Rows = Rows {}
+}
+
+fn App.visible_rows(a: App, scene: ui.Scene<Msg>, at: ui.Id, area: ui.Rect, step: f32) -> Rows {
+    let .Some(grid) = scene.rect_of(at) else { return Rows {} }
+    if grid.y >= area.y + area.h || grid.y + grid.h <= area.y { return Rows {} }
+    let (top, bottom) = (area.y, area.y + area.h)
+    if a.inline_open() && a.panel.grid == at && scene.rect_of(a.panel.id()) is .Some(panel) {
+        top -= std.num.clamp(top - panel.y, 0.0, panel.h + GAP)
+        bottom -= std.num.clamp(bottom - panel.y, 0.0, panel.h + GAP)
+    }
+    let first = (std.num.max(0.0, top - grid.y + GAP) / step).to_u64()
+    let last = ((bottom - grid.y) / step).ceil().to_u64()
+    Rows { first, end: last }
+}
+
+/// The larger poster window advances in pairs of rows. Details follow the visible rows.
+fn App.rows_in_view(a: App, scene: ui.Scene<Msg>, step: f32) -> CardRows {
+    if !a.host.ios() || !(a.browsing() is .Home | .Library { .. }) { return CardRows {} }
+    let .Some(area) = scene.rect_of(a.list()) else { return CardRows {} }
+    if a.browsing() is .Library { .. } { return CardRows { films: a.visible_rows(scene, a.film_grid(), area, step) } }
+    if !a.search.value.trim().is_empty() { return CardRows { films: a.visible_rows(scene, in_rows().child("found"), area, step) } }
+    CardRows {
+        resume: scene.rect_of(in_rows().child("resume")) is .Some(row) && row.y + row.h > area.y
+        recent: a.visible_rows(scene, in_rows().child("latest").child("cards"), area, step)
+        films: a.visible_rows(scene, all_of_it(), area, step)
+    }
+}
+
+fn App.visible_cards(a: App) -> Vec<ReadyCard> {
+    let cards: Vec<ReadyCard> = []
+    let rows = a.card_rows
+    if rows.resume {
+        let all = a.going_on()
+        collect_cards(all, a.resume_start(all.len(), a.wide), a.resume_end(all.len(), a.wide), true, mut cards)
+    }
+    if rows.recent.end > 0 && a.shelf("latest") is .Some(s) {
+        let start = if a.more_latest { rows.recent.first * a.across } else { a.recent_start(s.items.len(), a.across) }
+        let end = if a.more_latest { rows.recent.end * a.across } else { start + a.across }
+        collect_cards(s.items, start, end, false, mut cards)
+    }
+    let key = if a.browsing() is .Library { id, .. } { "library/$id" } else if a.search.value.trim().is_empty() { "all" } else { "found" }
+    if rows.films.end > 0 && a.shelf(key) is .Some(s) && (key != "found" || a.found_for == a.search.value.trim()) {
+        collect_cards(s.items, rows.films.first * a.across, rows.films.end * a.across, false, mut cards)
+    }
+    cards
+}
+
+/// Load posters throughout a fling. Start the larger images as the list slows.
+pub fn App.card_motion(mut a: App, points: f32, now_ns: u64) -> bool {
+    if points.abs() > 4.0 && a.browsing() is .Home | .Library { .. } { a.cards_after = now_ns + 200_000_000 }
+    if a.cards_after == 0 { return false }
+    if now_ns < a.cards_after { return true }
+    a.cards_after = 0
+    a.moved = true
+    false
+}
+
+/// Ask once for the visible titles, and no more than two episode lists at a time.
+fn App.warm_cards(mut a: App, scene: ui.Scene<Msg>, mut need: Vec<str>) {
+    if a.cards_after != 0 || a.card_rows == (CardRows {}) || a.player.open && !a.player.song || !a.trusts() || a.unsaid() { return }
+    let visible = a.visible_cards()
+    if visible.is_empty() { return }
+    for card in mut visible {
+        if a.cards.find_index({ c => c.id == card.id }) is .Some(n) {
+            let was = a.cards.remove(n) ?? continue
+            card.asked_page = was.asked_page
+            card.asked_show = was.asked_show
+        }
+    }
+    let count = visible.len()
+    a.cards.truncate(RECENT_CARDS.saturating_sub(count))
+    visible.append_move(std.mem.take(mut a.cards))
+    a.cards = move visible
+    a.shelves.retain { s => s.card.is_empty() || a.cards.any({ c => c.id == s.card }) }
+    let user = "userId=${a.me.user}"
+    if !a.waiting.any({ w => w.want is .Cards { .. } }) {
+        let ids: Vec<str> = []
+        for n in 0..count {
+            if !a.cards[n].asked_page {
+                a.cards[n].asked_page = true
+                let key = "page/${a.cards[n].id}"
+                if a.shelf(key).is_none() && !a.expects(.Shelf { key }) { ids.push(a.cards[n].id.clone()) }
+                if ids.len() == 40 { break }
+            }
+        }
+        if !ids.is_empty() {
+            let path = "/Items?$user&ids=${std.text.join(ids, ",")}&fields=Overview,Genres,People"
+            a.ask(.Cards { ids }, "GET", path, "")
+        }
+    }
+    let busy = 0u64
+    for w in a.waiting { if w.want is .CardShow { .. } { busy += 1 } }
+    for n in 0..count {
+        if a.cards[n].series && !a.cards[n].asked_show && busy < 2 {
+            let id = a.cards[n].id.clone()
+            a.cards[n].asked_show = true
+            if a.shelf("show/$id").is_none() && !a.expects(.CardShow { id: id.clone() }) && !a.expects(.Shelf { key: "show/$id" }) {
+                busy += 1
+                a.ask(.CardShow { id: id.clone() }, "GET", "/Shows/$id/Episodes?$user", "")
+            }
+        }
+        let c = a.cards[n]
+        if a.shelf("page/${c.id}") is .Some(s) && !s.items.is_empty() {
+            a.card_art(s.items[0].poster, s.items[0].wide, mut need)
+        } else { a.card_art(c.poster, c.wide, mut need) }
+    }
+    let across = if a.compact_page { 4u64 } else { season_across(panel_room(scene.vp().w)) }
+    let left = 32u64
+    for n in 0..count {
+        if a.shelf("show/${a.cards[n].id}") is .Some(show) {
+            for m in 0..std.num.min(across, show.items.len()) {
+                let still = show.items[m].still
+                if !still.is_empty() {
+                    need.push("$still${a.still_size()}")
+                    left -= 1
+                    if left == 0 { return }
+                }
+            }
+        }
+    }
+}
+
+fn App.card_art(a: App, poster: str, wide: str, mut need: Vec<str>) {
+    if !wide.is_empty() { need.push("$wide&wide${a.wide_size()}") }
+    if !poster.is_empty() && (a.compact_page || wide.is_empty()) {
+        need.push("$poster${a.poster_size(if a.large_cover { COVER_W } else { CARD_W })}")
+    }
+}
+
+/// Keep the plot and artwork when Continue watching has a newer position.
+fn Shelf.resume_from(mut s: Shelf, resume: [Item]) {
+    for i in mut s.items {
+        if resume.find_index({ r => r.id == i.id }) is .Some(n) {
+            i.position = resume[n].position
+            i.played = resume[n].played
+            i.last = resume[n].last.clone()
+        }
+    }
+}
+
+fn detail_key(key: str) -> bool { key.starts_with("page/") || key.starts_with("show/") }
+
+fn App.put_shelf(mut a: App, move s: Shelf) {
+    if a.host.ios() {
+        if s.key == "resume" {
+            for page in mut a.shelves {
+                if page.asked < s.asked && detail_key(page.key) { page.resume_from(s.items) }
+            }
+        } else if detail_key(s.key) && a.shelf("resume") is .Some(r) && r.asked > s.asked { s.resume_from(r.items) }
+    }
+    a.shelves.push(move s)
+}
+
+/// Use the same shelves for previews and open pages so a stop or a flag change updates both.
+fn App.card_reply(mut a: App, want: Want, asked: u64, status: u64, body: str) {
+    if !worked(status) || a.saving_place() { return }
+    let v = std.json.Value.parse(body) ?? return
+    let .Some(items) = list_in(v, "Items") else { return }
+    if want is .Cards { ids } {
+        for x in items {
+            let id = text(x, "Id")
+            if !ids.contains(id) || !a.cards.any({ c => c.id == id }) || a.shelf("page/$id").is_some() { continue }
+            let i = item_in(x)
+            i.credits = .Some(std.Box.new(credits(x)))
+            let card = if a.screen() is .Page { id: open } && open == id { "" } else { id.clone() }
+            a.put_shelf(Shelf { key: "page/$id", items: [i], old: true, card, asked })
+        }
+    } else if want is .CardShow { id } && a.cards.any({ c => c.id == id }) && a.shelf("show/$id").is_none() {
+        a.put_shelf(Shelf { key: "show/$id", items: items_in(v), old: true, card: id.clone(), asked })
+    }
+}
+
+fn App.keep_cards(mut a: App) {
+    if !a.whole.is_empty() && a.screen() is .Library { id, .. } && id == a.whole { return }
+    let list = if a.screen() is .Library { id, .. } { "page/$id" } else { "" }
+    a.disregard { w => w is .Shelf { key } && key != list && detail_key(key) }
+    for s in mut a.shelves {
+        if s.card.is_empty() && s.key != list && detail_key(s.key) {
+            s.card = s.key[5..s.key.len()].clone()
+            s.old = true
+        }
+    }
+    for c in mut a.cards { c.asked_page = false; c.asked_show = false }
+}
+
+/// An answer requested before a local edit may still contain the old progress.
+fn App.cancel_card_requests(mut a: App) {
+    if a.cards.is_empty() { return }
+    a.disregard { w => w is .Cards { .. } | .CardShow { .. } }
+    for c in mut a.cards { c.asked_page = false; c.asked_show = false }
+}
+
+fn App.backdrop_path(a: App, i: Item) -> str {
+    if a.host.ios() && !i.wide.is_empty() { "${i.glimpse()}${a.wide_size()}" } else { i.background() }
+}
+
+fn App.still_size(a: App) -> str {
+    if a.host.ios() {
+        let points = if a.compact_page { STILL_W } else { 285.0 }
+        let w = (points.to_f64() * std.num.clamp(a.host.sharpness, 1.5, 3.0)).to_u64()
+        "&fillWidth=$w&fillHeight=${w * 9 / 16}&quality=90"
+    } else { a.wide_size() }
+}
+
+/// Wait for visible content only. A missing image counts as a finished request.
+pub fn App.opening_card(a: App, width: f32 = 0.0) -> bool {
+    let inline = a.inline_open()
+    if !a.note.is_empty() || !a.compact_page && !inline { return false }
+    let .Page { id } = a.screen() else { return false }
+    let .Some(i) = a.item(id) else { return a.expects(.Shelf { key: "page/$id" }) }
+    if i.credits.is_none() && a.expects(.Shelf { key: "page/$id" }) { return true }
+    if !inline || width >= 720.0 {
+        if a.missing_art(a.backdrop_path(i)) { return true }
+        if !i.poster.is_empty() && (!inline || i.wide.is_empty()) {
+            let size = if a.large_cover { COVER_W } else { CARD_W }
+            if a.missing_art("${i.poster}${a.poster_size(size)}") && a.missing_art("${i.poster}${a.poster_size(a.card_w)}") { return true }
+        }
+    }
+    if i.kind != "Series" { return false }
+    let .Some(s) = a.shelf("show/$id") else { return a.expects(.Shelf { key: "show/$id" }) }
+    let across = if inline { season_across(panel_room(width)) } else { 4u64 }
+    for n in 0..std.num.min(s.items.len(), across) {
+        if inline && s.items[n].season != s.items[0].season { break }
+        let path = s.items[n].still
+        if !path.is_empty() && a.missing_art("$path${a.still_size()}") { return true }
+    }
+    false
+}
+
+pub fn App.card_status(mut a: App, waiting: bool, slow: bool) -> bool {
+    let loading = waiting && (slow || a.inline_open())
+    if loading == a.loading_card { return false }
+    a.loading_card = loading
+    a.moved = true
+    if !loading && a.inline_open() && a.panel.steps == 0 { a.start_reveal() }
+    true
+}
+
+fn App.missing_art(a: App, path: str) -> bool {
+    !path.is_empty() && !(a.pictures.get_cloned(path) is .Some(.Here(_, _, _) | .Failed(_)))
+}

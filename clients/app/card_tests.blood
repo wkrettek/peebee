@@ -1,0 +1,123 @@
+namespace peebee.app
+
+test "APP-17 an iPhone show opens with its plot, episodes and artwork" {
+    let a = at_home()
+    a.host.overlays = true
+    a.host.under = true
+    a.avatar = ""
+    a.stock("latest", [Item { id: "s1", title: "Fin Tales", kind: "Series", poster: "/Items/s1/Images/Primary?tag=p", wide: "/Items/s1/Images/Backdrop/0?tag=sky" }], 0)
+    let w = ui.Scene.open<Msg>(256, 402.0, 874.0)
+    let batch = 0u64
+    let shows = 0u64
+    let images: Vec<str> = []
+    let sh = ui.FakeShell {}
+    for tick in 0..8 {
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+        let _ = a.follow(mut w)
+        let work = a.take()
+        if tick == 0 { assert work.any({ d => d is .Picture { url, .. } && url.contains("tag=sky") }) }
+        for d in work {
+            if d is .Fetch { id, url, .. } {
+                if url.contains("ids=") && url.contains("s1") {
+                    batch += 1
+                    a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"s1","Type":"Series","Name":"Fin Tales","Overview":"A journey","ImageTags":{"Primary":"p"},"BackdropImageTags":["sky"]}]}"# })
+                } else if url.contains("/Shows/s1/Episodes") {
+                    shows += 1
+                    a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"e1","Name":"The bay","Type":"Episode","SeriesId":"s1","ImageTags":{"Primary":"water"}}]}"# })
+                }
+            }
+            if d is .Picture { url, .. } {
+                images.push(url.clone())
+                a.framed(url, 1, 100)
+            }
+        }
+    }
+    assert batch == 1 && shows == 1
+    assert images.len() == 3 && images.any({ path => path.contains("tag=water") })
+    for n in 0..2 {
+        press(mut a, .Show("s1"))
+        w.invalidate()
+        frame(mut a, mut w, n + 8, [])
+        assert !a.opening_card()
+        let names = seen(w)
+        assert names.any({ b => b.name == "A journey" }) && names.any({ b => b.name == "The bay" })
+        let work = a.take()
+        assert !work.any({ d => d is .Picture { .. } })
+        assert work.any({ d => d is .Fetch { url, .. } && url.contains("/Items/s1?") })
+        press(mut a, .Back)
+    }
+}
+
+test "APP-17 a prepared show follows direct playback and the next live position" {
+    let a = at_home()
+    a.host.overlays = true
+    a.host.under = true
+    let first = Item { id: "e1", show: "s1", kind: "Episode", title: "Bay", position: ticks(60.0), ticks: ticks(900.0) }
+    a.stock("resume", [first.clone()], 0)
+    let w = ui.Scene.open<Msg>(256, 402.0, 874.0)
+    for n in 0..3 { frame(mut a, mut w, n, []) }
+    for (id, _, path) in asked(mut a) {
+        if path.contains("/Shows/s1/Episodes") {
+            a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"e1","SeriesId":"s1","Type":"Episode","RunTimeTicks":9000000000,"UserData":{"PlaybackPositionTicks":600000000}},{"Id":"e2","SeriesId":"s1","Type":"Episode"}]}"# })
+        }
+    }
+    a.left_at("e1", ticks(300.0))
+    press(mut a, .Show("s1"))
+    assert a.shelf("show/s1") is .Some(s) && s.items[0].position == ticks(300.0)
+    press(mut a, .Play { id: "e1", from: ticks(300.0) })
+    a.stock("show/s1", [Item { position: ticks(405.0), ..first }], a.last_id)
+    assert a.player.at == 405.0
+}
+
+test "APP-17 a newer Resume position wins even when the preview arrives last" {
+    for late in [false, true] {
+        let a = at_home()
+        a.host.overlays = true
+        a.host.under = true
+        let w = ui.Scene.open<Msg>(256, 402.0, 874.0)
+        for n in 0..3 { frame(mut a, mut w, n, []) }
+        let .Some(batch) = a.waiting.find({ r => r.want is .Cards { .. } }) else { assert false; return }
+        let .Some(episodes) = a.waiting.find({ r => r.want is .CardShow { id } && id == "s1" }) else { assert false; return }
+        press(mut a, .Show("f1"))
+        press(mut a, .Back)
+        let .Some(resume) = a.waiting.find({ r => r.want == .Shelf { key: "resume" } }) else { assert false; return }
+        press(mut a, .Show("s1"))
+        for first in [late, !late] {
+            if first {
+                a.hear(.Reply { id: resume.id, status: 200, body: r#"{"Items":[{"Id":"f1","Type":"Movie","UserData":{"PlaybackPositionTicks":12000000000}},{"Id":"e1","Type":"Episode","SeriesId":"s1","UserData":{"PlaybackPositionTicks":4050000000}}]}"# })
+            } else {
+                a.hear(.Reply { id: batch.id, status: 200, body: r#"{"Items":[{"Id":"f1","Name":"Reef","Type":"Movie","Overview":"A bay"}]}"# })
+                a.hear(.Reply { id: episodes.id, status: 200, body: r#"{"Items":[{"Id":"e1","Type":"Episode","SeriesId":"s1","UserData":{"PlaybackPositionTicks":600000000}}]}"# })
+            }
+        }
+        assert a.shelf("show/s1") is .Some(s) && s.items[0].position == ticks(405.0)
+        press(mut a, .Back)
+        press(mut a, .Show("f1"))
+        assert a.item("f1") is .Some(i) && i.credits.is_some() && i.position == ticks(1200.0)
+    }
+}
+
+test "APP-17 a slow page corrects an unknown position but honours a deliberate restart" {
+    for from in [0.0f64, 60.0] {
+        let a = at_home()
+        a.host.overlays = true
+        a.host.under = true
+        let i = Item { id: "f1", title: "Reef", kind: "Movie", position: ticks(from) }
+        a.stock("latest", [i.clone()], 0)
+        press(mut a, .Show("f1"))
+        press(mut a, .Play { id: "f1", from: 0 })
+        a.stock("page/f1", [Item { position: ticks(300.0), ..i }], a.last_id)
+        assert a.player.at == (if from > 0.0 { 0.0 } else { 300.0 })
+    }
+}
+
+test "APP-17 a lost connection during preparation requires a server check" {
+    let a = at_home()
+    a.me.id = "a1"
+    a.known = true
+    a.ask(.Cards { ids: ["s1"] }, "GET", "/Items?ids=s1", "")
+    a.hear(.Reply { id: a.last_id, status: 0, body: "" })
+    press(mut a, .Show("s1"))
+    assert a.held.any({ w => w.want is .Shelf { key: "page/s1" } })
+    assert a.expects(.Check)
+}

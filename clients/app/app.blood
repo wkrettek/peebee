@@ -314,6 +314,7 @@ enum Want {
     Next, Follows { id: str }
     /// A list of items, kept on the shelf `key`.
     Shelf { key: str }
+    Cards { ids: Vec<str> }, CardShow { id: str }
     /// Which genres a library has.
     Genres { library: str }
     /// What was found for `term`: films and shows, or `episodes`.
@@ -538,6 +539,10 @@ pub struct App {
     /// Titles have arrived for this query, but its episodes have not.
     episodes_for: str = ""
     pub shelves: Vec<Shelf> = []
+    cards: Vec<ReadyCard> = []
+    card_rows: CardRows = CardRows {}
+    cards_after: u64 = 0
+    pub loading_card: bool = false
     /// What is open above a library, what each shows, and the genres of the one that was asked about last.
     pub choices: Choices = .Closed, pub parts: Vec<Part> = [], pub genres_of: str = "", pub genres: Vec<str> = [], more_genres: u64 = 0
     changes: Vec<Change> = []
@@ -998,6 +1003,9 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.only_mine = false
     a.doomed = ""
     a.shelves = []
+    a.cards = []
+    a.cards_after = 0
+    a.loading_card = false
     a.kept_sums = Map.new()
     a.parts = []
     a.genres_of = ""
@@ -1108,6 +1116,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .CheckLogout { profile } { return a.end_session(profile, status, body) }
     // Whoever answers next at this address may be another.
     if status == 0 && !a.me.token.is_empty() { a.known = false }
+    if status != 401 && w.want is .Cards { .. } | .CardShow { .. } { return a.card_reply(w.want, id, status, body) }
     if status != 401 && w.want is .Found { term, episodes } {
         if term != a.search.value.trim() || episodes && term != a.episodes_for { return a.look() }
     }
@@ -1346,7 +1355,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 for v in a.views { for s in mut a.screens { if s is .Library { id: of, name } && of == v.id && name != v.name { s = .Library { id: v.id.clone(), name: v.name.clone() } } } }
             }
             .Shelf { key } => {
-                let progress = key == "resume" || key == "next" || key.starts_with("page/") || key.starts_with("show/")
+                let progress = key == "resume" || key == "next" || detail_key(key)
                 if progress && a.host.ios() && a.saving_place() { return }
                 let total = if w.path.ends_with("&limit=$FIRST") { number(v, "TotalRecordCount") } else { 0 }
                 a.stock_page(key, items_in(v), id, total)
@@ -1378,7 +1387,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             }
             .Serial { id: show } => a.got_serial(show, v)
             .PacksHow { id: item } => a.got_packs_how(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .SwitchCues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Settled { .. } | .PlaceTold { .. } | .PacksWords { .. } | .Check | .Back | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
+            .Cards { .. } | .CardShow { .. } | .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .SwitchCues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Settled { .. } | .PlaceTold { .. } | .PacksWords { .. } | .Check | .Back | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
     } catch {
         std.json.Bad { .. } | std.NotFound { .. } => {

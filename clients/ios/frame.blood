@@ -4,6 +4,7 @@ namespace peebee.ios
 struct State {
     app: peebee.app.App
     surface: ui.ios.Surface<peebee.app.Msg>
+    card_until: u64 = 0
     back_from: Option<(peebee.app.Screen, peebee.app.Msg, str, peebee.app.Choosing)> = .None
     /// Text waiting for the host to copy it out.
     out: str = ""
@@ -41,6 +42,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         defer { std.hot.box_put<State>(handle, move s) }
         s.surface.window.prefer(if reduced { .Reduced } else { .Full })
         let before = s.surface.window.eph.scroll_clock
+        let moving = s.app.card_motion(if kind == ui.engine.EV_SCROLL { b.to_f32() / 16.0 } else { 0.0 }, now_ns)
         let route = kind
         let sideways = false
         if kind == ui.engine.EV_RESIZE { s.app.end_pan() }
@@ -50,7 +52,11 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
             s.surface.window.invalidate()
         }
         if s.app.settle_row(now_ns, reduced) { s.surface.window.invalidate() }
-        if kind == GRAB_ROW || kind == ui.engine.EV_DOWN {
+        if s.card_until != 0 && !s.app.loading_card && (kind == ui.engine.EV_DOWN || kind == ui.engine.EV_A11Y_ACTION || kind == ui.engine.EV_KEY && a == ui.engine.HOST_KEY_ENTER) {
+            // A second tap must not press a button on a page nobody has seen.
+            s.card_until = 0
+            route = ui.engine.EV_BLUR
+        } else if kind == GRAB_ROW || kind == ui.engine.EV_DOWN {
             sideways = s.app.grab_row(s.surface.window, a.to_f32() / 16.0, b.to_f32() / 16.0, kind == ui.engine.EV_DOWN)
             if kind == GRAB_ROW || sideways { route = ui.engine.EV_BLUR }
         } else if kind == DRAG_ROW {
@@ -66,6 +72,8 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
             s.app.hear(.Touched)
             s.surface.window.invalidate()
         }
+        let activate = route == ui.engine.EV_UP || route == ui.engine.EV_A11Y_ACTION || route == ui.engine.EV_KEY && a == ui.engine.HOST_KEY_ENTER
+        let previous: Option<peebee.app.Screen> = if activate && s.app.browsing() is .Home | .Library { .. } { .Some(s.app.screen()) } else { .None }
         if kind == ui.engine.EV_COMMIT {
             typed(mut s, text, now_ns)
         } else if kind != ui.engine.EV_PREEDIT {
@@ -74,6 +82,10 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         if route == ui.engine.EV_UP || route == ui.engine.EV_BLUR || route == ui.engine.EV_RESIZE || route == ui.engine.EV_SCROLL {
             s.app.end_touch()
         }
+        // Keep a pressed card briefly. For longer waits show its title and Back.
+        if previous is .Some(was) && s.app.screen() is .Page { .. } && was != s.app.screen() { s.card_until = now_ns + 200_000_000 }
+        if s.card_until != 0 && (now_ns >= s.card_until + 800_000_000 || !s.app.opening_card(s.surface.window.vp().w)) { s.card_until = 0 }
+        if s.app.card_status(s.card_until != 0, now_ns >= s.card_until) { s.surface.window.invalidate() }
         s.surface.step_hidden_with(s.app, handle, peebee.app.draw)
         if s.app.follow(mut s.surface.window) {
             s.surface.window.invalidate()
@@ -83,13 +95,13 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
                 s.surface.step_hidden_with(s.app, handle, peebee.app.draw)
             }
         }
-        s.surface.show_single_line(handle, 0.0, 0)
+        if s.card_until == 0 || s.app.loading_card { s.surface.show_single_line(handle, 0.0, 0) }
         let field = ui.engine.current_field(s.surface.window, s.surface.window.focused())
         let requests = s.surface.requests(if field.is_some() { MOST_TYPED } else { 0 }, false)
         // The two free bits below the editor size go to peebee_stepped.
         if showing(s) { requests |= 64 }
         if field.is_some() && peebee.app.secret_field(s.surface.window) { requests |= 128 }
-        if s.app.pan is .Some(p) && p.released != 0 { requests |= ui.ios.REQ_WANTS_FRAME }
+        if moving || s.card_until != 0 || s.app.pan is .Some(p) && p.released != 0 { requests |= ui.ios.REQ_WANTS_FRAME }
         // Scrolled tells BloodViewController that a row took the drag or that the list moved.
         if sideways || kind == ui.engine.EV_SCROLL && before != s.surface.window.eph.scroll_clock { requests | 32u32 } else { requests }
     }

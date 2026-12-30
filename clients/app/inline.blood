@@ -16,7 +16,7 @@ fn App.inline_open(a: App) -> bool {
     !a.compact_page && a.panel.depth > 0 && a.panel.depth < a.screens.len() && a.screen() is .Page { .. }
 }
 
-fn App.browsing(a: App) -> Screen {
+pub fn App.browsing(a: App) -> Screen {
     if a.player.on_card { return .Home }
     if a.inline_open() { a.screens[a.panel.depth - 1].clone() } else { a.screen() }
 }
@@ -34,6 +34,7 @@ fn App.fold_panel(mut a: App) {
         let _ = a.screens.pop() ?? break
         let _ = a.behind.try_pop()
     }
+    if a.host.ios() && a.panel.depth > 0 && a.screen() is .Home | .Library { .. } { a.keep_cards() }
     let (stale, onward) = (a.panel.stale, a.panel.onward)
     a.panel = Panel {}
     a.placed()
@@ -87,7 +88,8 @@ fn inline_details(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let face = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: ROUND })
     v.col("details", ui.Box { gap: 8.0, pad: ui.Insets.xy(pad, 12.0), style: face }) { mut v =>
         let .Some(i) = a.item(id) else { quiet(mut v, "loading", "Loading…", t); return }
-        let wide = a.pictures.get_cloned(i.banner())
+        if a.loading_card { about_film(a, i, room, true, t, mut v); return }
+        let wide = a.pictures.get_cloned(a.banner(i))
         let art = !i.wide.is_empty()
         let cover = if large_cover(v.width(), v.height()) { COVER_W } else { CARD_W }
         let pic = if !roomy { 0.0 } else if art { std.num.min((room * 0.43).floor(), std.num.clamp(v.height() * 0.56, 360.0, 780.0)) } else if !i.poster.is_empty() || i.links_show() { cover } else { 0.0 }
@@ -125,7 +127,7 @@ fn inline_details(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-fn Item.banner(i: Item) -> str { if i.wide.is_empty() { "" } else { "${i.background()}&wide" } }
+fn App.banner(a: App, i: Item) -> str { if i.wide.is_empty() { "" } else if a.host.ios() { a.backdrop_path(i) } else { "${i.background()}&wide" } }
 
 fn cast_row(a: App, c: Credits, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let across = std.num.max(2u64, std.num.min(6u64, (room / 115.0).to_u64()))
@@ -169,9 +171,11 @@ fn cast_row(a: App, c: Credits, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
 @derive(Copy)
 struct SeasonRow { first: u64, start: u64, end: u64, last: u64, across: u64, width: f32 }
 
+fn season_across(room: f32) -> u64 { std.num.max(1u64, ((room + GAP) / (184.0 + GAP)).to_u64()) }
+
 fn Panel.seasons(p: Panel, all: Vec<Item>, room: f32) -> Vec<SeasonRow> {
     let rows: Vec<SeasonRow> = []
-    let across = std.num.max(1u64, ((room + GAP) / (184.0 + GAP)).to_u64())
+    let across = season_across(room)
     let w = std.num.min(285.0, ((room + GAP) / across.to_f32()).floor() - GAP)
     let first: u64 = 0
     while first < all.len() {
