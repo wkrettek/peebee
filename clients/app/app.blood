@@ -715,6 +715,8 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Follow { trail, back } => {
             // Settings forms take a whole page. Floating menus and dialogs share the page below.
             let form = a.password.open || a.preference.is_some() || a.confirming_out
+            a.close_report()
+            if form && back == 0 && !trail.is_empty() { let _ = on(mut a, .Back, ui.Cmds.new<Msg>()) }
             let depth = a.screens.len() - std.num.min(back, a.screens.len())
             while a.screens.len() > std.num.max(depth, 1) {
                 let _ = on(mut a, .Back, ui.Cmds.new<Msg>())

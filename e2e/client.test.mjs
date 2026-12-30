@@ -1071,6 +1071,13 @@ scenario('APP-15 watched and favourite change at once', async () => {
     await app.gone('Blue Reef')
     const title = await app.see('Long Drift', { role: 'heading' })
     assert.ok(title.y < (await app.see('Red Tide', { role: 'button' })).y, 'details under the new first row')
+    const drift = await movie('Long Drift')
+    door.hold(/^\/UserPlayedItems\//i); await app.click('Mark watched', 'button')
+    await until('the pending mark', () => door.queue.length > 0, 5000)
+    await app.click('Add to a list', 'button'); await app.see('Lists for Long Drift', { role: 'heading' }); door.open()
+    await until('Long Drift watched', async () => (await api.state(drift.Id)).Played, 5000)
+    await app.click('Back', 'button'); await app.see('Mark unwatched', { role: 'button' })
+    await app.click('Long Drift', 'button'); await app.gone('Long Drift')
   }
 })
 scenario('APP-16 a show lists its seasons and episodes', async () => {
@@ -2599,10 +2606,15 @@ if (CLIENT === 'web') {
     await app.click('Sort: Name', 'button'); await app.see('Release date', { role: 'button' })
     await back(); await app.see('Home', { role: 'heading' })
     await settings()
+    await app.click('Users', 'button'); await app.see('Users', { role: 'heading' }); await back(); await app.see('Settings', { role: 'heading' })
     for (const name of ['Audio language', 'Change password']) {
       await app.click(name, 'button'); await app.see(name, { role: 'heading' })
       await back(); await app.see('Settings', { role: 'heading' })
     }
+    await forward(); await app.see('Users', { role: 'heading' })
+    await back(); await app.see('Settings', { role: 'heading' }); await app.click('Audio language', 'button')
+    await app.key('F8'); await feedbackForm(); await forward(); await app.see('Users', { role: 'heading' })
+    await back(); await app.see('Settings', { role: 'heading' })
   })
   scenario('APP-53 the browser goes back out of the player', async () => {
     const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')

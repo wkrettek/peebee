@@ -347,8 +347,13 @@ addEventListener('popstate', () => {
   if (!Array.isArray(history.state?.trail)) { location.reload(); return }
   const to = history.state.trail, n = common(trail, to)
   // Reconcile once. An intermediate screen would replace the browser's Forward entries.
-  hear({ Follow: { back: trail.length - n, trail: to.slice(n) } })
-  settle()
+  const back = trail.length - n
+  hear({ Follow: { back, trail: to.slice(n) } })
+  // Back closed a Settings form. Reuse its parent entry so Forward still works.
+  if (back === 1 && n === to.length && trail.length === n + 1) {
+    moving = setTimeout(arrive, 1000)
+    history.forward()
+  } else settle()
 })
 
 // Firefox has the Tab key go on from where a box was that is gone, and leaves out what is above it.
