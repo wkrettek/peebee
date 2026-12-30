@@ -75,18 +75,27 @@ fn App.list_gone(mut a: App, id: str) {
     a.enter()
 }
 
-/// A show stands for its episodes, which have to be here first.
+fn App.ask_tracks(mut a: App, id: str) {
+    a.ask_for("tracks/$id", "/Items?userId=${a.me.user}&parentId=$id&includeItemTypes=Audio&sortBy=IndexNumber")
+}
+
+/// Load the episodes of each show and the tracks of each album before playing the list.
 fn App.play_all(mut a: App, id: str) {
     if a.screen() is .Player { return }
     let .Some(s) = a.shelf("library/$id") else { return }
-    let shows: Vec<str> = []
-    for i in s.items { if i.kind == "Series" { shows.push(i.id.clone()) } }
+    let groups: Vec<(str, bool)> = []
+    for i in s.items {
+        if i.kind == "Series" || a.music && i.kind == "MusicAlbum" { groups.push((i.id.clone(), i.kind == "Series")) }
+    }
     a.whole = id.clone()
-    for show in shows { a.ask_for("show/$show", "/Shows/$show/Episodes?userId=${a.me.user}") }
+    for (key, show) in groups {
+        if show { a.ask_for("show/$key", "/Shows/$key/Episodes?userId=${a.me.user}") }
+        else { a.ask_tracks(key) }
+    }
     a.start_whole()
 }
 
-/// Begins with [[App.whole]] once all its episodes are in, unless the person went elsewhere meanwhile.
+/// Begins with [[App.whole]] once all its episodes and songs are in, unless the person went elsewhere meanwhile.
 fn App.start_whole(mut a: App) {
     if !(a.screen() is .Library { id, name: _ } && id == a.whole) {
         a.whole = ""
@@ -95,27 +104,39 @@ fn App.start_whole(mut a: App) {
     let all: Vec<Item> = []
     let .Some(s) = a.shelf("library/${a.whole}") else { return }
     for i in s.items {
-        if i.kind != "Series" {
-            all.push(i.clone())
-            continue
+        if !a.music && i.kind is "MusicAlbum" | "Audio" { continue }
+        let key = match i.kind {
+            "Series" => "show/${i.id}"
+            "MusicAlbum" => "tracks/${i.id}"
+            _ => { all.push(i.clone()); continue }
         }
-        if a.expects(.Shelf { key: "show/${i.id}" }) { return }
-        let .Some(show) = a.shelf("show/${i.id}") else { return }
-        for e in show.items { all.push(e.clone()) }
+        if a.expects(.Shelf { key: key.clone() }) { return }
+        let .Some(group) = a.shelf(key) else { return }
+        for e in group.items { all.push(e.clone()) }
     }
     a.whole = ""
     all.retain { i => i.kind != "Season" && i.list() is .None }
-    let first = all.remove(0) ?? return
-    a.play(first.id, 0.0)
+    if all.is_empty() { return }
+    a.play(all[0].id, 0.0)
     a.queue = all
-    a.player.sought = true
+    a.queue_place(0)
 }
 
-/// The next one of the list. After the last one no other episode follows, because it isn't in the list.
-fn App.play_queued(mut a: App) {
-    let i = a.queue.remove(0) ?? return
+fn App.play_queued(mut a: App, n: u64) {
+    if n >= a.queue.len() { return a.stop_playing() }
+    let i = a.queue[n].clone()
+    if i.kind != "Audio" { a.show_player() }
     a.play_on(i)
+    a.queue_place(n)
+}
+
+/// Keep the list's order, including repeated songs, even when the album is cached.
+fn App.queue_place(mut a: App, n: u64) {
+    a.queue_at = n
     a.player.sought = true
+    if !a.player.song { return }
+    a.player.previous = if n > 0 && a.queue[n - 1].kind == "Audio" { a.queue[n - 1].id.clone() } else { "" }
+    a.player.next = if n + 1 < a.queue.len() && a.queue[n + 1].kind == "Audio" { a.queue[n + 1].id.clone() } else { "" }
 }
 
 /// Tells the copies of a film in a playlist apart, which may have one several times.

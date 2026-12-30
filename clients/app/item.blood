@@ -263,7 +263,7 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
         if a.item(id) is .Some(i) {
             if i.kind == "Series" { a.ask_for("show/$id", "/Shows/$id/Episodes?userId=${a.me.user}") }
             if i.parts > 1 { a.ask_parts(id) }
-            if a.music && i.kind == "MusicAlbum" { a.ask_for("tracks/$id", "/Items?userId=${a.me.user}&parentId=$id&includeItemTypes=Audio&sortBy=IndexNumber") }
+            if a.music && i.kind == "MusicAlbum" { a.ask_tracks(id) }
         }
     }
     // Or it is behind a film, and asks for its episodes afterwards.
