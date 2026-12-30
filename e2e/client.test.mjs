@@ -131,9 +131,9 @@ const library = async name => { await app.click(name, 'button'); await app.see(n
 const film = async name => { await library('Movies'); await app.click(name, 'button'); await app.see('Play', { role: 'button' }) }
 const play = async (name, button = 'Play') => { await film(name); await app.click(button, 'button'); await app.see('Pause', { role: 'button', ms: 20000 }) }
 // Home takes the player's Back position while the film's details are open.
-const backToMovies = async () => {
+const backToLibrary = async name => {
   await app.click('Back', 'button'); await app.see('Home', { role: 'button' })
-  await app.click('Back', 'button'); await app.gone('Home'); await app.see('Movies', { role: 'heading' })
+  await app.click('Back', 'button'); await app.gone('Home'); await app.see(name, { role: 'heading' })
 }
 const movie = name => api.movie(name)
 // Jellyfin gathers for a minute what is new before it tells anyone.
@@ -1285,7 +1285,7 @@ scenario('APP-60 an AV1 film keeps its picture when only its sound has to be con
     for (let i = 0; i < 2; i++) await app.key('right'); await until('the jump', async () => await app.position() > 19, 10000); await green(); await moves()
     if (CLIENT === 'web') { const asked = door.log.slice(from).filter(l => /\/hls1\//.test(l)); assert.ok(asked.length > 1); for (const l of asked) assert.match(l, /\/hls1\/main\/-?\d+\.mp4\?/) }
     if (hdr) {
-      await app.click('Back', 'button'); await app.click('Back', 'button')
+      await backToLibrary('Newer')
       await app.click('Northern Lights', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
       const grey = await until('the grey picture', async () => { const c = await app.picture(); return c.r > 60 && c }, 10000)
       assert.ok(Object.values(grey).every(c => c >= 170 && c <= 194), JSON.stringify(grey))
@@ -1744,7 +1744,7 @@ scenario('APP-34952 another sound track', async () => {
   try {
     assert.equal((await addLibrary(api, 'Tongues', 'movies', dir)).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=Two Tongues')).Items.some(i => i.RunTimeTicks)); const { Id } = (await api.items('recursive=true&searchTerm=Two Tongues')).Items[0]
     const [english, german] = (await api.item(Id)).MediaSources[0].MediaStreams.filter(s => s.Type === 'Audio').map(s => s.DisplayTitle.replace(/ - Default$/, '')), first = async () => (await api.post(`/Items/${Id}/PlaybackInfo?userId=${api.userId}`, {})).json.MediaSources[0].DefaultAudioStreamIndex
-    await home(); await play('Red Tide'); assert.equal(await app.find('Audio'), undefined, 'there is only one'); await backToMovies(); await app.click('Back', 'button')
+    await home(); await play('Red Tide'); assert.equal(await app.find('Audio'), undefined, 'there is only one'); await backToLibrary('Movies'); await app.click('Back', 'button')
     await app.click('Tongues', 'button'); await app.see('Back', { role: 'button' }); await app.click('Two Tongues', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.click('Forward 10 seconds', 'button'); await until('the jump', async () => (await app.position()) >= 11, 8000)
     await app.click('Audio', 'button')
     const sound = await app.see('Audio', { role: 'button' }), row = await app.see(english, { role: 'button' })
@@ -1934,7 +1934,7 @@ scenario('APP-1112 a smaller quality', async () => {
   try {
     assert.equal((await addLibrary(api, 'Heavy', 'movies', dir)).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=Much To See')).Items.some(i => i.RunTimeTicks)); const { Id } = (await api.items('recursive=true&searchTerm=Much To See')).Items[0]
     const how = async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem?.Id === Id)?.PlayState.PlayMethod, is = want => until(`the quality at ${want}`, async () => (await app.see('Quality', { role: 'button' })).value === want, 3000), plays = async way => { await until(way, async () => await how() === way, 15000); await moves() }
-    await home(); await play('Red Tide'); assert.equal(await app.find('Quality'), undefined, 'it is small already'); await backToMovies(); await app.click('Back', 'button')
+    await home(); await play('Red Tide'); assert.equal(await app.find('Quality'), undefined, 'it is small already'); await backToLibrary('Movies'); await app.click('Back', 'button')
     await app.click('Heavy', 'button'); await app.see('Back', { role: 'button' }); await app.click('Much To See', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await plays('DirectPlay'); await is('Original')
     await app.click('Forward 10 seconds', 'button'); await until('the jump', async () => (await app.position()) >= 11, 8000); const n = door.log.length
     await app.click('Quality', 'button'); await app.see('2 Mbps', { role: 'button' }); assert.equal(await app.find('4 Mbps'), undefined, 'larger than the film'); await app.click('420 kbps', 'button'); await app.gone('2 Mbps', 2000)
@@ -1991,7 +1991,7 @@ scenario('APP-12210 a film or a song with many bits a second plays as it is', as
     assert.equal((await addLibrary(api, 'Full', 'movies', films)).status, 204); const film = async () => (await api.items('recursive=true&searchTerm=Full Rate&fields=MediaSources')).Items.find(i => i.RunTimeTicks); await scan(api, 'both', async () => await film() && await song()); const rate = (await song()).MediaSources[0].Bitrate; assert.ok(rate > 9e6, `the song has only ${rate}`); const { Id, MediaSources: [m] } = await film(); assert.ok(m.Bitrate > 10e6, `it has only ${m.Bitrate}`)
     await home(); await library('Full'); await app.click('Full Rate', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
     const s = await until('the server knows', async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem?.Id === Id && s.PlayState.PlayMethod), 10000); assert.equal(s.PlayState.PlayMethod, 'DirectPlay', JSON.stringify(s.TranscodingInfo?.TranscodeReasons))
-    for (let i = 0; i < 3; i++) await app.click('Back', 'button')
+    await backToLibrary('Full'); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
     await library('Loud'); await app.click('Wide Album', 'button'); await app.click('Play album', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
   } finally { await api.del('/Library/VirtualFolders?name=Full'); await api.del('/Library/VirtualFolders?name=Loud'); rmSync(dir, { recursive: true, force: true }) }
 })
@@ -2315,12 +2315,12 @@ scenario('APP-1223 the volume stays as it was', async () => {
   app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Red Tide'); await is('50%'); await heard(0.5)
 })
 scenario('APP-1224 subtitles that were on are on again', async () => {
-  await home(); await play('Deep Trench'); await app.see('Subtitles', { role: 'button' }); await app.key('c'); await app.see('Hello from the trench', { ms: 8000 }); await backToMovies()
+  await home(); await play('Deep Trench'); await app.see('Subtitles', { role: 'button' }); await app.key('c'); await app.see('Hello from the trench', { ms: 8000 }); await backToLibrary('Movies')
   // A press where the button would be on a film without words can't turn off the preference.
   await app.click('Red Tide', 'button'); await app.click('Play', 'button'); await shows('Red Tide')
   const cc = await app.see('Subtitles', { role: 'button' }); assert.ok(cc.disabled)
   await app.clickAt(cc.x + cc.w / 2, cc.y + cc.h / 2); await app.see('Pause', { role: 'button' })
-  await backToMovies()
+  await backToLibrary('Movies')
   await app.click('Deep Trench', 'button')
   await app.click('Play', 'button'); await app.see('Hello from the trench', { ms: 20000 })
   // The server is slow with the news that they are off. It hears that the film was left only after that, or a Jellyfin writes the old choice last.
