@@ -591,11 +591,12 @@ pub struct App {
     /// Whether the window has room for a larger poster on a film's page.
     large_cover: bool = false
     avatar: str = ""
-    /// Each poster that was asked for, by its path including the size.
+    /// Finished pictures by path, including the requested size.
     pictures: Map<str, Picture> = Map.new()
     picture_pixels: u64 = 0, picture_round: u64 = 0
     picture_limit: u64 = MAX_PIXELS
-    loading_pictures: Set<str> = Set.new()
+    /// Display scale at dispatch, keyed by the full URL returned by the host.
+    loading_pictures: Map<str, f64> = Map.new()
     first_visible: u64 = 0, poster_hover: ui.Id = ui.Id.none()
     /// Whether something happened since [[App.follow]] last looked at which posters are needed.
     moved: bool = true

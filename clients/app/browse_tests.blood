@@ -370,6 +370,22 @@ test "a poster is asked for once, and takes the title's place when it is in" {
     assert followed(mut a).1 == [8]
 }
 
+test "APP-17 returning to a display reuses pending and loaded posters" {
+    let a = with_posters(1)
+    let url = followed(mut a).0[0].clone()
+    a.sharpen(1.0)
+    let smaller = followed(mut a).0[0].clone()
+    a.sharpen(2.0)
+    a.hear(.Picture { url, id: 7, pixels: 300 * 450 })
+    assert followed(mut a) == ([], [])
+    a.sharpen(1.0)
+    a.hear(.Picture { url: smaller, id: 8, pixels: 150 * 225 })
+    assert followed(mut a) == ([], [])
+    a.sharpen(2.0)
+    assert followed(mut a) == ([], [])
+    assert a.picture_pixels == 300 * 450 + 150 * 225
+}
+
 test "a poster that can't be had is tried again on the next visit" {
     let a = with_posters(1)
     let (wanted, _) = followed(mut a)
@@ -383,7 +399,7 @@ test "a large library asks only for the posters near the window" {
     let a = with_posters(2000)
     let (wanted, _) = followed(mut a)
     assert wanted.len() > 0 && wanted.len() < 100
-    a.pictures.insert("/old", .Coming)
+    a.loading_pictures.insert("http://s/old", a.host.sharpness)
     a.hear(.Picture { url: "http://s/old", id: 9, pixels: MAX_PIXELS })
     press(mut a, .Play { id: "p0", from: 0 })
     a.hear(.Picture { url: wanted[0].clone(), id: 7, pixels: 300 * 450 })
@@ -432,7 +448,7 @@ test "APP-17 Back on iOS keeps the grid and the last show under picture pressure
     a.stock("all", move shows, 0)
     let (home, _) = followed(mut a)
     assert home.len() == 2
-    a.pictures.insert("/old", .Coming)
+    a.loading_pictures.insert("http://s/old", a.host.sharpness)
     a.hear(.Picture { url: "http://s/old", id: 1, pixels: a.picture_limit - 8 * 1024 * 1024 })
     a.hear(.Picture { url: home[0].clone(), id: 2, pixels: 3000000 })
     a.hear(.Picture { url: home[1].clone(), id: 3, pixels: 3000000 })

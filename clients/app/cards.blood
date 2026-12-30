@@ -268,5 +268,5 @@ pub fn App.card_status(mut a: App, waiting: bool, slow: bool) -> bool {
 }
 
 fn App.missing_art(a: App, path: str) -> bool {
-    !path.is_empty() && !(a.pictures.get_cloned(path) is .Some(.Here(_, _, _) | .Failed(_)))
+    !path.is_empty() && !a.pictures.contains(path)
 }
