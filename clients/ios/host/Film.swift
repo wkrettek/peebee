@@ -4,15 +4,23 @@ import Network
 import UIKit
 
 final class Film: UIView {
-    weak var system: SystemPlayer? {
-        didSet {
-            system?.controller?.player = player
-            display = system?.controller?.observe(\.isReadyForDisplay) { [weak self] controller, _ in
-                DispatchQueue.main.async { if self?.system?.controller === controller { self?.say() } }
-            }
+    weak var system: SystemPlayer?
+    weak var subtitle: SubtitleOverlay?
+    struct Audio {
+        let sound, count, ordinal: Int
+
+        init(_ d: [String: Any]) {
+            sound = d["sound"] as? Int ?? -1
+            count = d["audioCount"] as? Int ?? 0
+            ordinal = d["audioOrdinal"] as? Int ?? -1
+        }
+
+        @MainActor func select(in item: AVPlayerItem) async -> Bool {
+            await FilmAudio.select(sound, in: item, audioCount: count, audioOrdinal: ordinal)
         }
     }
-    private var display: NSKeyValueObservation?
+    private var choosingAudio = false
+    private var pendingAudio: Audio?
     private var startupVolume: Float?
     private var playWhenVisible = false
     private let waiting: UILabel = {
@@ -27,12 +35,12 @@ final class Film: UIView {
         label.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
         return label
     }()
-    private(set) var player = AVPlayer() { didSet { system?.controller?.player = player } }
-    private var picture = AVPlayerLayer()
+    private(set) var player = AVPlayer()
+    private(set) var picture = AVPlayerLayer()
     private var priming: NSKeyValueObservation?
     private let network = NWPathMonitor()
     private var prepared: (url: URL, item: AVPlayerItem, ranges: VideoRanges?, streamAt: Double?)?
-    private var reading: (url: URL, ranges: VideoRanges, going: Bool)?
+    private var reading: (url: URL, ranges: VideoRanges, going: Bool, audio: Audio)?
     private var pending: AVPlayerLayer?
     private var pendingWatches: [NSKeyValueObservation] = []
     private var seeking = false, lead = 0.0
@@ -42,6 +50,7 @@ final class Film: UIView {
     private var on = false, over = false, start = 0.0
 
     var preparing: Bool { !on && prepared != nil }
+    var wantsPlayback: Bool { playWhenVisible || player.timeControlStatus != .paused }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -162,7 +171,7 @@ final class Film: UIView {
         prepared = nil
     }
 
-    func play(_ address: String, at: Double, going: Bool) {
+    func play(_ address: String, at: Double, going: Bool, audio: Audio) {
         guard let url = URL(string: address) else {
             stop()
             return Host.shared.hear(["Media": ["now": "Failed", "at": at]])
@@ -176,26 +185,31 @@ final class Film: UIView {
         let item = ready?.item ?? Self.item(AVURLAsset(url: url))
         item.preferredForwardBufferDuration = 0
         if player.currentItem !== item {
-            stop()
+            // AirPlay and a failed cache read reopen the same file during a switch.
+            stop(keepingStage: reading?.url == url)
             player.replaceCurrentItem(with: item)
             start = 0
         }
         if let ranges = ready?.ranges {
-            reading = (url, ranges, going)
+            reading = (url, ranges, going, audio)
             ranges.play()
         }
         if at != start { seek(to: at) }
         // AVPlayer activates the session when playback starts.
         if ready == nil { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
-        // A preloaded item can advance while AVKit is still being presented.
-        playWhenVisible = going && picture.isReadyForDisplay
+        // Resolve the file's audio before starting its clock.
+        choosingAudio = audio.sound >= 0
+        playWhenVisible = going && (picture.isReadyForDisplay || choosingAudio)
         startupVolume = player.volume
         player.volume = 0
-        watch(item)
+        watch(item, audio: audio)
         if going && !playWhenVisible { player.playImmediately(atRate: player.defaultRate) }
+        if playWhenVisible { say() }
     }
 
-    private func watch(_ item: AVPlayerItem) {
+    private func watch(_ item: AVPlayerItem, audio: Audio? = nil) {
+        subtitle?.follow(picture)
+        system?.follow(self)
         on = true
         over = false
         player.allowsExternalPlayback = true
@@ -223,10 +237,25 @@ final class Film: UIView {
                 }
             },
             item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+                guard item.status != .unknown else { return }
                 DispatchQueue.main.async {
                     guard self?.player.currentItem === item else { return }
                     if item.status == .failed { self?.tell("Failed") }
-                    else if item.status == .readyToPlay { self?.say() }
+                    else if item.status == .readyToPlay, let self {
+                        if self.choosingAudio, let audio {
+                            Task {
+                                let ok = await audio.select(in: item)
+                                guard self.player.currentItem === item else { return }
+                                self.choosingAudio = false
+                                guard ok else { return self.tell("Failed") }
+                                if self.playWhenVisible && !self.picture.isReadyForDisplay {
+                                    self.playWhenVisible = false
+                                    self.player.playImmediately(atRate: self.player.defaultRate)
+                                }
+                                self.say()
+                            }
+                        } else { self.say() }
+                    }
                 }
             }
         ]
@@ -237,14 +266,16 @@ final class Film: UIView {
             // An AirPlay receiver can open the server URL but not the phone's cached asset.
             NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self, self.player.currentItem === item, let reading = self.reading, self.airPlay else { return }
-                self.play(reading.url.absoluteString, at: self.now, going: reading.going)
+                self.play(reading.url.absoluteString, at: self.now, going: reading.going, audio: reading.audio)
             },
             // A second jump while paused or buffering has no periodic clock update.
             NotificationCenter.default.addObserver(forName: AVPlayerItem.timeJumpedNotification, object: item, queue: .main) { [weak self] _ in
-                guard let self, self.player.currentItem === item, self.system?.controller != nil else { return }
-                if self.player.timeControlStatus == .paused { self.say() }
-                else if self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate, self.waiting.superview != nil {
-                    self.tell("Waiting")
+                MainActor.assumeIsolated {
+                    guard let self, self.player.currentItem === item, self.system?.controller != nil else { return }
+                    if self.player.timeControlStatus == .paused { self.say() }
+                    else if self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate, self.waiting.superview != nil {
+                        self.tell("Waiting")
+                    }
                 }
             },
             NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
@@ -261,7 +292,7 @@ final class Film: UIView {
     }
 
     // Decode behind the current picture. Only the visible player owns the audio and playback clock.
-    func stage(_ address: String) {
+    func stage(_ address: String, audio: Audio) {
         unstage()
         guard on, let url = URL(string: address) else { return Host.shared.hear(["Staged": ["ok": false]]) }
         let item = Self.item(AVURLAsset(url: url))
@@ -272,6 +303,7 @@ final class Film: UIView {
         next.seek(to: time(now), toleranceBefore: .zero, toleranceAfter: .zero)
         let view = AVPlayerLayer(player: next)
         pending = view
+        pendingAudio = audio.sound >= 0 ? audio : nil
         view.frame = bounds
         layer.insertSublayer(view, below: picture)
         pendingWatches = [
@@ -286,16 +318,33 @@ final class Film: UIView {
             }
         ]
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self, weak view] in
-            guard let self, let view, self.pending === view else { return }
+            guard let self, let view, self.stillPending(view) else { return }
             self.unstage()
             Host.shared.hear("StageTimedOut")
         }
     }
 
+    private func stillPending(_ view: AVPlayerLayer) -> Bool {
+        guard pending === view else { return false }
+        Host.shared.flushPlayback()
+        return pending === view
+    }
+
     private func catchUp(_ view: AVPlayerLayer) {
-        guard pending === view, let next = view.player, let item = next.currentItem else { return }
+        guard stillPending(view), let next = view.player, let item = next.currentItem else { return }
         if item.status == .failed { return reject() }
         guard item.status == .readyToPlay, !seeking else { return }
+        if let audio = pendingAudio {
+            seeking = true
+            Task {
+                let ok = await audio.select(in: item)
+                guard stillPending(view) else { return }
+                pendingAudio = nil
+                seeking = false
+                if ok { catchUp(view) } else { reject() }
+            }
+            return
+        }
         let position = now
         let drift = position - item.currentTime().seconds
         let playing = player.timeControlStatus == .playing && player.rate > 0
@@ -317,7 +366,7 @@ final class Film: UIView {
             lead = !playing ? 0 : lead > 0 && drift < 5 ? max(lead + drift, 0.25) : 0.25
             next.seek(to: time(position + lead), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
                 DispatchQueue.main.async {
-                    guard let self, self.pending === view else { return }
+                    guard let self, self.stillPending(view) else { return }
                     self.seeking = false
                     if done { self.catchUp(view) } else { self.reject() }
                 }
@@ -325,7 +374,7 @@ final class Film: UIView {
             return
         }
         guard view.isReadyForDisplay else { return }
-        let rate = player.rate
+        let rate = playWhenVisible ? player.defaultRate : player.rate
         next.defaultRate = player.defaultRate
         pending = nil
         pendingWatches.removeAll()
@@ -334,9 +383,9 @@ final class Film: UIView {
         picture = view
         player = next
         start = position
+        if rate != 0 { next.playImmediately(atRate: rate) }
         watch(item)
         next.isMuted = false
-        if rate != 0 { next.playImmediately(atRate: rate) }
         Host.shared.hear(["Staged": ["ok": true]])
     }
 
@@ -349,6 +398,7 @@ final class Film: UIView {
         pendingWatches.removeAll()
         pending?.removeFromSuperlayer()
         pending?.player = nil
+        pendingAudio = nil
         pending = nil
         seeking = false
         lead = 0
@@ -364,9 +414,14 @@ final class Film: UIView {
         reading?.going = false
         clearWait()
         player.pause()
+        system?.controller?.progress(now, playing: false)
     }
 
-    func resume() { playWhenVisible = false; reading?.going = true; player.play() }
+    func resume() {
+        reading?.going = true
+        playWhenVisible = choosingAudio
+        if choosingAudio { say() } else { player.play() }
+    }
 
     func seek(to at: Double) {
         start = at
@@ -388,9 +443,10 @@ final class Film: UIView {
         }
     }
 
-    func stop() {
-        unstage()
+    func stop(keepingStage: Bool = false) {
+        if !keepingStage { unstage() }
         on = false
+        choosingAudio = false
         clearWait()
         playWhenVisible = false
         reading?.ranges.cancel()
@@ -413,7 +469,7 @@ final class Film: UIView {
     }
 
     /// Until the film is open, its position is where it was asked to begin.
-    private var now: Double {
+    var now: Double {
         guard let item = player.currentItem, item.status == .readyToPlay else { return start }
         let s = item.currentTime().seconds
         return s.isFinite ? s : start
@@ -425,7 +481,7 @@ final class Film: UIView {
         if what == "Failed" { clearWait() }
         if what == "Failed", let reading {
             // Retry the original file before asking the server to convert it.
-            return play(reading.url.absoluteString, at: at, going: reading.going)
+            return play(reading.url.absoluteString, at: at, going: reading.going, audio: reading.audio)
         }
         if reading != nil, player.currentItem?.status == .readyToPlay {
             start = at
@@ -433,6 +489,7 @@ final class Film: UIView {
         }
         let range = player.currentItem?.loadedTimeRanges.first { $0.timeRangeValue.containsTime(time(at)) }
         let end = range?.timeRangeValue.end.seconds ?? 0
+        system?.controller?.progress(at, playing: wantsPlayback)
         Host.shared.media(what, at: at, buffered: end)
     }
 
@@ -444,9 +501,9 @@ final class Film: UIView {
 
     private func say() {
         guard on, let item = player.currentItem, item.status != .failed else { return }
-        let visible = system?.controller?.isReadyForDisplay ?? picture.isReadyForDisplay
+        let visible = picture.isReadyForDisplay
         let local = system?.inPicture != true && !player.isExternalPlaybackActive
-        if let startupVolume, visible || !local, playWhenVisible || player.timeControlStatus != .paused {
+        if !choosingAudio, let startupVolume, visible || !local, wantsPlayback {
             self.startupVolume = nil
             player.volume = startupVolume
             if playWhenVisible {
@@ -461,16 +518,17 @@ final class Film: UIView {
         let stopped = !visible && local && item.timebase.map(CMTimebaseGetEffectiveRate) == 0
         let stalled = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || playing && (jumping || stopped)
         if !over && (playWhenVisible || stalled) {
+            system?.controller?.progress(now, playing: true)
             guard buffering == nil else { return }
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.player.currentItem === item, self.playWhenVisible || self.player.rate != 0 else { return }
-                if let overlay = self.system?.controller?.contentOverlayView {
+                if let overlay = self.system?.controller?.view {
                     self.waiting.center = CGPoint(x: overlay.bounds.midX, y: overlay.bounds.midY - 82)
                     overlay.addSubview(self.waiting)
                 }
                 self.tell("Waiting")
-                // Some prepared items need a moving clock before AVKit displays a frame.
-                if self.playWhenVisible {
+                // Some prepared items need a moving clock to display a frame.
+                if self.playWhenVisible && !self.choosingAudio {
                     self.playWhenVisible = false
                     self.player.playImmediately(atRate: self.player.defaultRate)
                 }
@@ -493,8 +551,7 @@ final class Film: UIView {
     }
 }
 
-// Both AVKit and the in-app player seek through the item. Sample-accurate HLS seeks
-// can download several previous segments. Allow one millisecond after the target.
+// Sample-accurate HLS seeks can download several previous segments. Allow 1 ms after the target.
 private final class FilmItem: AVPlayerItem {
     @MainActor var seekChanged: ((Bool) -> Void)?
     @MainActor private var seeks = 0

@@ -370,14 +370,14 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                     } else if other.hidden { other.stop(source[1 - active]) }
                     film.play(address, at, sound, Start { hls, going }, orders[active], source[active])
                 }
-                .Stage { url, hls, sound } => {
+                .Stage { url, hls, sound, .. } => {
                     let now = std.sys.Clock.now()
                     deadline = now + 30_000_000_000
                     other.staging = true
                     other.decode(film.tries)
                     other.play(loads.address(url, hls && app.ours), seconds(film.place(now)), sound, Start { hls }, orders[1 - active], source[1 - active])
                 }
-                .Unstage | .NativePlayer | .UpNext { .. } | .Caption { .. } | .Subtitles { .. } => {}
+                .Unstage | .NativePlayer | .UpNext { .. } | .Caption { .. } | .Subtitles { .. } | .Script { .. } | .Controls { .. } => {}
                 .Pause => film.pause()
                 .Resume => film.resume()
                 .Peek { at, loose } => film.peek(at, loose)

@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -24,6 +24,9 @@ const { MEDIA, PASS, USER, probe, readyServer, until } = await import('./lib.mjs
 // Simulator can send sound to the Mac's speakers. Keep the shared fixtures intact.
 const media = mkdtempSync(join(tmpdir(), 'peebee-ios-'))
 process.on('exit', () => rmSync(media, { recursive: true, force: true }))
+const drift = join(media, 'movies/Long Drift (2010)/Long Drift (2010)')
+const spanish = join(media, 'embedded.srt')
+writeFileSync(spanish, '1\n00:00:00,000 --> 00:06:40,000\nEn la orilla\n')
 for (const dir of ['movies', 'shows']) {
   for (const file of readdirSync(join(MEDIA, dir), { recursive: true })) {
     if (!/\.(mp4|mkv|jpg)$/.test(file)) continue
@@ -31,11 +34,28 @@ for (const dir of ['movies', 'shows']) {
     mkdirSync(dirname(dest), { recursive: true })
     if (file.endsWith('.jpg')) { copyFileSync(source, dest); continue }
     const flags = file.endsWith('.mp4') ? ['-movflags', '+faststart'] : []
-    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', source, '-map', '0:v:0', '-map', '0:s?', '-an', '-c', 'copy', ...flags, dest])
+    const embedded = dest === drift + '.mp4'
+    const inputs = embedded ? ['-i', spanish] : []
+    const tracks = embedded ? ['-map', '1:s:0', '-c:s', 'mov_text', '-metadata:s:s:0', 'language=spa'] : ['-map', '0:s?']
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', source, ...inputs, '-map', '0:v:0', '-an', '-c', 'copy', ...tracks, ...flags, dest])
     const streams = probe(dest).streams
     if (!streams.some(s => s.codec_type === 'video') || streams.some(s => s.codec_type === 'audio')) throw Error(`Expected silent video in ${file}`)
   }
 }
+// Two sidecars alongside the embedded subtitle, including simultaneous positioned cues.
+writeFileSync(drift + '.fr.srt', '1\n00:00:00,000 --> 00:06:40,000\nSur la rive\n')
+writeFileSync(drift + '.en.ass', String.raw`[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour
+Style: Default,Arial,36,&H0000FFFF
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:06:40.00,Default,,0,0,0,,{\an7\pos(45,26)}North
+Dialogue: 0,0:00:00.00,0:06:40.00,Default,,0,0,0,,{\an7\pos(500,26)}South
+`)
 const { server, admin } = await readyServer(media), door = await openDoor(server.url)
 const green = await admin.movie('A Green Sea')
 const clip = readFileSync(join(media, 'movies/A Green Sea (2005)/A Green Sea (2005).mp4'))

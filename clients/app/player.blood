@@ -43,9 +43,13 @@ pub struct Cue { pub from: f64, pub to: f64, pub words: str, pub top: bool = fal
 @derive(Eq, Show)
 struct Track { index: i64, name: str, url: str, language: str }
 
+/// Keep progress neutral after a native track disappears.
+@derive(Copy, Eq)
+enum NativeCaption { None, Active, Ended }
+
 /// A sound track. `stream` is its number in the file. The server's, `index`, counts the files beside the film too.
 @derive(Eq, Show)
-struct Tongue { index: i64, stream: i64, name: str, language: str = "" }
+struct Tongue { index: i64, stream: i64, name: str, language: str = "", external: bool = false, codec: str = "" }
 
 /// The tracks that somebody chose for a show, by language, as in [[Likes]], and by name, because one language can have a good
 /// and a bad one. What is empty was never chosen.
@@ -157,7 +161,7 @@ pub struct Player {
     /// Whether the host has been given something to play.
     started: bool = false
     system_controls: bool = false
-    shown_track: Option<u64> = .None
+    shown_controls: Option<ControlState> = .None
     video_aspect: f32 = 0.0
     /// It plays by what was known, and the server's answer is still on its way.
     early: bool = false
@@ -185,7 +189,9 @@ pub struct Player {
     tracks: Vec<Track> = []
     /// Which of `tracks` is on.
     track: Option<u64> = .None
-    native_subtitle: bool = false
+    native_subtitle: NativeCaption = .None
+    loading_track: Option<u64> = .None
+    loaded_cues: Option<LoadedCues> = .None
     /// The film's sounds, and the index of the one that is on, or -1. `wish` is one that the person picked.
     tongues: Vec<Tongue> = [], tongue: i64 = -1, wish: i64 = -1
     /// The picture subtitle that the server was asked to draw, -1 for none, or nothing if it chooses.
@@ -332,12 +338,13 @@ fn App.ask_stream(mut a: App, changing: bool = false) {
     a.player.stalls = Stalls {}
     let drawn: Option<i64> = if a.player.change is .Some(c) { .Some(c.picture) } else { a.player.drawn }
     let burn = drawn is .Some(index) && index >= 0
-    let as_it_is = !a.player.converted && !burn
     let audio = if changing && a.host.overlays { a.player.selected_sound() } else { a.player.wish }
+    let convert_audio = a.convert_audio(audio)
+    let as_it_is = !a.player.converted && !burn && !convert_audio
     let choices = if audio >= 0 || drawn is .Some(_) { "\"MediaSourceId\":\"${a.player.source}\"," } else { "" }
     if audio >= 0 { choices.push("\"AudioStreamIndex\":$audio,") }
     if drawn is .Some(n) { choices.push("\"SubtitleStreamIndex\":$n,") }
-    if a.player.encoded && a.host.ios() { choices.push("\"AllowAudioStreamCopy\":false,") }
+    if convert_audio || a.player.encoded && a.host.ios() { choices.push("\"AllowAudioStreamCopy\":false,") }
     let options = "\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded && !burn}${a.most(a.selected_quality())}"
     a.ask_playback(.Stream, a.player.item.clone(), options, choices)
 }
@@ -350,9 +357,12 @@ fn tongues_in(source: view std.json.Value) -> Vec<Tongue> {
     let beside: i64 = 0
     for t in list_in(source, "MediaStreams") ?? [] {
         // Files beside the film come before what is in it.
-        if truth(t, "IsExternal") { beside += 1 }
+        let external = truth(t, "IsExternal")
+        if external { beside += 1 }
         let index = number(t, "Index")
-        if text(t, "Type") == "Audio" { all.push(Tongue { index, stream: index - beside, name: track_name(t), language: text(t, "Language") }) }
+        if text(t, "Type") == "Audio" {
+            all.push(Tongue { index, stream: index - beside, name: track_name(t), language: text(t, "Language"), external, codec: std.text.ascii_lower_str(text(t, "Codec")) })
+        }
     }
     all
 }
@@ -500,9 +510,15 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
         a.player.session = text(v, "PlaySessionId")
         return
     }
+    a.player.tongues = if small { [] } else { tongues_in(s) }
+    let usual_audio = usual_stream(s, "DefaultAudioStreamIndex")
     if !small && !a.player.song && !a.player.configured {
         a.player.configured = true
         if a.preferences(s) { return a.ask_stream() }
+        if truth(s, "SupportsDirectPlay") && a.convert_audio(if a.player.wish >= 0 { a.player.wish } else { usual_audio }) {
+            if a.player.wish < 0 { a.player.wish = usual_audio }
+            return a.ask_stream()
+        }
     }
     if !small && !a.ours && a.player.wish < 0 && truth(s, "SupportsDirectPlay") && unsure_of_sound(s) {
         a.player.wish = number(s, "DefaultAudioStreamIndex")
@@ -514,17 +530,19 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     if run > 0 { a.player.length = in_seconds(run) }
     let stream = text(s, "TranscodingUrl")
     let burn = (a.player.drawn ?? -1) >= 0
-    a.player.direct = small || !a.player.converted && (!burn || stream.is_empty()) && truth(s, "SupportsDirectPlay")
+    a.player.direct = small || !a.player.converted && !a.convert_audio(a.player.wish) && (!burn || stream.is_empty()) && truth(s, "SupportsDirectPlay")
     a.player.repacked = !a.player.direct && text(s, "TranscodingContainer") == "mp4"
     if !a.player.direct && stream.is_empty() { return a.no_stream() }
-    let tongue = if small || s.get_view("DefaultAudioStreamIndex") is .None { -1 } else if a.player.wish >= 0 && a.has_every_sound(s) { a.player.wish } else { number(s, "DefaultAudioStreamIndex") }
+    let requested = a.player.wish >= 0 && (a.has_every_sound(s) || a.host.ios() && a.player.direct)
+    let tongue = if small { -1 } else if requested { a.player.wish } else { usual_audio }
     // A replacement can have the same media source ID as the file kept on the phone.
     if early && a.host.ios() && a.how.any({ k => k.item == a.player.item && k.tag != text(s, "ETag") }) {
         let item = a.player.item.clone()
         a.how.retain { k => k.item != item }
         a.player.tracks = []
         a.player.clear_cues()
-        a.disregard { want => want is .Cues }
+        a.player.loading_track = .None
+        a.disregard { want => want is .Cues | .SwitchCues }
     } else if early && a.player.direct && a.player.source == was && a.player.tongue == heard && (tongue < 0 || tongue == heard) { return }
     let url = if a.player.direct && a.player.song {
         "$server/Audio/${a.player.item}/stream?static=true&mediaSourceId=${a.player.source}&ApiKey=${a.me.token}"
@@ -545,13 +563,13 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     a.player.started = true
     a.player.on_card = false
     a.player.tongue = tongue
-    a.player.tongues = if small { [] } else { tongues_in(s) }
     a.player.laid = false
     // A tap can beat the preparation reply. The phone still needs the file version to use cached ranges.
     if a.host.ios() && a.host.readies && a.player.direct && !a.player.song && a.ready != a.player.item {
         a.direct_start(s, url.clone(), a.player.at, -1, false)
     }
-    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, sound: if a.player.direct { stream_of(a.player.tongues, a.player.tongue) } else { -1 } })
+    let (sound, audio_count, audio_ordinal) = a.file_sound(a.player.direct, a.player.tongue)
+    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, sound, audio_count, audio_ordinal })
     if a.system_player() && a.player.system_controls { a.todo.push(.NativePlayer) }
     a.ready = ""
     // After a film that had to be converted after all, they are here or on their way.
@@ -827,7 +845,7 @@ struct Report {
 }
 
 fn Player.report(p: Player) -> str {
-    let subtitle: Option<i64> = if p.native_subtitle { .None } else if p.track is .Some(i) && i < p.tracks.len() { .Some(p.tracks[i].index) } else { .Some(-1) }
+    let subtitle: Option<i64> = if p.native_subtitle != .None { .None } else if p.track is .Some(i) && i < p.tracks.len() { .Some(p.tracks[i].index) } else { .Some(-1) }
     std.json.encode<Report>(Report {
         item: p.item.clone(), source: p.source.clone(), session: p.session.clone(), at: ticks(p.at)
         paused: !p.going, seek: true, how: if p.direct { "DirectPlay" } else { "Transcode" }, sound: if p.tongue >= 0 { .Some(p.tongue) } else { .None }, subtitle
@@ -876,7 +894,7 @@ fn App.end_film(mut a: App) -> bool {
     a.note = ""
     a.failed = []
     a.waiting.retain { w => w.id != joined }
-    a.disregard { want => want is .Stream | .There { .. } | .Cues | .Previews | .Next | .Follows { .. } }
+    a.disregard { want => want is .Stream | .There { .. } | .Cues | .SwitchCues | .Previews | .Next | .Follows { .. } }
     a.todo.push(.Stop)
     if told { a.ask(.Stopped, "POST", "/Sessions/Playing/Stopped", last) }
     missed && !told
@@ -1152,6 +1170,24 @@ fn stream_of(tongues: Vec<Tongue>, index: i64) -> i64 {
     -1
 }
 
+fn App.convert_audio(a: App, index: i64) -> bool {
+    a.host.ios() && a.player.tongues.any({ t => t.index == index && (t.external || !t.codec.is_empty() && !IOS_AUDIO.split(",").contains(t.codec)) })
+}
+
+/// AVFoundation can omit streams. Check both the file index and the order among audio tracks.
+fn App.file_sound(a: App, direct: bool, index: i64) -> (i64, i64, i64) {
+    if !direct { return (-1, 0, -1) }
+    let sound = stream_of(a.player.tongues, index)
+    if !a.host.ios() { return (sound, 0, -1) }
+    let (count, ordinal) = (0i64, 0i64)
+    for t in a.player.tongues {
+        if t.external { continue }
+        count += 1
+        if t.index < index { ordinal += 1 }
+    }
+    (sound, count, if sound < 0 { -1 } else { ordinal })
+}
+
 /// Opens this list, or closes it.
 fn Player.choose(mut p: Player, what: Choosing, touch: bool = false) {
     p.stalls = Stalls {}
@@ -1218,7 +1254,7 @@ fn Player.selected_sound(p: Player) -> i64 {
 }
 
 fn Player.selected_subtitle(p: Player) -> Option<u64> {
-    if p.change is .Some(c) { c.which } else { p.track }
+    if p.loading_track.is_some() { p.loading_track } else if p.change is .Some(c) { c.which } else { p.track }
 }
 
 fn App.requested(a: App) -> StreamChange {
@@ -1253,13 +1289,14 @@ fn App.stage(mut a: App, body: str) {
     let v = std.json.Value.parse(body) ?? return a.staged(false, "no compatible stream")
     let .Some(s) = first_source(v) else { return a.staged(false, "no compatible stream") }
     let c = a.player.change ?? return
-    let direct = c.picture < 0 && !a.player.converted && truth(s, "SupportsDirectPlay")
+    let audio = a.player.selected_sound()
+    let direct = c.picture < 0 && !a.player.converted && !a.convert_audio(audio) && truth(s, "SupportsDirectPlay")
     let stream = text(s, "TranscodingUrl")
     if !direct && stream.is_empty() { return a.staged(false, "no converted stream") }
     let url = if direct { a.file_of(a.player.item, text(s, "Id")) } else { "${a.me.server}$stream" }
-    let sound = if direct { stream_of(a.player.tongues, if c.audio >= 0 { c.audio } else { a.player.tongue }) } else { -1 }
+    let (sound, audio_count, audio_ordinal) = a.file_sound(direct, audio)
     a.player.change = .Some(StreamChange { direct, repacked: !direct && text(s, "TranscodingContainer") == "mp4", session: text(v, "PlaySessionId"), ..c })
-    a.todo.push(.Stage { url, hls: !direct, sound })
+    a.todo.push(.Stage { url, hls: !direct, sound, audio_count, audio_ordinal })
 }
 
 fn App.staged(mut a: App, ok: bool, why: str = "playback failed") {
@@ -1267,10 +1304,10 @@ fn App.staged(mut a: App, ok: bool, why: str = "playback failed") {
     a.player.laid = false
     let c = std.mem.take(mut a.player.change) ?? return
     if !ok {
+        a.player.loaded_cues = .None
         a.player.awake = a.player.at + STAY
         let what = if c.audio >= 0 { "audio" } else if c.quality >= 0 { "quality" } else { "subtitles" }
         a.note = "Couldn't switch $what · $why"
-        if c.native { a.send_subtitles() }
         return
     }
     a.player.direct = c.direct
@@ -1289,14 +1326,42 @@ fn App.staged(mut a: App, ok: bool, why: str = "playback failed") {
     } else if c.audio >= 0 { a.tell_now(.Ignored) }
 }
 
-fn App.send_subtitles(mut a: App) {
-    let selected = if a.player.track is .Some(i) { i.to_i64() } else { -1 }
-    a.todo.push(.Subtitles { names: a.player.subtitle_names(), selected, picture: a.picture() >= 0 })
-}
-
 fn App.subtitle(mut a: App, which: Option<u64>, native: bool = false) {
     a.player.choosing = .Nothing
     if !a.player.open || which is .Some(i) && i >= a.player.tracks.len() { return }
+    if a.system_player() && a.host.stages {
+        if which.is_some() && (which == a.player.loading_track || a.player.loaded_cues.is_some() && which == a.player.selected_subtitle()) { return }
+        a.disregard { want => want is .SwitchCues }
+        a.player.loading_track = .None
+        a.player.loaded_cues = .None
+        if which is .Some(i) && which != a.player.track && !a.player.tracks[i].url.is_empty() {
+            // Keep the old words or burned-in picture until the replacement has loaded.
+            let c = a.requested()
+            c.which = a.player.track
+            c.picture = a.picture()
+            c.native = a.player.native_subtitle == .Active
+            a.switch_to(move c)
+            a.player.loading_track = which
+            return a.ask(.SwitchCues, "GET", a.player.tracks[i].url, "")
+        }
+    }
+    a.switch_subtitle(which, native)
+}
+
+fn App.switch_cues(mut a: App, body: str) {
+    let which = std.mem.take(mut a.player.loading_track) ?? return
+    if !a.system_player() || which >= a.player.tracks.len() { return }
+    let loaded = a.read_cues(body)
+    if loaded.cues.is_empty() && loaded.script.is_none() {
+        a.player.awake = a.player.at + STAY
+        a.note = "Couldn't switch subtitles · no readable captions"
+        return
+    }
+    a.player.loaded_cues = .Some(move loaded)
+    a.switch_subtitle(.Some(which), false)
+}
+
+fn App.switch_subtitle(mut a: App, which: Option<u64>, native: bool) {
     let was = a.picture()
     let picture = if which is .Some(i) && a.player.tracks[i].url.is_empty() { a.player.tracks[i].index } else { -1 }
     if a.host.stages && a.player.started && !a.player.failed {
@@ -1307,8 +1372,8 @@ fn App.subtitle(mut a: App, which: Option<u64>, native: bool = false) {
         a.switch_to(move c)
         if picture != was { return }
     }
-    let save_off = !native && which.is_none() && a.system_player() && a.player.system_controls
-    if which == a.player.track && native == a.player.native_subtitle && !save_off { return }
+    let save_off = !native && which.is_none() && a.system_player()
+    if which == a.player.track && native == (a.player.native_subtitle == .Active) && !save_off { return }
     a.apply_subtitle(which, native)
     if picture == was || a.player.failed { return }
     a.player.drawn = .Some(picture)
@@ -1324,11 +1389,12 @@ fn Player.clear_cues(mut p: Player) {
     p.script = .None
     p.overlay = SubtitleImage {}
     p.line = ""
+    p.upper = 0
     p.alert = -1.0
 }
 
 fn App.apply_subtitle(mut a: App, which: Option<u64>, native: bool = false) {
-    a.player.native_subtitle = native
+    a.player.native_subtitle = if native { .Active } else { .None }
     a.player.track = which
     a.player.clear_cues()
     a.player.awake = a.player.at + STAY
@@ -1337,7 +1403,11 @@ fn App.apply_subtitle(mut a: App, which: Option<u64>, native: bool = false) {
     let chosen = a.show_tracks(a.player.item)
     if chosen.show.is_empty() { a.likes.subtitles = language } else { a.keep_show(ShowTracks { subtitles: language, subtitles_name: name, ..chosen }) }
     a.keep_likes()
-    a.fetch_cues()
+    if std.mem.take(mut a.player.loaded_cues) is .Some(loaded) {
+        a.disregard { want => want is .Cues }
+        a.failed.retain { w => !(w.want is .Cues) }
+        a.use_cues(move loaded)
+    } else { a.fetch_cues() }
     a.tell_now(.Ignored)
 }
 
@@ -1360,11 +1430,28 @@ fn App.fetch_cues(mut a: App) {
     if !url.is_empty() { a.ask(.Cues, "GET", url, "") }
 }
 
+struct LoadedCues { cues: Vec<Cue>, script: Option<str> }
+
+fn App.read_cues(a: App, body: str) -> LoadedCues {
+    let styled = body.contains("[Events]") && body.contains("Dialogue:")
+    LoadedCues {
+        script: if styled && a.host.typesets && body.len() <= 16 * 1024 * 1024 { .Some(body.clone()) } else { .None }
+        cues: if styled { read_ass(body) } else { read_vtt(body) }
+    }
+}
+
 fn App.got_cues(mut a: App, body: str) {
     if !a.player.open { return }
-    let styled = body.contains("[Events]") && body.contains("Dialogue:")
-    a.player.script = if styled && a.host.typesets && body.len() <= 16 * 1024 * 1024 { .Some(body.clone()) } else { .None }
-    a.player.cues = if styled { read_ass(body) } else { read_vtt(body) }
+    a.use_cues(a.read_cues(body))
+}
+
+fn App.use_cues(mut a: App, move loaded: LoadedCues) {
+    if a.host.ios() && a.player.script != loaded.script {
+        a.player.overlay = SubtitleImage {}
+        if loaded.script.is_some() { a.sent_script = false }
+    }
+    a.player.script = move loaded.script
+    a.player.cues = move loaded.cues
     a.show_line()
 }
 

@@ -9,6 +9,12 @@ test "what a host says is read as it was meant" {
     let .Some(.Buffered { end: more }) = event_in(r#"{"Buffered":{"end":4.5}}"#) else { assert false; return }
     assert loaded == 3.5 && more == 4.5
     assert event_in(r#"{"Staged":{"ok":true}}"#) is .Some(.Staged { ok: true })
+    assert event_in(r#"{"SelectAudio":{"index":7}}"#) is .Some(.SelectAudio { index: 7 })
+    assert event_in(r#"{"SelectQuality":{"index":0}}"#) is .Some(.SelectQuality { index: 0 })
+    assert event_in(r#"{"CaptionSize":{"size":125}}"#) is .Some(.CaptionSize { size: 125 })
+    assert event_in("\"NextEpisode\"") is .Some(.NextEpisode)
+    assert event_in("\"NativeSubtitleEnded\"") is .Some(.NativeSubtitleEnded)
+    assert event_in(r#"{"Styled":{"ready":true}}"#) is .Some(.Styled { ready: true })
     let .Some(.Remote { press }) = event_in("{\"Remote\":{\"press\":{\"Skip\":{\"by\":-10}}}}") else { assert false; return }
     assert press == .Skip { by: -10.0 }
     let .Some(.Remote { press: other }) = event_in("{\"Remote\":{\"press\":\"Toggle\"}}") else { assert false; return }
@@ -23,6 +29,11 @@ test "what isn't said about a host is as `Host` has it" {
     let .Some(h) = host_in("{\"server\":\"http://nas\",\"saved\":\"x\",\"overlays\":true,\"readies\":true,\"stages\":true,\"trail\":[\"item/b\"]}") else { assert false; return }
     assert h.server == "http://nas" && h.saved == "x" && h.overlays && h.readies && h.stages && h.trail == ["item/b"]
     assert h.sharpness == 2.0 && !h.loud && h.kept.is_empty()
+    let .Some(phone) = host_in(r#"{"typesets":true,"codecs":{"av1":false}}"#) else { assert false; return }
+    assert phone.typesets && phone.can.contains(r#"{"Format":"ass","Method":"External"}"#)
+    assert phone.can.contains(r#""AudioCodec":"aac,ac3,eac3,mp3,flac,alac""#)
+    let .Some(browser) = host_in(r#"{"codecs":{"direct":[]}}"#) else { assert false; return }
+    assert browser.can.contains("IsSecondaryAudio")
     assert host_in("nonsense") is .None
 }
 

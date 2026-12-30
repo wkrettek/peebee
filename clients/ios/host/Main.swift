@@ -83,75 +83,106 @@ final class PlayerViewController: BloodViewController {
     }
 }
 
-/// AVKit owns the transport and PiP. Peebee keeps the stream, position and track choices.
-final class SystemPlayer: NSObject, AVPlayerViewControllerDelegate {
-    private(set) var controller: AVPlayerViewController?
-    private(set) var inPicture = false
+/// Both layouts use the same layer. Only the active player owns PiP and Now Playing.
+@MainActor final class SystemPlayer: NSObject, @preconcurrency AVPictureInPictureControllerDelegate {
     let subtitle = SubtitleOverlay()
-    var nextCard: (UIView & UIContentView)?
-    private var prepared: AVPlayerViewController?
+    let nowPlaying = NowPlaying()
+    private(set) var controller: PlayerControls?
+    private(set) var inPicture = false
+    private var pip: AVPictureInPictureController?
+    private var possible: NSKeyValueObservation?
+    private var prepared: PlayerControls?
     private weak var presenter: UIViewController?
+    private weak var film: Film?
+    var nextCard: (UIView & UIContentView)?
+    var tracks: [String: Any]? { didSet { if let tracks { controller?.options.tracks(tracks) } } }
+    var settings: [String: Any]? { didSet { if let settings { controller?.controls(settings) } } }
 
-    func prepare(_ player: AVPlayer) {
-        guard controller == nil && prepared == nil else { return }
-        let vc = AVPlayerViewController()
-        vc.updatesNowPlayingInfoCenter = false
-        vc.allowsPictureInPicturePlayback = false
-        vc.player = player
-        prepared = vc
+    func prepare() {
+        if controller == nil && prepared == nil { prepared = PlayerControls(subtitle) }
     }
 
     func unprepare() { prepared = nil }
 
     func show(from page: UIViewController, film: Film) {
         guard controller == nil, page.presentedViewController == nil, page.view.window != nil else { return }
-        let vc = prepared ?? AVPlayerViewController()
+        let vc = prepared ?? PlayerControls(subtitle)
         prepared = nil
-        vc.updatesNowPlayingInfoCenter = true
-        vc.modalPresentationStyle = .fullScreen
-        vc.delegate = self
-        vc.allowsPictureInPicturePlayback = true
-        vc.canStartPictureInPictureAutomaticallyFromInline = true
-        vc.view.accessibilityIdentifier = "PeebeeSystemPlayer"
+        self.film = film
         presenter = page
         controller = vc
         film.system = self
-        subtitle.attach(to: vc) { index in
-            if let index { Host.shared.hear(["SelectSubtitle": ["index": index]]) }
-            else { Host.shared.hear("NativeSubtitle") }
-        }
+        subtitle.nativeControls = true
+        vc.view.insertSubview(film, at: 0)
+        film.frame = vc.view.bounds
+        follow(film)
+        if let tracks { vc.options.tracks(tracks) }
+        if let settings { vc.controls(settings) }
         page.present(vc, animated: false)
     }
 
+    func follow(_ film: Film) {
+        guard let controller else { return }
+        controller.follow(film)
+        nowPlaying.follow(film.player)
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        if let pip {
+            if pip.contentSource?.playerLayer !== film.picture {
+                pip.contentSource = .init(playerLayer: film.picture)
+            }
+            return
+        }
+        let pip = AVPictureInPictureController(contentSource: .init(playerLayer: film.picture))
+        pip.delegate = self
+        pip.canStartPictureInPictureAutomaticallyFromInline = true
+        self.pip = pip
+        controller.onPicture = { [weak pip] in
+            guard let pip else { return }
+            if pip.isPictureInPictureActive { pip.stopPictureInPicture() }
+            else if pip.isPictureInPicturePossible { pip.startPictureInPicture() }
+        }
+        possible = pip.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak controller] pip, _ in
+            DispatchQueue.main.async { controller?.picture.isEnabled = pip.isPictureInPicturePossible }
+        }
+    }
+
     func close() {
+        settings = nil
+        tracks = nil
+        nowPlaying.clear()
         guard let vc = controller else { return }
         controller = nil
         inPicture = false
-        vc.delegate = nil
+        possible = nil
+        pip?.delegate = nil
+        pip?.stopPictureInPicture()
+        pip = nil
+        vc.detach()
         nextCard?.removeFromSuperview()
         nextCard = nil
-        subtitle.detach()
-        vc.player = nil
+        subtitle.nativeControls = false
+        subtitle.nextCard = nil
+        if let film, let page = presenter {
+            film.system = nil
+            page.view.insertSubview(film, at: 0)
+            film.frame = page.view.bounds
+        }
+        film = nil
         if vc.presentingViewController != nil && !vc.isBeingDismissed { vc.dismiss(animated: false) }
     }
 
-    func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(_ player: AVPlayerViewController) -> Bool { false }
-    func playerViewControllerWillStartPictureInPicture(_ player: AVPlayerViewController) {
-        if player === controller { inPicture = true }
+    func pictureInPictureControllerWillStartPictureInPicture(_ pip: AVPictureInPictureController) {
+        if pip === self.pip { inPicture = true }
     }
-    func playerViewController(_ player: AVPlayerViewController, failedToStartPictureInPictureWithError error: Error) {
-        playerViewControllerDidStopPictureInPicture(player)
+    func pictureInPictureController(_ pip: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        pictureInPictureControllerDidStopPictureInPicture(pip)
     }
-    func playerViewController(_ player: AVPlayerViewController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
-        guard player === controller else { return completion(false) }
-        if player.presentingViewController != nil { return completion(true) }
-        guard let presenter, presenter.view.window != nil, presenter.presentedViewController == nil else { return completion(false) }
-        presenter.present(player, animated: true) { completion(player.presentingViewController != nil) }
+    func pictureInPictureController(_ pip: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
+        completion(pip === self.pip && controller?.presentingViewController != nil)
     }
-    func playerViewControllerDidStopPictureInPicture(_ player: AVPlayerViewController) {
-        guard player === controller else { return }
+    func pictureInPictureControllerDidStopPictureInPicture(_ pip: AVPictureInPictureController) {
+        guard pip === self.pip else { return }
         inPicture = false
-        if player.presentingViewController == nil { Host.shared.returned(from: player) }
-        else if UIApplication.shared.applicationState == .background { Host.shared.closing() }
+        if UIApplication.shared.applicationState == .background { Host.shared.closing() }
     }
 }

@@ -146,6 +146,52 @@ final class PeebeeTests: XCTestCase {
         XCTAssertEqual(CGFloat(try XCTUnwrap(button.first)) / scale, frame.minY, accuracy: 2)
     }
 
+    // APP-27: one native menu switches between server tracks while the film stays paused.
+    private func checkTracks(_ system: XCUIElement) throws {
+        let menu = system.buttons.matching(NSPredicate(format: "label == 'Subtitles'"))
+        XCTAssertEqual(menu.count, 1)
+        let button = menu.firstMatch
+        func choose(_ language: String) {
+            button.tap()
+            let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", language))
+            let row = rows.firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 4), app.debugDescription)
+            XCTAssertEqual(rows.count, 1, "Expected one entry for this fixture's \(language) track")
+            picture("Tracks \(language)")
+            row.tap()
+            let selected = NSPredicate(format: "value CONTAINS[c] %@", language)
+            wait(for: [XCTNSPredicateExpectation(predicate: selected, object: button)], timeout: 5)
+        }
+        choose("Spanish")
+        see("En la orilla", 5)
+        choose("French")
+        see("Sur la rive", 5)
+        XCTAssertGreaterThan(thing("Sur la rive").frame.minY, app.frame.midY)
+        picture("Plain caption")
+        choose("English")
+        let positioned = NSPredicate { _, _ in
+            guard let image = XCUIScreen.main.screenshot().image.cgImage else { return false }
+            let w = image.width, h = image.height
+            let row = h / 2 - w * 9 / 32 + w / 40
+            return [0.06, 0.77].allSatisfy { x in
+                let area = CGRect(x: Int(Double(w) * x), y: row, width: w / 6, height: w / 10)
+                guard let crop = image.cropping(to: area), let values = try? self.brightness(crop) else { return false }
+                return values.contains { $0 > 140 }
+            }
+        }
+        wait(for: [XCTNSPredicateExpectation(predicate: positioned, object: system)], timeout: 5)
+        picture("Positioned titles")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        waitForLandscape(true)
+        picture("Landscape titles")
+        button.tap()
+        tap("Off")
+        XCTAssertTrue(system.buttons["Play"].firstMatch.exists)
+        XCTAssertEqual(button.value as? String, "Off")
+        XCUIDevice.shared.orientation = .portrait
+        waitForLandscape(false)
+    }
+
     func testSignInBrowseAndPlay() throws {
         continueAfterFailure = false
         let env = ProcessInfo.processInfo.environment
@@ -197,9 +243,16 @@ final class PeebeeTests: XCTestCase {
         // APP-20: Close returns to the film page.
         let system = app.otherElements["PeebeeSystemPlayer"].firstMatch
         XCTAssertTrue(system.waitForExistence(timeout: 30))
+        system.buttons["Pause"].firstMatch.tap()
+        see("Play")
         picture("5 system player")
-        let close = app.buttons.matching(NSPredicate(format: "label IN {'Close', 'Done'}")).firstMatch
-        close.tap()
+        try checkTracks(system)
+        let close = system.buttons["Close"].firstMatch
+        let side = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.35))
+        side.press(forDuration: 0.05, thenDragTo: side.withOffset(CGVector(dx: 40, dy: 0)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(system.buttons["Play"].firstMatch.isHittable)
+        side.press(forDuration: 0.05, thenDragTo: side.withOffset(CGVector(dx: app.frame.width * 0.65, dy: 0)))
         see("Favourite", 5)
         tap("Play")
         XCTAssertTrue(system.waitForExistence(timeout: 10))

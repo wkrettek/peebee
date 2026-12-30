@@ -2,8 +2,13 @@ import XCTest
 
 final class SubtitleTests: XCTestCase {
     func testOverlappingLines() {
-        let text = ["A\n B ", "B\r\nC", "A"].map { NSAttributedString(string: $0) }
+        let text = ["A\n B ", "B\r\nC", "A"]
         XCTAssertEqual(subtitleText(text), "A\nB\nC")
+    }
+
+    func testSimultaneousFragments() {
+        let words = (1...18).map { "tile\($0)" }
+        XCTAssertEqual(subtitleText(words), words.joined(separator: " "))
     }
 
     func testPosition() {

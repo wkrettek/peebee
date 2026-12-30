@@ -43,7 +43,7 @@ fn wishes(mut a: App) -> Vec<str> {
             .Keep { text } => out.push("keep $text")
             .FullScreen { on } => out.push("full $on")
             .Sound { stream } => out.push("sound $stream")
-            .Stage { .. } | .Unstage | .NativePlayer | .UpNext { .. } | .Caption { .. } | .Subtitles { .. } | .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
+            .Stage { .. } | .Unstage | .NativePlayer | .UpNext { .. } | .Caption { .. } | .Subtitles { .. } | .Script { .. } | .Controls { .. } | .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
         }
     }
     out
@@ -394,29 +394,61 @@ test "a picture subtitle uses the converted stream even if the original is playa
 }
 
 test "iOS keeps the current picture, sound and clock while switching streams" {
-    let a = watching(42.0, STREAM)
+    let answer = r#"{"MediaSources":[{"Id":"f1","SupportsDirectPlay":true,"Bitrate":2000000,"DefaultAudioStreamIndex":2,"MediaStreams":[{"Type":"Subtitle","Index":0,"IsExternal":true},{"Type":"Video","Index":1},{"Type":"Audio","Index":2,"IsDefault":true,"Codec":"aac","DisplayTitle":"English"},{"Type":"Audio","Index":3,"Codec":"dts","DisplayTitle":"French"},{"Type":"Subtitle","Index":4},{"Type":"Audio","Index":5,"Codec":"aac","DisplayTitle":"English"}]}]}"#
+    let a = signed_in()
+    let _ = a.take()
     a.host.stages = true
     a.host.overlays = true
-    a.player.tongue = 1
+    a.host.under = true
+    press(mut a, .Play { id: "f1", from: ticks(42.0) })
+    let (initial, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: initial, status: 200, body: answer.clone() })
     a.hear(.Media { now: .Paused, at: 42.0 })
+    let start = a.take()
+    assert start.any({ d => d is .Play { sound: 1, audio_count: 3, audio_ordinal: 0, .. } })
+    assert start.any({ d => d is .Controls { audio, sound: 2, qualities, .. } &&
+        audio[0].name == "English · Track 2" && audio[2].name == "English · Track 5" && audio[2].index == 5 && qualities[1].index == 1000000 })
     heard(mut a)
-    press(mut a, .Sound(2))
+    a.hear(.SelectAudio { index: 5 })
+    let (direct, _, _, _, choose) = request(mut a)
+    assert choose.contains("\"AudioStreamIndex\":5,") && choose.contains("\"EnableDirectPlay\":true")
+    a.hear(.Reply { id: direct, status: 200, body: answer })
+    let staged = a.take()
+    assert staged.any({ d => d is .Stage { sound: 4, audio_count: 3, audio_ordinal: 2, hls: false, .. } })
+    let json = ""
+    let _ = todo_json(staged, mut json)
+    assert json.contains("\"audioCount\":3") && json.contains("\"audioOrdinal\":2")
+    a.hear(.Staged { ok: false })
+    assert a.player.tongue == 2
+    assert a.take().any({ d => d is .Controls { sound: 2, pending: "", .. } })
+    a.hear(.SelectAudio { index: 3 })
     let (id, _, _, _, body) = request(mut a)
-    assert body.contains("\"AudioStreamIndex\":2,")
-    assert a.player.started && !a.player.waiting && a.player.tongue == 1
+    assert body.contains("\"AudioStreamIndex\":3,") && body.contains("\"AllowAudioStreamCopy\":false")
+    assert a.player.started && !a.player.waiting && a.player.tongue == 2
     a.hear(.Reply { id, status: 200, body: STREAM })
-    assert a.take().any({ d => d is .Stage { hls: true, .. } })
+    assert a.take().any({ d => d is .Stage { hls: true, sound: -1, audio_count: 0, audio_ordinal: -1, .. } })
     a.hear(.Staged { ok: true })
-    assert a.player.tongue == 2 && !a.player.going && a.player.at == 42.0
+    assert a.player.tongue == 3 && !a.player.going && a.player.at == 42.0
+    assert a.take().any({ d => d is .Controls { sound: 3, pending: "", .. } })
     a.hear(.Media { now: .Playing, at: 43.0 })
     heard(mut a)
-    press(mut a, .Quality(1000000))
+    a.hear(.SelectQuality { index: 1000000 })
     let (again, _, _, _, query) = request(mut a)
     assert query.contains("\"MaxStreamingBitrate\":1000000,")
     a.hear(.Media { now: .Playing, at: 44.0 })
     a.hear(.Reply { id: again, status: 500, body: "" })
-    assert a.player.at == 44.0 && !a.player.waiting && a.likes.quality == 0 && a.player.tongue == 2
+    assert a.player.at == 44.0 && !a.player.waiting && a.likes.quality == 0 && a.player.tongue == 3
+    assert a.take().any({ d => d is .Controls { sound: 3, quality: 0, error, .. } && error.contains("HTTP 500") })
     assert a.note.contains("HTTP 500")
+    a.hear(.SelectAudio { index: 5 })
+    assert a.take().any({ d => d is .Controls { sound: 5, quality: 0, .. } })
+    a.hear(.SelectQuality { index: 1000000 })
+    assert a.take().any({ d => d is .Controls { sound: 5, quality: 1000000, .. } })
+    a.hear(.SelectAudio { index: 2 })
+    assert a.take().any({ d => d is .Controls { sound: 2, quality: 1000000, .. } })
+    assert a.player.tongue == 3 && a.likes.quality == 0
+    a.hear(.StageTimedOut)
+    assert a.take().any({ d => d is .Controls { sound: 3, quality: 0, pending: "", .. } })
 }
 
 test "repeat taps keep a pending stream and turning off disc subtitles keeps the new sound" {
@@ -1530,6 +1562,47 @@ test "APP-28 an invalid playback response offers a retry for that title at the s
     assert a.take().any({ d => d is .Play { at, .. } && at == 100.0 })
 }
 
+test "APP-27 iOS keeps styled captions through a failed replacement and clears them once" {
+    let a = watching(1.0, FILE)
+    a.host.overlays = true
+    a.host.under = true
+    a.host.stages = true
+    a.host.typesets = true
+    let (id, _, _, _, _) = request(mut a)
+    let script = "[Events]\nDialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,{\\an8}Sign\nDialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,Hello"
+    a.hear(.Reply { id, status: 200, body: script.clone() })
+    let lines = a.take()
+    assert lines.any({ d => d is .Script { text } && text == script })
+    assert lines.any({ d => d is .Caption { line: "Sign\nHello", upper: 1, size: 100 } })
+    a.hear(.Media { now: .Playing, at: 1.25 })
+    assert !a.take().any({ d => d is .Script { .. } | .Caption { .. } | .Controls { .. } })
+    a.hear(.SelectSubtitle { index: 1 })
+    let .Some(w) = a.waiting.find({ w => w.want is .SwitchCues }) else { assert false; return }
+    let loading = a.take()
+    assert loading.any({ d => d is .Controls { pending, .. } && !pending.is_empty() })
+    assert loading.any({ d => d is .Subtitles { selected: 1, .. } })
+    a.hear(.Reply { id: w.id, status: 404, body: "" })
+    let failed = a.take()
+    assert failed.any({ d => d is .Controls { error, .. } && !error.is_empty() })
+    assert failed.any({ d => d is .Subtitles { selected: 0, .. } })
+    assert a.player.track == .Some(0) && a.player.script == .Some(script.clone())
+    a.hear(.SelectSubtitle { index: 1 })
+    let (second, _, _, _, _) = request(mut a)
+    let other = script.replace("Hello", "Bonjour")
+    a.hear(.Reply { id: second, status: 200, body: other.clone() })
+    assert a.take().any({ d => d is .Script { text } && text == other }) && a.player.track == .Some(1)
+    a.player.system_controls = false
+    a.hear(.Styled { ready: true })
+    press(mut a, .CaptionSize(125))
+    assert a.player.overlay.ready && a.take().any({ d => d is .Caption { size: 125, .. } })
+    a.hear(.Styled { ready: false })
+    assert !a.player.overlay.ready && !a.take().any({ d => d is .Script { .. } })
+    a.player.system_controls = true
+    a.hear(.SelectSubtitle { index: -1 })
+    assert a.take().any({ d => d is .Script { text: "" } }) && a.likes.subtitles == "off"
+    assert !a.take().any({ d => d is .Script { .. } })
+}
+
 test "APP-27 a native caption choice keeps the saved language and waits for picture switches" {
     let a = watching(48.0, FILE)
     a.host.stages = true
@@ -1541,18 +1614,44 @@ test "APP-27 a native caption choice keeps the saved language and waits for pict
     a.hear(move native)
     let work = a.take()
     assert a.player.track.is_none() && a.likes.subtitles == "eng" && !work.any({ d => d is .Keep { .. } })
+    a.hear(.SelectSubtitle { index: 0 })
+    let (stale, _, _, _, _) = request(mut a)
+    a.hear(.SelectSubtitle { index: 1 })
+    let .Some(w) = a.waiting.find({ w => w.want is .SwitchCues }) else { assert false; return }
+    let loading = a.take()
+    assert loading.any({ d => d is .Subtitles { selected: 1, native: false, .. } })
+    assert loading.any({ d => d is .Controls { native: true, .. } })
+    a.hear(.Reply { id: stale, status: 200, body: "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello" })
+    assert !a.take().any({ d => d is .Subtitles { .. } | .Controls { .. } })
+    a.hear(.Reply { id: w.id, status: 404, body: "" })
+    assert a.take().any({ d => d is .Subtitles { selected: -1, native: true, .. } })
     a.player.tracks.push(Track { index: 4, name: "Disc", url: "", language: "eng" })
     a.hear(.SelectSubtitle { index: 2 })
-    assert !a.take().any({ d => d is .Subtitles { .. } })
+    let disc = a.take()
+    assert disc.any({ d => d is .Subtitles { selected: 2, native: false, picture: false, .. } })
+    assert disc.any({ d => d is .Controls { native: true, .. } })
     a.hear(.Staged { ok: false })
-    assert !a.take().any({ d => d is .Subtitles { .. } }) && a.player.track.is_none()
+    assert a.take().any({ d => d is .Subtitles { selected: -1, native: true, .. } }) && a.player.track.is_none()
     a.hear(.SelectSubtitle { index: 2 })
+    let _ = a.take()
     a.hear(.Staged { ok: true })
-    assert a.take().any({ d => d is .Subtitles { selected: 2, .. } })
+    assert a.take().any({ d => d is .Subtitles { selected: 2, picture: true, .. } })
     let saved = a.likes.subtitles.clone()
+    a.hear(.SelectSubtitle { index: -1 })
+    assert a.take().any({ d => d is .Subtitles { selected: -1, native: false, picture: true, .. } })
+    a.hear(.NativeSubtitle)
+    let pending = a.take()
+    assert pending.any({ d => d is .Subtitles { selected: -1, native: true, picture: true, .. } })
+    assert pending.any({ d => d is .Controls { native: false, .. } })
+    assert a.player.report().contains("\"SubtitleStreamIndex\":4") && a.likes.subtitles == saved
+    a.hear(.Staged { ok: false })
+    assert a.take().any({ d => d is .Subtitles { selected: 2, native: false, .. } })
     a.hear(.NativeSubtitle)
     a.hear(.Staged { ok: true })
     assert a.player.track.is_none() && a.likes.subtitles == saved && !a.take().any({ d => d is .Keep { .. } })
+    a.hear(.NativeSubtitleEnded)
+    assert a.take().any({ d => d is .Controls { native: false, .. } })
+    assert a.likes.subtitles == saved && !a.player.report().contains("\"SubtitleStreamIndex\":-1")
     a.hear(.SelectSubtitle { index: -1 })
     assert a.likes.subtitles == "off"
 }

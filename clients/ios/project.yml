@@ -3,12 +3,28 @@ name: Peebee
 options:
   bundleIdPrefix: org.peebee
   deploymentTarget: { iOS: "17.0" }
+# For a plain-caption build, omit packages, the package dependency and Notices.txt.
+packages:
+  libass:
+    url: https://github.com/mpvkit/libass-build.git
+    revision: e08eb5bb3be5137e845f781dc9477d1843f23261 # 0.17.5
+targetTemplates:
+  Typesetting:
+    dependencies:
+      - package: libass
+      - sdk: CoreText.framework
+      - sdk: libiconv.tbd
+      - sdk: libc++.tbd
+      - sdk: libz.tbd
 targets:
   Peebee:
+    templates: [Typesetting]
     type: application
     platform: iOS
     sources:
       - host
+      - path: Notices.txt
+        buildPhase: resources
       - ../pkg/ui/ios/BloodViewController.m
       - ../pkg/ui/mac/metal_mac.m
     settings:
@@ -48,17 +64,24 @@ targets:
     dependencies:
       - sdk: Metal.framework
       - sdk: QuartzCore.framework
-      - sdk: CoreText.framework
       - sdk: CoreGraphics.framework
       - sdk: AVFoundation.framework
       - sdk: AVKit.framework
       - sdk: VideoToolbox.framework
       - sdk: Security.framework
   PeebeeTests:
+    templates: [Typesetting]
     type: bundle.ui-testing
     platform: iOS
-    sources: [ tests, host/VideoRanges.swift, host/SubtitleOverlay.swift ]
-    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: org.peebee.tests, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.0", ARCHS: arm64 } }
+    sources: [ tests, host/VideoRanges.swift, host/SubtitleOverlay.swift, host/AssOverlay.swift, host/AssRenderer.m ]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.peebee.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: host/AssRenderer.h
+        CLANG_ENABLE_OBJC_ARC: YES
+        ARCHS: arm64
     dependencies: [ { target: Peebee } ]
 schemes:
   Peebee:
