@@ -1236,7 +1236,7 @@ test "APP-27 portrait captions follow the visible bottom of the film" {
         let scene = ui.Scene.open<Msg>(256, 400.0, 800.0)
         let shell = ui.FakeShell {}
         let _ = scene.step_with(a, mut shell, ui.OutlineText {}, draw)
-        assert seen(scene).any({ n => n.name == "Still here" && n.y >= edge + 8.0 && n.y <= edge + 15.0 })
+        assert seen(scene).any({ n => n.name == "Still here" && n.y >= edge + 16.0 && n.y <= edge + 23.0 })
         assert seen(scene).any({ n => n.name == "Hide" && n.y + n.h <= edge })
     }
 }
