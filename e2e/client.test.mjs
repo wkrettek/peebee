@@ -868,10 +868,18 @@ scenario('APP-11 a library lists its films by name', async () => {
 const shown = async () => (await app.buttons()).filter(b => FILMS.includes(b)).join(), order = (what, films) => until(`${what}: ${films}`, async () => await shown() === films.join())
 scenario('APP-1113 sorting a library', async () => {
   const [green, blue, deep, red, long] = ['A Green Sea', 'Blue Reef', 'Deep Trench', 'Red Tide', 'Long Drift']
-  await home(); await library('Movies'); await order('by name', FILMS); await app.click('Sort: Name', 'button'); await app.click('Z to A', 'button'); await order('from Z', FILMS.toReversed())
+  await home()
+  const other = CLIENT === 'web' && await app.tab()
+  if (other) { await other.see('Movies', { role: 'button' }); await app.page.bringToFront() }
+  await library('Movies'); await order('by name', FILMS); await app.click('Sort: Name', 'button'); await app.click('Z to A', 'button'); await order('from Z', FILMS.toReversed())
   await app.click('Release date', 'button'); await order('newest', [deep, blue, red, long, green]); await app.click('Oldest first', 'button'); await order('oldest', [green, long, red, blue, deep])
   await app.see('Newest first', { role: 'button' }); await app.click('Sort: Release date', 'button'); await app.gone('Oldest first', 2000)
   await app.click('Sort: Release date', 'button'); await app.see('Oldest first', { role: 'button' }); await app.key('escape'); await app.gone('Oldest first', 2000)
+  if (other) {
+    await other.page.bringToFront(); await other.click('Settings', 'button')
+    await other.click('Audio language', 'button'); await other.click('English', 'button')
+    await other.see('Settings', { role: 'heading' }); await other.page.close()
+  }
   // It stays, here and after closing.
   await app.click('Back', 'button'); await library('Movies'); await order('again', [green, long, red, blue, deep]); app = await person.reopen(); await app.see('Movies', { role: 'button' }); if (!await app.find('Sort: Release date', 'button')) await library('Movies'); await order('after closing', [green, long, red, blue, deep])
   await app.click('Sort: Release date', 'button'); await app.click('Name', 'button'); await order('by name again', FILMS)
@@ -923,7 +931,12 @@ scenario('APP-1115 playlists and collections', async () => {
   } finally { for (const id of made) await api.del(`/Items/${id}`) }
 })
 scenario('APP-13 search as you type', async () => {
-  await home(); await library('Movies'); await tabTo('Search')
+  await home(); await library('Movies')
+  if (CLIENT === 'web') {
+    await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); await app.click('Search', 'textbox')
+    await app.resize(1024, 400); await ready('Search'); await app.resize(1280, 720)
+  }
+  await tabTo('Search')
   assert.ok(await app.find('Movies', 'heading'))
   await app.type('e'); await app.see('Fin Tales', { role: 'button' })
   assert.deepEqual((await app.buttons()).filter(b => FILMS.includes(b) || b === 'Fin Tales'), ['Fin Tales', ...FILMS.filter(b => /e/i.test(b))])
@@ -1029,8 +1042,20 @@ scenario('APP-15 watched and favourite change at once', async () => {
 scenario('APP-16 a show lists its seasons and episodes', async () => {
   const [{ Id }] = await api.episodes(), pictures = door.log.length; await api.post(`/UserPlayedItems/${Id}?userId=${api.userId}`)
   assert.equal((await api.post(`/Items/${Id}/Images/Primary`, readFileSync(join(MEDIA, 'movies/Red Tide (2019)/poster.jpg')).toString('base64'), { raw: true, headers: { 'Content-Type': 'image/jpeg' } })).status, 204)
+  await home()
+  if (CLIENT === 'web') {
+    await app.resize(610, 1030)
+    const sort = await app.see('Sort: Name', { role: 'button' })
+    const show = await until('the show in Everything', async () => (await app.controls()).find(c => c.name === 'Fin Tales' && c.role === 'button' && c.y > sort.y && c.h > 0), 5000)
+    await app.clickAt(show.x + 20, show.y + 20); await app.see('Play Fin Tales S01E01', { role: 'button' })
+    await tabTo('Play Fin Tales S01E01')
+    for (const [key, name] of [['up', 'Blue Reef'], ['down', 'Play Fin Tales S01E01']]) {
+      await app.key(key); await until('focus on ' + name, async () => (await focused())?.name === name, 3000)
+    }
+    await app.key('escape'); await app.gone('Season 1')
+  }
   // High enough for all of them.
-  await app.resize(1000, 1060); await home(); await library('Shows'); await app.click('Fin Tales', 'button')
+  await app.resize(1000, 1060); await library('Shows'); await app.click('Fin Tales', 'button')
   await app.see('Fin Tales S02E01', { role: 'button' })
   // Compare the two columns in the same frame, even as the row settles.
   const controls = await app.controls(), at = name => controls.find(c => c.name === name)
