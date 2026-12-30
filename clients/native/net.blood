@@ -2,7 +2,7 @@
 namespace peebee.native
 
 /// How many requests are under way at once.
-priv const HANDS: u64 = 6
+priv const HANDS: u64 = 5
 /// The longest answer that is taken. A film is about 600 bytes of a library's list.
 priv const LONGEST_ANSWER: u64 = 134217728
 
