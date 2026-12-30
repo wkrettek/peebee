@@ -61,8 +61,9 @@ priv fn answer_some(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared
             find_letters(text, desk)
             leave(desk, ring, .Reply { id, status, body: text })
         }
-        if d is .Picture { url, width, height, .. } {
+        if d is .Picture { url, width, height, generation, .. } {
             let (p, n) = picture(url, (width, height), posters) ?? (Poster { url: url.clone() }, 0)
+            p.generation = generation
             if n > 0 { let _ = wrote.try_send(n) }
             hang(desk, ring, move p)
         }

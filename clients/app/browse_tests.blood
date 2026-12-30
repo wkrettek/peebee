@@ -370,6 +370,24 @@ test "a poster is asked for once, and takes the title's place when it is in" {
     assert followed(mut a).1 == [8]
 }
 
+test "APP-6 signing out isolates late replies for the same poster" {
+    for old in [0u32, 7] {
+        let a = with_posters(1)
+        let url = followed(mut a).0[0].clone()
+        press(mut a, .SignOut)
+        let _ = a.take()
+        a.me.server = "http://s"
+        a.request_pictures([url[a.me.server.len()..url.len()].clone()])
+        let sent = a.take()
+        let .Picture { generation, .. } = sent[0] else { assert false; return }
+        a.hear(.Picture { url: url.clone(), id: old, pixels: 135000 })
+        assert a.loading_pictures.contains(url) && a.pictures.is_empty()
+        assert a.take() == if old == 0 { [] } else { [Do.Drop { id: old }] }
+        a.hear(.Picture { url, id: 8, pixels: 135000, generation })
+        assert a.picture_pixels == 135000 && a.loading_pictures.is_empty()
+    }
+}
+
 test "APP-17 returning to a display reuses pending and loaded posters" {
     let a = with_posters(1)
     let url = followed(mut a).0[0].clone()

@@ -43,7 +43,7 @@ pub fn event_in(said: str) -> Option<Event> {
         "CaptionSize" => .Some(.CaptionSize { size: x.get_view("size")?.as_i64()? })
         "SelectSubtitle" => .Some(.SelectSubtitle { index: x.get_view("index")?.as_i64()? })
         "Remote" => .Some(.Remote { press: remote(x.get_view("press")?)? })
-        "Picture" => .Some(.Picture { url: text(x, "url"), id: whole(x, "id").to_u32(), pixels: whole(x, "pixels") })
+        "Picture" => .Some(.Picture { url: text(x, "url"), id: whole(x, "id").to_u32(), pixels: whole(x, "pixels"), generation: whole(x, "generation") })
         _ => .None
     }
 }

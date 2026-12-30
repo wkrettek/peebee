@@ -108,9 +108,9 @@ pub enum Do {
     UpNext { seconds: u64, style: str, title: str, place: str, details: str }
     /// The menu marks the requested track. Controls.native and picture describe playback.
     Subtitles { names: Vec<str>, selected: i64, native: bool, picture: bool }
-    /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
+    /// Fetch a picture, make it ready to draw, and echo the generation in [[Event.Picture]].
     /// Crop to this shape and size at most. A preview sheet has zero bounds and stays whole.
-    Picture { url: str, width: u64, height: u64, behind: bool = false }
+    Picture { url: str, width: u64, height: u64, behind: bool = false, generation: u64 = 0 }
     /// The picture that was given this number isn't needed any more.
     Drop { id: u32 }
     /// Answer with [[Event.Gathered]]. With `details` it says what this device is, and else only the `id`. Only for hosts
@@ -181,7 +181,7 @@ pub enum Event {
     Styled { ready: bool }
     NextAction { play: bool }
     /// `id` is the host's number, or 0 for a missing picture. Send the decoded pixel count to bound the cache.
-    Picture { url: str, id: u32, pixels: u64 = 0 }
+    Picture { url: str, id: u32, pixels: u64 = 0, generation: u64 = 0 }
     /// Whether the text reached the clipboard.
     Copied { id: str, ok: bool }
     /// For a report: a new random name of 32 hex digits, and what this device is. Never whose it is, or what it is called.
@@ -597,6 +597,7 @@ pub struct App {
     picture_limit: u64 = MAX_PIXELS
     /// Display scale at dispatch, keyed by the full URL returned by the host.
     loading_pictures: Map<str, f64> = Map.new()
+    picture_generation: u64 = 0
     first_visible: u64 = 0, poster_hover: ui.Id = ui.Id.none()
     /// Whether something happened since [[App.follow]] last looked at which posters are needed.
     moved: bool = true
@@ -710,7 +711,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Deaf => a.deaf()
         .Recalled { folder, key, path, text: kept } => if folder == folder_of(a.me) { a.recalled(key, path, kept) }
         .Nearby { addresses } => a.nearby(addresses)
-        .Picture { url, id, pixels } => a.framed(url, id, pixels)
+        .Picture { url, id, pixels, generation } => a.framed(url, id, pixels, generation)
         .Media { now, at, end } => a.media(now, at, end)
         .Staged { ok } => a.staged(ok)
         .StageTimedOut => a.staged(false, "timed out")
@@ -1020,6 +1021,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.returning = .None
     a.clear_pictures()
     a.loading_pictures.clear()
+    a.picture_generation += 1
     a.search.set("")
     a.searching_aim = false
     a.more_latest = false

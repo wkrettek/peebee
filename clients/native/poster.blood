@@ -2,7 +2,7 @@
 namespace peebee.native
 
 /// A picture that is ready to draw. No pixels means that there is none to be had.
-struct Poster { url: str, pixels: Vec<u8> = [], w: u64 = 0, h: u64 = 0 }
+struct Poster { url: str, generation: u64 = 0, pixels: Vec<u8> = [], w: u64 = 0, h: u64 = 0 }
 
 priv const POSTER_ROOM: u64 = 1_073_741_824
 

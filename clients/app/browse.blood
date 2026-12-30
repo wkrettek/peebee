@@ -781,7 +781,7 @@ fn App.request_pictures(mut a: App, paths: Vec<str>, kind: PictureUse = .Visible
         let behind = path.contains("/Images/Backdrop/") && !path.contains(WIDE_MARK)
         let (width, height) = if path.starts_with("/UserImage?") || path.contains("&cast&") { (675u64, 675u64) }
             else if behind || path.contains(WIDE_MARK) { (1920u64, 1080u64) } else { (450u64, 675u64) }
-        a.todo.push(.Picture { url, width, height, behind })
+        a.todo.push(.Picture { url, width, height, behind, generation: a.picture_generation })
     }
 }
 
@@ -830,9 +830,9 @@ fn App.poster_size(a: App, width: f32) -> str {
 }
 
 /// A picture came in, or there is none.
-fn App.framed(mut a: App, url: str, id: u32, pixels: u64) {
+fn App.framed(mut a: App, url: str, id: u32, pixels: u64, generation: u64 = 0) {
     if a.got_sheet(url, id) { return }
-    if a.loading_pictures.remove(url) == .Some(a.host.sharpness) && url.starts_with(a.me.server) {
+    if generation == a.picture_generation && a.loading_pictures.remove(url) == .Some(a.host.sharpness) && url.starts_with(a.me.server) {
         let path = url[a.me.server.len()..url.len()].clone()
         a.pictures.insert(path, if id > 0 { .Here(id, pixels, a.picture_round) } else { .Failed(a.picture_round) })
         if id > 0 { a.picture_pixels += pixels }

@@ -337,7 +337,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Fetch { method: "GET", within, keep: false, .. } if within > 0 => places.push(d.clone())
                 .Fetch { id, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Reply { id, status: 0, body: "" }) }
                 .Picture { url, width: 0, .. } => look_ahead(want, url, nudges, ends)
-                .Picture { url, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Picture { url: url.clone(), id: 0 }) }
+                .Picture { url, generation, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Picture { url: url.clone(), id: 0, generation }) }
                 .Drop { id } => window.release_image(ui.ImageId { raw: id })
                 .Save { text: saved, clear_posters } => {
                     if clear_posters {
@@ -594,7 +594,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             for a in move answers { app.hear(move a) }
             for p in posters {
                 let id = if p.pixels.is_empty() { 0 } else { window.upload_image(p.pixels, p.w, p.h).raw }
-                app.hear(.Picture { url: p.url.clone(), id, pixels: p.w * p.h })
+                app.hear(.Picture { url: p.url.clone(), id, pixels: p.w * p.h, generation: p.generation })
             }
             scene.invalidate()
         }
