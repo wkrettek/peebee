@@ -1410,6 +1410,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         a.fold_panel()
         if close { return move cmds }
     }
+    let menu = a.player.choosing
     let opening = msg is .Card { .. } | .Show(_) | .MoreDetails
     match move msg {
         .SwitchServer => if a.asks_server() { a.open_servers() }
@@ -1721,6 +1722,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.player.system_controls = true
             a.todo.push(.NativePlayer)
         }
+    }
+    if menu != a.player.choosing {
+        if a.player.choosing != .Nothing { a.player.menu_from = a.focus }
+        else if a.in_list && !touch { a.refocus = a.player.menu_from }
     }
     if !a.refocus.is_none() { cmds.focus(a.refocus) }
     if a.inline_open() && opening {

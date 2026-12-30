@@ -46,9 +46,12 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
         if kind == ui.engine.EV_UP || kind == ui.engine.EV_BLUR || kind == ui.engine.EV_RESIZE || kind == ui.engine.EV_SCROLL {
             s.app.end_touch()
         }
-        if s.app.follow(mut s.surface.win) {
+        // A paused film has no next frame to focus the choice just scrolled into view.
+        for _ in 0..2 {
+            if !s.app.follow(mut s.surface.win) { break }
             s.surface.win.invalidate()
             h = s.surface.step_with(mut s.app, now_ns, ui.engine.EV_TICK, 0, 0, 0, peebee.app.draw, peebee.app.on)
+            if s.app.player.choosing == .Nothing { break }
         }
         ui.web.write_header(h, mut header)
     }

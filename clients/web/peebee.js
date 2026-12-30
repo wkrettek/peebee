@@ -446,6 +446,12 @@ try {
     }
     const key = moves[e.key], playing = film.shown()
     if (!key || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    if ((e.key === 'Home' || e.key === 'End') && !e.isComposing && e.target.matches?.('input[aria-label="Search"]')) {
+      e.preventDefault()
+      const at = e.key === 'Home' ? 0 : e.target.value.length
+      e.target.setSelectionRange(at, at)
+      return
+    }
     if (e.key !== 'F8' && (playing ? !playerList && /Home|End/.test(e.key) : e.target.tagName === 'INPUT')) return
     e.preventDefault()
     // Held down, it goes on through a list, and louder, but a film moves once.
