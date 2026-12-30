@@ -2,7 +2,7 @@
 namespace peebee.native
 
 /// How many requests are under way at once.
-priv const HANDS: u64 = 4
+priv const HANDS: u64 = 5
 /// The longest answer that is taken. A film is about 600 bytes of a library's list.
 priv const LONGEST_ANSWER: u64 = 134217728
 
@@ -22,14 +22,18 @@ fn hang(desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd, move p: Po
 fn answer_requests(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd, posters: str)
     needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
-    tidy(posters)
+    let wrote: std.sync.Channel<u64> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move wrote)
     // The server is usually on the home network, without HTTPS.
     let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
     provide { http.DnsLookup, http.Client.Reactor(config), http.Client.DecompressWith(http.DecompressConfig { max_bytes: LONGEST_ANSWER }) } {
         scope {
+            let trim = fork { tend_posters(posters, wrote) }
             let all = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            for _ in 0..HANDS { all.push_linear(fork { answer_some(line, desk, ring, posters) }) }
+            for _ in 0..HANDS { all.push_linear(fork { answer_some(line, desk, ring, posters, wrote) }) }
             Vec.drain_with(move all) { move t => std.tasks.Task.join_ok(move t) }
+            wrote.close()
+            std.tasks.Task.join_ok(move trim)
         }
     }
 }
@@ -37,7 +41,7 @@ fn answer_requests(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<
 /// What fails sooner than this wasn't a server that is slow.
 priv const ONCE_MORE_NS: u64 = 1_000_000_000
 
-priv fn answer_some(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd, posters: str)
+priv fn answer_some(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd, posters: str, wrote: std.sync.Channel<u64>)
     needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }
 {
     while (try line.recv()) is .Ok(d) {
@@ -57,8 +61,11 @@ priv fn answer_some(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared
             find_letters(text, desk)
             leave(desk, ring, .Reply { id, status, body: text })
         }
-        if d is .Picture { url, width, height, .. } {
-            hang(desk, ring, picture(url, (width, height), posters) ?? Poster { url: url.clone() })
+        if d is .Picture { url, width, height, generation, .. } {
+            let (p, n) = picture(url, (width, height), posters) ?? (Poster { url: url.clone() }, 0)
+            p.generation = generation
+            if n > 0 { let _ = wrote.try_send(n) }
+            hang(desk, ring, move p)
         }
     }
 }

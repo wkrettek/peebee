@@ -57,15 +57,22 @@ fn App.row_at(a: App, scene: ui.Scene<Msg>, x: f32, y: f32) -> Option<Pan> {
 /// Catch a coasting row at its displayed position. A tap that catches it must not open the card.
 pub fn App.grab_row(mut a: App, scene: ui.Scene<Msg>, x: f32, y: f32, down: bool) -> bool {
     if down && a.pan.is_none() { return false }
-    let old = std.mem.take(mut a.pan)
-    let .Some(p) = a.row_at(scene, x, y) else { return false }
-    if old is .Some(prev) && prev.row == p.row {
+    let .Some(p) = a.row_at(scene, x, y) else { a.end_pan(); return false }
+    if a.pan is .Some(prev) && prev.row == p.row {
         p.from = prev.position
         p.position = prev.position
-    } else if down { return false }
+    } else {
+        a.end_pan()
+        if down { return false }
+    }
     if a.player.on_card { a.stop_playing() }
     a.pan = .Some(p)
+    a.moved = true
     true
+}
+
+pub fn App.end_pan(mut a: App) {
+    if std.mem.take(mut a.pan) is .Some(p) && p.row is .Continue { a.lay_next() }
 }
 
 pub fn App.drag_row(mut a: App, distance: f32) {
@@ -73,7 +80,9 @@ pub fn App.drag_row(mut a: App, distance: f32) {
     let raw = p.from - distance / p.pitch
     let edge = std.num.clamp(raw, p.row.first().to_f32(), p.last.to_f32())
     let extra = raw - edge
-    p.position = edge + extra / (2.5 + 4.0 * extra.abs())
+    let position = edge + extra / (2.5 + 4.0 * extra.abs())
+    if position.floor() != p.position.floor() { a.moved = true }
+    p.position = position
     a.pan = .Some(p)
 }
 
@@ -92,7 +101,10 @@ pub fn App.release_row(mut a: App, velocity: f32, now: u64, reduced: bool) {
     p.released = now
     a.pan = if reduced || delta == 0.0 { .None } else { .Some(p) }
     match p.row {
-        .Continue => if p.target != a.resume_from { a.resume_page(p.target) }
+        .Continue => {
+            if p.target != a.resume_from { a.resume_page(p.target) }
+            else if a.pan.is_none() { a.lay_next() }
+        }
         .Recent => if p.target != a.recent_from {
             if a.inline_open() { a.fold_panel() }
             a.recent_from = p.target
@@ -107,8 +119,15 @@ pub fn App.settle_row(mut a: App, now: u64, reduced: bool) -> bool {
     if p.released == 0 { return false }
     let seconds = now.saturating_sub(p.released).to_f32() / 1_000_000_000.0
     let spring = ui.motion.Spring { duration: 0.32, bounce: 0.0 }
-    p.position = ui.motion.sample(spring, p.from, p.speed, p.target.to_f32(), seconds).x
-    a.pan = if reduced || (p.position - p.target.to_f32()).abs() * p.pitch < 0.25 { .None } else { .Some(p) }
+    let position = ui.motion.sample(spring, p.from, p.speed, p.target.to_f32(), seconds).x
+    if position.floor() != p.position.floor() { a.moved = true }
+    p.position = position
+    let settled = reduced || (p.position - p.target.to_f32()).abs() * p.pitch < 0.25
+    a.pan = if settled { .None } else { .Some(p) }
+    if settled {
+        a.moved = true
+        if p.row is .Continue { a.lay_next() }
+    }
     true
 }
 

@@ -315,8 +315,17 @@ Draw them with `poster()` in `browse.blood`.
 **Clients don't have to wait for the server.** Real Jellyfin can serve the web client and answer the
 native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
 
+The shared app requests visible pictures first. On iOS it starts one detail image, then the
+nearest row of posters before the rest of the detail artwork. It counts decoded pixels across hosts,
+targets 256 MiB of recent images and halves that target down to 64 MiB on iOS memory warnings.
+Returning to the foreground restores one step. The native renderers reserve 32 of their 256 image
+slots for other work. Desktop dispatches up to four picture requests per session across five
+workers. The browser limits pictures to five so an API request can use the sixth HTTP/1.1
+connection. iOS allows six pictures. Requests can finish after sign-out. Each host echoes the
+session number so the app can discard those replies even if the new session requests the same URL.
+
 A poster stays in `~/.cache/peebee/posters` under the SHA-256 of its address, which has a tag that changes with
-the picture. The folder is emptied when it holds more than 10,000. `perf/native.mjs` measures the native client.
+the picture. A worker trims the oldest entries to 896 MiB when the folder exceeds 1 GiB. `perf/native.mjs` measures the native client.
 
 ### The headless player night
 

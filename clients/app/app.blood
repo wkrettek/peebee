@@ -108,9 +108,9 @@ pub enum Do {
     UpNext { seconds: u64, style: str, title: str, place: str, details: str }
     /// The menu marks the requested track. Controls.native and picture describe playback.
     Subtitles { names: Vec<str>, selected: i64, native: bool, picture: bool }
-    /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
+    /// Fetch a picture, make it ready to draw, and echo the generation in [[Event.Picture]].
     /// Crop to this shape and size at most. A preview sheet has zero bounds and stays whole.
-    Picture { url: str, width: u64, height: u64, behind: bool = false }
+    Picture { url: str, width: u64, height: u64, behind: bool = false, generation: u64 = 0 }
     /// The picture that was given this number isn't needed any more.
     Drop { id: u32 }
     /// Answer with [[Event.Gathered]]. With `details` it says what this device is, and else only the `id`. Only for hosts
@@ -166,6 +166,7 @@ pub enum Event {
     Closing
     /// The app returned from the background and may have missed progress on another device.
     Foreground
+    MemoryPressure
     /// Go back to the common screen, then follow the rest of the browser's history entry.
     Follow { trail: Vec<str>, back: u64 = 0 }
     /// Someone used a media key, the lock screen or a headset.
@@ -180,7 +181,7 @@ pub enum Event {
     Styled { ready: bool }
     NextAction { play: bool }
     /// `id` is the host's number, or 0 for a missing picture. Send the decoded pixel count to bound the cache.
-    Picture { url: str, id: u32, pixels: u64 = 0 }
+    Picture { url: str, id: u32, pixels: u64 = 0, generation: u64 = 0 }
     /// Whether the text reached the clipboard.
     Copied { id: str, ok: bool }
     /// For a report: a new random name of 32 hex digits, and what this device is. Never whose it is, or what it is called.
@@ -590,9 +591,15 @@ pub struct App {
     /// Whether the window has room for a larger poster on a film's page.
     large_cover: bool = false
     avatar: str = ""
-    /// Each poster that was asked for, by its path including the size.
+    /// Finished pictures by path, including the requested size.
     pictures: Map<str, Picture> = Map.new()
-    picture_pixels: u64 = 0
+    picture_pixels: u64 = 0, picture_round: u64 = 0
+    picture_limit: u64 = MAX_PIXELS
+    /// Display scale at dispatch, keyed by the full URL returned by the host.
+    loading_pictures: Map<str, f64> = Map.new()
+    picture_generation: u64 = 0
+    first_visible: u64 = 0, scrolling_up: bool = false
+    poster_hover: ui.Id = ui.Id.none(), poster_banner: str = "", banner_ready: bool = false
     /// Whether something happened since [[App.follow]] last looked at which posters are needed.
     moved: bool = true
     waiting: Vec<Waiting> = []
@@ -695,6 +702,7 @@ pub fn App.hear(mut a: App, move e: Event) {
     let controls = a.system_player() && a.player.system_controls
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
+        .Awake { id: WAKE_BANNER } => a.banner_ready = true
         .Awake { id } if id >= WAKE_PREPARE => {
             let request = id - WAKE_PREPARE
             if a.joinable == request { a.joinable = 0 }
@@ -705,7 +713,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Deaf => a.deaf()
         .Recalled { folder, key, path, text: kept } => if folder == folder_of(a.me) { a.recalled(key, path, kept) }
         .Nearby { addresses } => a.nearby(addresses)
-        .Picture { url, id, pixels } => a.framed(url, id, pixels)
+        .Picture { url, id, pixels, generation } => a.framed(url, id, pixels, generation)
         .Media { now, at, end } => a.media(now, at, end)
         .Staged { ok } => a.staged(ok)
         .StageTimedOut => a.staged(false, "timed out")
@@ -731,7 +739,14 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.player.awake = a.player.at + STAY
         }
         .FullScreen { on } => a.full = on
-        .Foreground => a.foreground()
+        .MemoryPressure => {
+            a.picture_limit = std.num.max(MAX_PIXELS / 4, a.picture_limit / 2)
+            a.trim_pictures(true)
+        }
+        .Foreground => {
+            a.picture_limit = std.num.min(MAX_PIXELS, a.picture_limit * 2)
+            a.foreground()
+        }
         .Closing => {
             a.pan = .None
             a.closing()
@@ -1006,7 +1021,10 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.changes = []
     a.lost = .None
     a.returning = .None
-    a.keep_pictures([])
+    a.clear_pictures()
+    a.loading_pictures.clear()
+    a.picture_generation += 1
+    a.poster_banner = ""
     a.search.set("")
     a.searching_aim = false
     a.more_latest = false

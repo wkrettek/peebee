@@ -106,7 +106,7 @@ fn inline_details(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                         let clear = v.style(ui.Style { color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear()) })
                         v.button_box("show", "Poster of ${i.series}", .Fill, .Fill, clear, show_link(a, i))
                     }
-                    if wide is .Some(.Here(p, _)) { draw_picture(a, "image", p, pic, h, ROUND, mut v) }
+                    if wide is .Some(.Here(p, _, _)) { draw_picture(a, "image", p, pic, h, ROUND, mut v) }
                 }
             }
         }
@@ -139,7 +139,7 @@ fn cast_row(a: App, c: Credits, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             for n in line * across..std.num.min(c.actors.len(), (line + 1) * across) {
                 let actor = c.actors[n]
                 v.col_ix(n, ui.Box { w: .Fixed(w), align: .Center, gap: 5.0 }) { mut v =>
-                    if a.pictures.get_cloned(actor.picture) is .Some(.Here(id, _)) {
+                    if a.pictures.get_cloned(actor.picture) is .Some(.Here(id, _, _)) {
                         draw_picture(a, "image", id, size, size, size / 2.0, mut v)
                     } else {
                         let face = v.style(ui.Style { corners: .Circle, bg: .Some(paint(PLATE)) })

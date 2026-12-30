@@ -52,6 +52,9 @@ import VideoToolbox
             guard let self, self.handle != 0, self.system.controller == nil, !self.pendingSystem else { return false }
             return app_back(self.handle, commit)
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hear("MemoryPressure") }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.hear("Foreground") }
         }
@@ -183,7 +186,7 @@ import VideoToolbox
         case "Save": Keep.save(d["text"] as? String ?? "")
         case "Forget": Keep.forget()
         case "Keep": Keep.keep(d["text"] as? String ?? "")
-        case "Picture": picture(url, width: d["width"] as? UInt64 ?? 0, height: d["height"] as? UInt64 ?? 0)
+        case "Picture": picture(url, width: d["width"] as? UInt64 ?? 0, height: d["height"] as? UInt64 ?? 0, generation: d["generation"] as? UInt64 ?? 0)
         case "Drop": if let id = d["id"] as? UInt32 { ui_metal_release_image(peebee_renderer(surface), id) }
         case "Ready":
             film.prepare(url, at: at, hls: d["hls"] as? Bool ?? false, tag: d["tag"] as? String ?? "",
@@ -265,14 +268,14 @@ import VideoToolbox
 
     // MARK: Pictures
 
-    private func picture(_ url: String, width: UInt64, height: UInt64) {
+    private func picture(_ url: String, width: UInt64, height: UInt64, generation: UInt64) {
         @Sendable func answer(_ pixels: sending CGContext?) {
             Task { @MainActor [self] in
                 let id = pixels.map {
                     ui_metal_upload_image(peebee_renderer(surface), 0, $0.data?.assumingMemoryBound(to: UInt8.self),
                                           UInt64($0.bytesPerRow * $0.height), UInt32($0.width), UInt32($0.height))
                 } ?? 0
-                hear(["Picture": ["url": url, "id": id, "pixels": pixels.map { $0.width * $0.height } ?? 0]])
+                hear(["Picture": ["url": url, "id": id, "generation": generation, "pixels": pixels.map { $0.width * $0.height } ?? 0]])
             }
         }
         guard let address = URL(string: url) else { return answer(nil) }

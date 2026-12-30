@@ -2,38 +2,87 @@
 namespace peebee.native
 
 /// A picture that is ready to draw. No pixels means that there is none to be had.
-struct Poster { url: str, pixels: Vec<u8> = [], w: u64 = 0, h: u64 = 0 }
+struct Poster { url: str, generation: u64 = 0, pixels: Vec<u8> = [], w: u64 = 0, h: u64 = 0 }
 
-/// With more posters than this on the disk, about 100 MB, they are fetched anew.
-priv const MOST_KEPT: u64 = 10000
+priv const POSTER_ROOM: u64 = 1_073_741_824
 
-/// Empties the folder of posters when it has grown too large.
-fn tidy(folder: str) needs { std.sys.Fs } {
-    if (std.sys.Fs.list(folder) ?? []).len() > MOST_KEPT { std.sys.Fs.remove_tree(folder) ?? () }
+/// Only one worker scans. Concurrent writes can bring the next count forward.
+fn tend_posters(folder: str, wrote: std.sync.Channel<u64>) needs { std.sys.Fs } {
+    loop {
+        let used = tidy(folder, POSTER_ROOM)
+        // Leave a gap between attempts even if the disk refuses removals.
+        let remaining = if used > POSTER_ROOM { POSTER_ROOM / 8 } else { POSTER_ROOM - used }
+        loop {
+            let n = wrote.recv() ?? return
+            if n > remaining { break }
+            remaining -= n
+        }
+    }
+}
+
+/// Once over budget, keep seven eighths so a new picture seldom costs a directory listing.
+priv fn tidy(folder: str, room: u64) -> u64 needs { std.sys.Fs } {
+    let used: u64 = 0
+    let files: Vec<(i64, u64, str)> = []
+    if !((std.sys.Fs.lstat(folder) ?? return 0).kind is .Dir) { return 0 }
+    for e in std.sys.Fs.list(folder) ?? [] {
+        if e.name.len() != 64 || !std.enc.is_lower_hex(e.name) { continue }
+        let path = "$folder/${e.name}"
+        let st = std.sys.Fs.lstat(path) ?? continue
+        if !(st.kind is .File) || st.nlink > 1 { continue }
+        if st.len > http.CLIENT_DEFAULT_MAX_RESPONSE_BYTES {
+            std.sys.Fs.remove(path) ?? ()
+            continue
+        }
+        used = used.saturating_add(st.len)
+        files.push((st.modified.ns, st.len, path))
+    }
+    if used <= room { return used }
+    files.sort_by { a, b => a.0.cmp(b.0) }
+    let target = room - room / 8
+    for (when, size, path) in files {
+        if used <= target { break }
+        // Another worker may have replaced or used it during the scan.
+        let st = std.sys.Fs.lstat(path) ?? continue
+        if !(st.kind is .File) || st.modified.ns != when || st.len != size || st.nlink > 1 { continue }
+        if (try std.sys.Fs.remove(path)).is_ok() { used -= size }
+    }
+    used
+}
+
+/// The extra bytes on disk. A write failure only costs another fetch next time.
+priv fn save_poster(folder: str, path: str, body: [u8]) -> u64 needs { std.sys.Fs } {
+    if body.len() > http.CLIENT_DEFAULT_MAX_RESPONSE_BYTES { return 0 }
+    std.sys.Fs.make_dir_all(folder) ?? return 0
+    if !((std.sys.Fs.lstat(folder) ?? return 0).kind is .Dir) { return 0 }
+    let old = match (try std.sys.Fs.lstat(path)) {
+        .Ok(st) if st.kind is .File && st.nlink <= 1 => st.len
+        .Err(e) if e.kind is .NotFound => 0
+        _ => return 0
+    }
+    std.sys.Fs.write_atomic(path, body) ?? return 0
+    body.len().saturating_sub(old)
 }
 
 priv const CAPS: image.Caps = image.Caps { max_pixels: 40_000_000 }
 
 /// Fetches a picture. Posters need no sign-in, and a sheet has it in its address. A sheet stays whole.
 /// A poster is kept in `folder`: its address has a tag that changes when the picture does.
-fn picture(url: str, shape: (u64, u64), folder: str) -> Poster needs { http.Client, std.sys.Fs } fails { http.ClientError, image.Error } {
+fn picture(url: str, shape: (u64, u64), folder: str) -> (Poster, u64) needs { http.Client, std.sys.Fs } fails { http.ClientError, image.Error } {
     let whole = shape.0 == 0
-    let at = if !whole && url.contains("tag=") { "$folder/${std.enc.hex_str(std.crypto.sha256(url))}" } else { "" }
-    if !at.is_empty() && (try std.sys.Fs.read(at)) is .Ok(old) && (try image.decode(old, CAPS)) is .Ok(p) {
+    let at = if !whole && !folder.is_empty() && url.contains("tag=") { "$folder/${std.enc.hex_str(std.crypto.sha256(url))}" } else { "" }
+    if !at.is_empty() && (try std.sys.Fs.read_regular_bounded_nofollow(at, http.CLIENT_DEFAULT_MAX_RESPONSE_BYTES)) is .Ok(old) && (try image.decode(old.view_of(), CAPS)) is .Ok(p) {
         let (pixels, w, h) = fit(move p.pixels, p.w.to_u64(), p.h.to_u64(), shape)
-        return Poster { url: url.clone(), pixels, w, h }
+        std.sys.Fs.set_times_nofollow(at, .Omit, .Now) ?? ()
+        return (Poster { url: url.clone(), pixels, w, h }, 0)
     }
     let answer = http.Client.execute(http.ClientRequest.get(url))?
-    if answer.status != 200 { return Poster { url: url.clone() } }
+    if answer.status != 200 { return (Poster { url: url.clone() }, 0) }
     let p = image.decode(answer.body.view_of(), CAPS)?
     let (w, h) = (p.w.to_u64(), p.h.to_u64())
-    if !at.is_empty() {
-        // Without room on the disk it is only fetched again next time.
-        std.sys.Fs.make_dir_all(folder) ?? ()
-        std.sys.Fs.write_atomic(at, answer.body.view_of()) ?? ()
-    }
+    let wrote = if at.is_empty() { 0 } else { save_poster(folder, at, answer.body.view_of()) }
     let (pixels, w, h) = fit(move p.pixels, w, h, shape)
-    Poster { url: url.clone(), pixels, w, h }
+    (Poster { url: url.clone(), pixels, w, h }, wrote)
 }
 
 /// The one sheet of previews that is wanted, and its number, which grows. An empty address means none. `busy` is the
@@ -61,7 +110,7 @@ fn fetch_ahead(want: std.sync.Shared<std.sync.Mutex<Ahead>>, nudges: std.sync.Ch
             while (try nudges.recv()).is_ok() {
                 let (url, n) = std.sync.Shared.with_mutex(want, { mut w => w.busy = if w.url.is_empty() { 0 } else { w.n }; (w.url.clone(), w.n) })
                 if url.is_empty() { continue }
-                let p = picture(url, (0, 0), "") ?? Poster { url: url.clone() }
+                let (p, _) = picture(url, (0, 0), "") ?? (Poster { url: url.clone() }, 0)
                 if !std.sync.Shared.with_mutex(want, { mut w => w.busy = 0; w.n == n }) { continue }
                 hang(desk, ring, move p)
             }
@@ -123,4 +172,29 @@ test "a picture is cropped to its middle and keeps its colours" {
     assert bw == 1280 && bh == 720
     let (none, _, _) = fit(move row, 0, 1, (450, 675))
     assert none.is_empty()
+}
+
+test "poster trim keeps recent pictures and leaves unrelated entries alone" {
+    provide { std.sys.MemFs } {
+        let first = "posters/${std.enc.hex_str(std.crypto.sha256("first"))}"
+        let second = "posters/${std.enc.hex_str(std.crypto.sha256("second"))}"
+        let third = "posters/${std.enc.hex_str(std.crypto.sha256("third"))}"
+        let link = "posters/${std.enc.hex_str(std.crypto.sha256("link"))}"
+        let other = "posters/${std.enc.hex_str(std.crypto.sha256("other"))}"
+        std.sys.Fs.make_dir_all(other)?
+        std.sys.Fs.write_atomic("posters/notes", "unrelated")?
+        std.sys.Fs.symlink("notes", link)?
+        assert save_poster("posters", link, "bad") == 0
+        assert save_poster("posters", first, "12") == 2
+        assert save_poster("posters", second, "34") == 2
+        assert save_poster("posters", third, "123456789012") == 12
+        for path in [first.clone(), second.clone(), third.clone()] { std.sys.Fs.set_times(path, .Omit, .Now)? }
+        assert tidy("posters", 16) == 16
+        assert save_poster("posters", third, "1234567890123") == 1
+        std.sys.Fs.set_times(third, .Omit, .Now)?
+        assert tidy("posters", 16) == 13
+        assert !std.sys.Fs.exists(first)? && !std.sys.Fs.exists(second)?
+        assert std.sys.Fs.exists(third)? && std.sys.Fs.exists(other)?
+        assert std.sys.Fs.read_link(link)? == "notes" && std.sys.Fs.read_text("posters/notes")? == "unrelated"
+    }
 }

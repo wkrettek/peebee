@@ -353,7 +353,7 @@ fn App.enter(mut a: App) {
     let user = "userId=${a.me.user}"
     if a.host.ios() && a.screen() is .Home | .Library { .. } { a.keep_cards() }
     // A poster that couldn't be had gets another chance.
-    a.pictures.retain { _, p => !(p is .Failed) }
+    a.pictures.retain { _, p => !(p is .Failed(_)) }
     // A bookmark can open before the library kinds arrive.
     if a.music && a.screen() is .Library { .. } && a.views.is_empty() && a.expects(.Views) { return }
     match a.screen() {

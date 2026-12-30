@@ -51,8 +51,8 @@ let leaving = false // A request made while the page closes has to outlive it.
 const film = player(document.getElementById('picture'), hear)
 // Pictures come in many at a time, so they are told together, once a frame.
 let arrived = []
-function framed(url, id) {
-  arrived.push({ Picture: { url, id } })
+function framed(url, generation, id, pixels = 0) {
+  arrived.push({ Picture: { url, generation, id, pixels } })
   if (arrived.length > 1) return
   requestAnimationFrame(() => {
     const all = arrived
@@ -161,12 +161,12 @@ const jobs = {
     for (const img of ahead) { img.onload = img.onerror = null; img.src = '' }
     ahead.clear()
   },
-  Picture({ url, width, height, behind }) {
+  Picture({ url, width, height, behind, generation }) {
     const img = new Image(); img.alt = ''; img.decoding = 'async'
     if (!width) ahead.add(img)
     else img.className = behind ? 'backdrop' : width === height ? 'avatar' : 'poster'
-    img.onload = () => { ahead.delete(img); const id = ++lastPicture; pictures.set(id, img); framed(url, id) }
-    img.onerror = () => { ahead.delete(img); framed(url, 0) }
+    img.onload = () => { ahead.delete(img); const id = ++lastPicture; pictures.set(id, img); framed(url, generation, id, img.naturalWidth * img.naturalHeight) }
+    img.onerror = () => { ahead.delete(img); framed(url, generation, 0) }
     img.src = url
   },
   Drop({ id }) { pictures.delete(id) },
