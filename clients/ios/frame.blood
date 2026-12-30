@@ -4,6 +4,7 @@ namespace peebee.ios
 struct State {
     app: peebee.app.App
     surface: ui.ios.Surface<peebee.app.Msg>
+    back_from: Option<(peebee.app.Screen, peebee.app.Msg, str, peebee.app.Choosing)> = .None
     /// Text waiting for the host to copy it out.
     out: str = ""
 }
@@ -121,6 +122,23 @@ priv fn difference(old: [u8], new: [u8]) -> Option<(u64, u64, str)> {
     .Some((head, old.len() - tail, std.text.from_utf8_slice(new[head..new.len() - tail]) ?? return .None))
 }
 
+@export("app_back")
+pub fn back(handle: u64, commit: bool) -> bool {
+    std.hot.try_with_box_mut<State, bool>(handle, { mut s =>
+        if !commit {
+            let .Some(action) = s.app.back_action() else { return false }
+            s.back_from = .Some((s.app.screen(), move action, s.app.player.item.clone(), s.app.player.choosing))
+            return true
+        }
+        // A reply can close a form mid-swipe. Never substitute the parent’s Back.
+        let .Some((screen, action, item, menu)) = std.mem.take(mut s.back_from) else { return false }
+        if screen != s.app.screen() || item != s.app.player.item || menu != s.app.player.choosing || s.app.back_action().is_none() { return false }
+        ui.dispatch_with(mut s.surface.window, mut s.app, move action, peebee.app.draw, peebee.app.on)
+        s.surface.window.invalidate()
+        true
+    }) ?? false
+}
+
 @export("app_crop")
 pub fn crop(w: u64, h: u64, width: u64, height: u64, turned: bool) -> peebee.app.Crop {
     if turned { peebee.app.crop(h, w, width, height) } else { peebee.app.crop(w, h, width, height) }
@@ -204,6 +222,11 @@ test "typing with the keyboard, the password included" {
         // "p", "ä" and "x" were typed, and then the second one taken out.
         assert s.app.pass.value == "px"
         for x in peebee.app.seen(s.surface.window) { assert !x.value.contains("px") }
+        let handle = std.hot.box_new<State>(move s)
+        assert back(handle, false)
+        assert back(handle, true)
+        assert !back(handle, false)
+        assert close(handle)
     }
 }
 

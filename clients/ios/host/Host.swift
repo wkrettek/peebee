@@ -9,6 +9,7 @@ final class Host {
     private var handle: UInt64 = 0
     private weak var page: PlayerViewController?
     private weak var surface: UIView?
+    private var backGesture: BackGesture?
     private var embedded: [NSLayoutConstraint] = []
     private var edgeToEdge: [NSLayoutConstraint] = []
     private let film = Film()
@@ -44,6 +45,10 @@ final class Host {
         film.frame = page.view.bounds
         film.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         page.view.insertSubview(film, belowSubview: surface)
+        backGesture = BackGesture(page: page, surface: surface) { [weak self] commit in
+            guard let self, self.handle != 0, self.system.controller == nil, !self.pendingSystem else { return false }
+            return app_back(self.handle, commit)
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             self?.hear("Foreground")
         }

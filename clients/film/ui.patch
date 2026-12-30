@@ -529,13 +529,15 @@ diff -ru a/package.blood b/package.blood
 +        _handle = peebee_open ? peebee_open() : 0;
          if (!_handle) { NSLog(@"Cannot open Blood snapshot: %s", blood_last_trap_msg()); return; }
      }
-@@ -276,9 +291,16 @@
+@@ -276,9 +291,18 @@
      _size = size;
      _scale = scale;
 +    _resizing = YES;
      [self send:Resize mods:0 a:fixed(size.width) b:fixed(size.height) text:nil];
  }
 
++- (void)stopGlide { _glide = (Glide){0}; }
++
  - (void)tick:(CADisplayLink *)link {
 -    (void)link;
 +    if (link && !_retry && _glide.coasting) {
