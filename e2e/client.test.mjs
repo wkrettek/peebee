@@ -1220,7 +1220,7 @@ scenario('APP-790 APP-791 play an album, skip a song and start on a song', async
     if (CLIENT === 'web') {
       await app.click('Home', 'button'); await app.resize(800, 520)
       const top = (await app.see('Recently added', { role: 'heading' })).y
-      await app.key('tab'); await app.key('shift+tab')
+      await app.click('Play', 'button'); await app.click('Pause', 'button'); await app.key('tab')
       await until('Stop music focused', async () => (await focused())?.name === 'Stop music', 3000)
       assert.equal((await app.see('Recently added', { role: 'heading' })).y, top)
     }
