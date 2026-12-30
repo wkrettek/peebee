@@ -82,6 +82,8 @@ fn library_skeleton(t: ui.Theme, mut v: ui.View<Msg>) {
 pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let compact = scene.vp().w < 520.0 || scene.vp().h < 480.0
     if compact != a.compact_page {
+        // Keep Search on screen when the keyboard leaves too little room for the open card.
+        if compact && a.inline_open() && a.searching() { a.fold_panel() }
         a.compact_page = compact
         if a.panel.depth > 0 {
             a.moved = true
@@ -399,6 +401,10 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
             }
         }
     }
+    out
+}
+
+fn App.episode_lines(a: App, mut out: Vec<Vec<ui.Id>>) {
     if a.inline_open() && a.screen() is .Page { id } && a.shelf("show/$id") is .Some(s) {
         for row in a.panel.seasons(s.items, a.panel.room) {
             let cards = a.panel.id().child("season-${row.first}").child("cards")
@@ -412,17 +418,31 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
             out.push(titles)
         }
     }
-    out
+}
+
+/// The grid still counts poster rows alone when it draws the visible part of a long list.
+fn App.poster_line(a: App, line: u64) -> u64 {
+    if !a.inline_open() { return line }
+    let .Page { id } = a.screen() else { return line }
+    let .Some(s) = a.shelf("show/$id") else { return line }
+    let before = if a.browsing() is .Home { a.home_before() } else { 0 }
+    let after = if a.panel.grid == a.film_grid() { before + a.panel.index / a.across + 1 } else { before }
+    if line < after { return line }
+    std.num.max(after.saturating_sub(1), line.saturating_sub(2 * a.panel.seasons(s.items, a.panel.room).len()))
 }
 
 /// The lines of the [[cards]] drawn at `at`.
 fn App.lines_of(a: App, shelf: str, at: ui.Id, most: u64, mut out: Vec<Vec<ui.Id>>) {
     let .Some(s) = a.shelf(shelf) else { return }
     let start = if shelf == "latest" { a.recent_start(s.items.len(), a.across) } else { 0 }
-    for n in 0..std.num.min(s.items.len() - start, most) {
+    let count = std.num.min(s.items.len() - start, most)
+    for n in 0..count {
         if n % a.across == 0 { out.push([]) }
         let last = out.len() - 1
         out[last].push(at.index(n / a.across).child(s.items[start + n].key()).child("card").child("open"))
+        if at == a.panel.grid && n / a.across == a.panel.index / a.across && (n + 1 == count || (n + 1) % a.across == 0) {
+            a.episode_lines(mut out)
+        }
     }
 }
 
@@ -457,7 +477,7 @@ fn App.step(mut a: App, way: Way) -> bool {
     let next = lines[to][std.num.min(n, lines[to].len() - 1)]
     if next == from { return false }
     a.going = next
-    a.going_line = to
+    a.going_line = a.poster_line(to)
     true
 }
 
@@ -466,7 +486,7 @@ fn App.placed(mut a: App) {
     let line = a.lines().find_index({ l => l.contains(a.focus) })
     // On the way to another line, nothing has the focus for a moment.
     a.in_list = !(line is .None) || !a.going.is_none()
-    a.focus_line = line ?? 0
+    a.focus_line = a.poster_line(line ?? 0)
 }
 
 /// Whether the control with the focus is out of the window, going by where the list is about to be.

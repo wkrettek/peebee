@@ -33,6 +33,7 @@ function take(fn, ...args) {
 const screenSize = () => `${innerWidth}x${innerHeight} of ${window.screen.width}x${window.screen.height}`
 const hear = event => { if (!ui.dead) { give('app_hear', event); send() } }
 const reply = ({ id, status, body }) => { if (!ui.dead) { give('app_reply', body, BigInt(id), BigInt(status)); send() } }
+let likes
 let mine = read('peebee.saved') // The sign-in that this tab has.
 let leaving = false // A request made while the page closes has to outlive it.
 const film = player(document.getElementById('picture'), hear)
@@ -125,7 +126,17 @@ const jobs = {
   Listen({ url, auth }) { tuned = url && { url, auth }; tune() },
   Save({ text }) { mine = text; write('peebee.saved', text) },
   // Another tab may have signed in again since, and that isn't ours to forget.
-  Keep({ text }) { write('peebee.kept', text) },
+  Keep({ text }) {
+    // Preserve settings saved by another tab unless this one changed them.
+    const next = JSON.parse(text), merged = { ...next }
+    let saved
+    try { saved = JSON.parse(read('peebee.kept')) } catch {}
+    for (const key of Object.keys(next)) {
+      if (saved?.[key] !== undefined && JSON.stringify(likes[key]) === JSON.stringify(next[key])) merged[key] = saved[key]
+    }
+    likes = next
+    write('peebee.kept', JSON.stringify(merged))
+  },
   Forget() { if (read('peebee.saved') === mine) { mine = ''; write('peebee.saved', null) } },
   // Sheets of previews may have to be made first. Those of a film that was left are of no use any more, and a browser only has six
   // connections to a server.
@@ -400,6 +411,7 @@ try {
   let to = history.state?.trail
   if (!to) { to = [location.hash.slice(2)].filter(Boolean); history.replaceState({ trail: [] }, '', page()) }
   give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, kept: read('peebee.kept'), loud: film.loud, quick: true, trail: to, overlays: true, listens: true, reports: true, windowed: !!document.fullscreenEnabled, sharpness: devicePixelRatio, codecs: abilities() })
+  likes = take('app_likes')
   started = true
   send(); settle()
   // The host doesn't pass these on. In the player two of them move the film, and in a list they move the

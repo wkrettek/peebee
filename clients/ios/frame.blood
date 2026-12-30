@@ -111,15 +111,15 @@ priv fn difference(old: [u8], new: [u8]) -> Option<(u64, u64, str)> {
     let least = std.num.min(old.len(), new.len())
     let head: u64 = 0
     while head < least && old[head] == new[head] { head += 1 }
+    if head == old.len() && head == new.len() { return .None }
     let tail: u64 = 0
     while tail < least - head && old[old.len() - 1 - tail] == new[new.len() - 1 - tail] { tail += 1 }
-    // Never cut a character in two.
-    while head > 0 && ((head < old.len() && inside(old[head])) || (head < new.len() && inside(new[head]))) { head -= 1 }
-    while tail > 0 && (inside(old[old.len() - tail]) || inside(new[new.len() - tail])) { tail -= 1 }
-    if head == old.len() && head == new.len() { return .None }
+    // The field rounds both selection ends down. Include the whole grapheme at each end.
+    head = ui.snap_utf8_cluster(old, 0, old.len(), head)
+    let last = ui.snap_utf8_cluster(old, 0, old.len(), old.len() - tail)
+    if last < old.len() - tail { tail = old.len() - ui.next_utf8_cluster(old, last, old.len()) }
     .Some((head, old.len() - tail, std.text.from_utf8_slice(new[head..new.len() - tail]) ?? return .None))
 }
-priv fn inside(b: u8) -> bool { b & 0xc0 == 0x80 }
 
 @export("app_crop")
 pub fn crop(w: u64, h: u64, width: u64, height: u64, turned: bool) -> peebee.app.Crop {
@@ -164,6 +164,9 @@ test "only what changed is passed on" {
     assert difference(std.bytes.of_str("••"), std.bytes.of_str("•x•")) == .Some((3, 3, "x"))
     // Characters that share their first bytes.
     assert difference(std.bytes.of_str("é"), std.bytes.of_str("è")) == .Some((0, 2, "è"))
+    for (old, now) in [("👍🏻", "👍🏽"), ("🇧🇷", "🇫🇷")] {
+        assert difference(std.bytes.of_str(old), std.bytes.of_str(now)) == .Some((0, old.len(), now.clone()))
+    }
 }
 
 test "typing with the keyboard, the password included" {

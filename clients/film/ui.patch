@@ -559,6 +559,12 @@ diff -ru a/package.blood b/package.blood
 +    _link.paused = !_retry && !_glide.coasting && !(requests & WantsFrame);
      if (kind == Down && _finger) _controlDrag = (requests & Dragging) != 0;
      else if (!_finger) _controlDrag = NO;
+@@ -377,4 +402,4 @@
+     _wantsKeyboard = (requests & WantsKeyboard) != 0;
+     [self syncKeyboard:kind == UI_EV_COMMIT || kind == UI_EV_PREEDIT];
+-    return YES;
++    return kind != Scroll || (requests & Scrolled) != 0;
+ }
 @@ -390,6 +415,7 @@
      _finger = touches.anyObject;
      _origin = _previous = [_finger locationInView:self];
@@ -609,7 +615,18 @@ diff -ru a/package.blood b/package.blood
 +    _glide = (Glide){0};
      _controlDrag = NO;
      _dragging = NO;
-@@ -506,3 +545,3 @@
+@@ -438,8 +477,9 @@
+ - (BOOL)accessibilityScroll:(UIAccessibilityScrollDirection)direction {
+     if (direction != UIAccessibilityScrollDirectionDown && direction != UIAccessibilityScrollDirectionUp) return NO;
++    _glide = (Glide){0};
+     [self point:Move at:CGPointMake(_size.width / 2, _size.height / 2)];
+     CGFloat delta = _size.height / 3 * (direction == UIAccessibilityScrollDirectionDown ? -1 : 1);
+-    [self send:Scroll mods:0 a:0 b:fixed(delta) text:nil];
++    if (![self send:Scroll mods:0 a:0 b:fixed(delta) text:nil]) return NO;
+     UIAccessibilityPostNotification(UIAccessibilityPageScrolledNotification, nil);
+     return YES;
+ }
+@@ -506,3 +546,3 @@
      ]];
  }
 -@end

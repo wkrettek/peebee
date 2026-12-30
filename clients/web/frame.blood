@@ -85,6 +85,12 @@ pub fn app_reply(handle: u64, id: u64, status: u64, data: [u8]) -> bool {
 @export("app_todo")
 pub fn app_todo(handle: u64) -> u32 { lend(handle, 0) { mut s => peebee.app.todo_json(s.app.take(), mut s.out) } }
 
+/// The preferences this tab started with, including defaults for missing fields.
+@export("app_likes")
+pub fn app_likes(handle: u64) -> u32 {
+    lend(handle, 0) { mut s => s.ready(std.json.encode<peebee.app.Likes>(s.app.likes)) }
+}
+
 /// Readies what is on the screen, as a JSON list, and gives its length.
 @export("app_seen")
 pub fn app_seen(handle: u64) -> u32 {

@@ -268,6 +268,7 @@ fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
         }
         out.push(plays)
         out.push(names)
+        if a.panel.grid == rows.child("resume") { a.episode_lines(mut out) }
     }
     let latest = rows.child("latest")
     if a.shelf("latest") is .Some(s) && s.items.len() > a.across { out.push([latest.child("head").child("more-latest").child("open")]) }
