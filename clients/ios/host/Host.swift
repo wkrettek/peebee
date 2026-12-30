@@ -4,11 +4,12 @@ import Accelerate
 import UIKit
 import VideoToolbox
 
-final class Host {
+@MainActor final class Host {
     static let shared = Host()
     private var handle: UInt64 = 0
     private weak var page: PlayerViewController?
     private weak var surface: UIView?
+    private var backGesture: BackGesture?
     private var embedded: [NSLayoutConstraint] = []
     private var edgeToEdge: [NSLayoutConstraint] = []
     private let film = Film()
@@ -43,18 +44,25 @@ final class Host {
         ]
         film.frame = page.view.bounds
         film.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        system.subtitle.frame = film.bounds
+        film.addSubview(system.subtitle)
+        film.subtitle = system.subtitle
         page.view.insertSubview(film, belowSubview: surface)
+        backGesture = BackGesture(page: page, surface: surface) { [weak self] commit in
+            guard let self, self.handle != 0, self.system.controller == nil, !self.pendingSystem else { return false }
+            return app_back(self.handle, commit)
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.hear("Foreground")
+            MainActor.assumeIsolated { self?.hear("Foreground") }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            if let self, !self.system.inPicture { self.closing() }
+            MainActor.assumeIsolated { if let self, !self.system.inPicture { self.closing() } }
         }
     }
 
-    func returned(from dismissed: UIViewController? = nil) {
+    func returned(from dismissed: UIViewController? = nil, explicit: Bool = false) {
         guard let current = system.controller else { return presentPlayer() }
-        guard !system.inPicture, dismissed == nil || dismissed === current else { return }
+        guard explicit || !system.inPicture, dismissed == nil || dismissed === current else { return }
         hear(["Remote": ["press": "Stop"]])
         jobs()
     }
@@ -64,13 +72,14 @@ final class Host {
         resumeWhenVisible = false
         film.stop()
         system.close()
-        system.subtitle.caption("")
+        system.subtitle.clear()
     }
 
     // The previous controller can still cover the page when the next part is ready.
     private func presentPlayer() {
         guard !background else { return }
         if pendingSystem, let page {
+            showFilm(true)
             system.show(from: page, film: film)
             pendingSystem = system.controller == nil
         }
@@ -93,7 +102,7 @@ final class Host {
             "server": "", "client": "Peebee iOS", "device": UIDevice.current.name, "device_id": Keep.device(),
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
             "saved": Keep.saved(), "kept": Keep.kept(), "codecs": ["av1": VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)],
-            "overlays": true, "under": true, "windowed": true, "quick": true, "readies": true, "stages": true,
+            "overlays": true, "under": true, "windowed": true, "quick": true, "readies": true, "stages": true, "typesets": true,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: start) else { return 0 }
         handle = data.withUnsafeBytes { blood_ios_open($0.bindMemory(to: UInt8.self).baseAddress, $0.count) }
@@ -140,6 +149,11 @@ final class Host {
         surface?.accessibilityElements = surface?.accessibilityElements?.map { $0 as AnyObject === field ? input : $0 }
     }
 
+    // A newer menu event may already have cancelled a replacement in the app.
+    func flushPlayback() {
+        if waking { jobs() }
+    }
+
     private func jobs() {
         let size = app_todo(handle)
         guard size > 0 else { return }
@@ -151,7 +165,7 @@ final class Host {
             if let name = job as? String { run(name, [:]) } else if let (name, data) = (job as? [String: Any])?.first { run(name, data as? [String: Any] ?? [:]) }
         }
         // Play may have used the prepared item in the same batch.
-        if film.preparing && film.isHidden { system.prepare(film.player) }
+        if film.preparing && film.isHidden { system.prepare() }
     }
 
     private func run(_ name: String, _ d: [String: Any]) {
@@ -176,27 +190,34 @@ final class Host {
                          size: d["size"] as? Int64 ?? 0, container: d["container"] as? String ?? "")
         case "Only": VideoRanges.clear()
         case "Unready": system.unprepare(); film.unprepare()
-        case "Stage": film.stage(url)
+        case "Stage": film.stage(url, audio: Film.Audio(d))
         case "Unstage": film.unstage()
         case "Play":
             let going = !background && (d["going"] as? Bool ?? true)
             resumeWhenVisible = going && !visible
-            film.play(url, at: at, going: going && !resumeWhenVisible)
+            film.play(url, at: at, going: going && !resumeWhenVisible, audio: Film.Audio(d))
         case "NativePlayer":
             pendingSystem = true
             presentPlayer()
-        case "Subtitles":
-            system.subtitle.tracks(d["names"] as? [String] ?? [], selected: d["selected"] as? Int ?? -1,
-                                   picture: d["picture"] as? Bool ?? false)
-        case "UpNext": MainActor.assumeIsolated { system.upNext(d) }
-        case "Caption": system.subtitle.caption(d["line"] as? String ?? "")
+        case "Subtitles": system.tracks = d
+        case "Controls":
+            system.nowPlaying.title(d["title"] as? String ?? "")
+            system.settings = d
+        case "UpNext": system.upNext(d)
+        case "Caption":
+            system.subtitle.caption(d["line"] as? String ?? "", upper: d["upper"] as? Int ?? 0, size: d["size"] as? Int ?? 100)
+        case "Script":
+            system.subtitle.script(d["text"] as? String ?? "", player: film.player) { [weak self] ready in
+                self?.hear(["Styled": ["ready": ready]])
+            }
         case "FullScreen": page?.setFullScreen(d["on"] as? Bool ?? false)
         case "Speed": film.setSpeed(d["rate"] as? Float ?? 1)
         case "Pause":
             resumeWhenVisible = false
             film.pause()
         case "Resume":
-            resumeWhenVisible = !background
+            guard !background else { return hear(["Remote": ["press": "Pause"]]) }
+            resumeWhenVisible = true
             presentPlayer()
         case "Seek": film.seek(to: at)
         case "Alert": film.alert(at: at)
@@ -207,7 +228,7 @@ final class Host {
 
     private func fetch(_ d: [String: Any], _ url: String) {
         let id = d["id"] as? UInt64 ?? 0
-        func answer(_ status: Int, _ body: Data? = nil) {
+        @Sendable func answer(_ status: Int, _ body: Data? = nil) {
             DispatchQueue.main.async { [self] in
                 send(body ?? Data()) { app_reply(handle, id, UInt64(max(0, status)), $0, $1) }
             }
@@ -228,7 +249,7 @@ final class Host {
     /// The app gets a moment to say where the film was left.
     func closing() {
         var task = UIBackgroundTaskIdentifier.invalid
-        func finish() {
+        let finish: @MainActor @Sendable () -> Void = {
             guard task != .invalid else { return }
             UIApplication.shared.endBackgroundTask(task)
             task = .invalid
@@ -245,8 +266,8 @@ final class Host {
     // MARK: Pictures
 
     private func picture(_ url: String, width: UInt64, height: UInt64) {
-        func answer(_ pixels: CGContext?) {
-            DispatchQueue.main.async { [self] in
+        @Sendable func answer(_ pixels: sending CGContext?) {
+            Task { @MainActor [self] in
                 let id = pixels.map {
                     ui_metal_upload_image(peebee_renderer(surface), 0, $0.data?.assumingMemoryBound(to: UInt8.self),
                                           UInt64($0.bytesPerRow * $0.height), UInt32($0.width), UInt32($0.height))
@@ -261,7 +282,7 @@ final class Host {
         }.resume()
     }
 
-    private static func decode(_ data: Data, width: UInt64, height: UInt64) -> CGContext? {
+    nonisolated private static func decode(_ data: Data, width: UInt64, height: UInt64) -> CGContext? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = info[kCGImagePropertyPixelWidth] as? UInt64, let h = info[kCGImagePropertyPixelHeight] as? UInt64,

@@ -41,9 +41,15 @@ pub enum Do {
     /// Play `url` in the player's slot from `at` seconds, or hold it there if not `going`. `hls`
     /// tells a playlist from a file. `sound` is which of the file's own streams should be heard, or -1 if the server didn't say. Answer with [[Event.Media]] from
     /// now on.
-    Play { url: str, hls: bool, at: f64, going: bool, sound: i64 }
+    Play {
+        url: str, hls: bool, at: f64, going: bool, sound: i64
+        @std.Json(rename: "audioCount") audio_count: i64, @std.Json(rename: "audioOrdinal") audio_ordinal: i64
+    }
     /// Decode alongside the current film until the pictures match its clock.
-    Stage { url: str, hls: bool, sound: i64 }
+    Stage {
+        url: str, hls: bool, sound: i64
+        @std.Json(rename: "audioCount") audio_count: i64, @std.Json(rename: "audioOrdinal") audio_ordinal: i64
+    }
     Unstage
     Pause
     Resume
@@ -92,9 +98,16 @@ pub enum Do {
     /// Fill the screen with the window, or stop that. Only for hosts that said they can.
     FullScreen { on: bool }
     NativePlayer
-    Caption { line: str }
+    Caption { line: str, upper: u64, size: i64 }
+    Script { text: str }
+    Controls {
+        title: str, audio: Vec<PlayerChoice>, sound: i64, speed: f64, speeds: Vec<f64>
+        quality: i64, qualities: Vec<PlayerChoice>, size: i64, sizes: Vec<i64>, resize: bool
+        next: bool, native: bool, pending: str, error: str
+    }
     UpNext { seconds: u64, style: str, title: str, place: str, details: str }
-    Subtitles { names: Vec<str>, selected: i64, picture: bool }
+    /// The menu marks the requested track. Controls.native and picture describe playback.
+    Subtitles { names: Vec<str>, selected: i64, native: bool, picture: bool }
     /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
     /// Crop to this shape and size at most. A preview sheet has zero bounds and stays whole.
     Picture { url: str, width: u64, height: u64, behind: bool = false }
@@ -158,7 +171,13 @@ pub enum Event {
     /// Someone used a media key, the lock screen or a headset.
     Remote { press: Remote }
     SelectSubtitle { index: i64 }
+    SelectAudio { index: i64 }
+    SelectQuality { index: i64 }
+    CaptionSize { size: i64 }
+    NextEpisode
     NativeSubtitle
+    NativeSubtitleEnded
+    Styled { ready: bool }
     NextAction { play: bool }
     /// `id` is the host's number, or 0 for a missing picture. Send the decoded pixel count to bound the cache.
     Picture { url: str, id: u32, pixels: u64 = 0 }
@@ -279,7 +298,7 @@ enum Want {
     /// A film going into a list or out of it, and a new list.
     Moved { list: str, film: str, to: bool }, MadeList, DeletedList { list: str }
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
-    Stream, Cues, Stopped
+    Stream, Cues, SwitchCues, Stopped
     /// The ordinary news of where the film is, and where somebody just jumped to.
     Playing, Jumped
     /// Whether the file of an item that can't be played is there.
@@ -535,6 +554,9 @@ pub struct App {
     to_end: bool = false
     pub player: Player = Player {}
     caption: str = ""
+    caption_upper: u64 = 0
+    caption_size: i64 = 100
+    sent_script: bool = false
     /// What this person likes in the player, and whether the sound is off for now.
     pub likes: Likes = Likes {}, pub muted: bool = false
     preference: Option<Preference> = .None, confirming_out: bool = false
@@ -634,14 +656,20 @@ pub fn App.take(mut a: App) -> Vec<Do> {
     a.tune()
     if a.host.ios() {
         let opening = a.todo.any({ d => d is .NativePlayer })
-        if a.system_player() && a.player.system_controls && (opening || a.player.shown_track != a.player.track) {
-            a.player.shown_track = a.player.track
-            a.send_subtitles()
+        if a.system_player() && a.player.system_controls {
+            a.send_controls(opening)
+            a.send_up_next()
         }
-        if a.system_player() && a.player.system_controls { a.send_up_next() }
-        if opening || a.caption != a.player.line {
+        let styled = a.host.typesets && a.player.script.is_some() && a.system_player()
+        if styled != a.sent_script {
+            a.sent_script = styled
+            a.todo.push(.Script { text: if styled { a.player.script.clone() ?? "" } else { "" } })
+        }
+        if opening || a.caption != a.player.line || a.caption_upper != a.player.upper || a.caption_size != a.player.caption_size {
             a.caption = a.player.line.clone()
-            a.todo.push(.Caption { line: a.caption.clone() })
+            a.caption_upper = a.player.upper
+            a.caption_size = a.player.caption_size
+            a.todo.push(.Caption { line: a.caption.clone(), upper: a.caption_upper, size: a.caption_size })
         }
     }
     std.mem.take(mut a.todo)
@@ -659,6 +687,7 @@ pub fn App.asks_server(a: App) -> bool { a.host.server.is_empty() }
 
 pub fn App.hear(mut a: App, move e: Event) {
     a.moved = true
+    let controls = a.system_player() && a.player.system_controls
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
         .Awake { id } if id >= WAKE_PREPARE => {
@@ -708,8 +737,16 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Gathered { .. } => a.gathered(move e)
         .Remote { press } => a.remote(press)
         .NextAction { play } => a.choose_next(play)
-        .NativeSubtitle => if a.system_player() && a.player.system_controls { a.subtitle(.None, true) }
-        .SelectSubtitle { index } => if a.system_player() && a.player.system_controls && index >= -1 {
+        .NextEpisode => if controls { a.play_next() }
+        .SelectAudio { index } => if controls && a.player.tongues.any({ t => t.index == index }) { a.choose_sound(index) }
+        .SelectQuality { index } => if controls && a.rates().contains(index) { a.choose_quality(index) }
+        .CaptionSize { size } => if controls && a.player.can_resize() && SIZES[size_index(size)] == size {
+            let _ = on(mut a, .CaptionSize(size), ui.Cmds.new<Msg>())
+        }
+        .NativeSubtitle => if controls { a.subtitle(.None, true) }
+        .NativeSubtitleEnded => if controls && a.player.native_subtitle == .Active { a.player.native_subtitle = .Ended }
+        .Styled { ready } => if a.host.ios() && a.sent_script { a.player.overlay.ready = ready }
+        .SelectSubtitle { index } => if controls && index >= -1 {
             a.subtitle(if index == -1 { .None } else { .Some(index.to_u64()) })
         }
         .Follow { trail, back } => {
@@ -1082,6 +1119,9 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         _ => {}
     } }
     let fine = worked(status)
+    if status != 401 && w.want is .Stream && a.player.change.is_some() && a.host.ios() && !fine {
+        return a.staged(false, if status == 0 { "no connection" } else { "server returned HTTP $status" })
+    }
     if w.want is .Stream && !a.awaiting_video() && (status == 0 || status >= 502 && status <= 504) {
         if a.own_file(a.player.item) is .Some(_) { return a.start_alone() }
         if !a.player.started { a.player.waiting = true }
@@ -1162,6 +1202,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     // It may have moved. A question can be asked twice, but nobody knows whether a change was made.
     if status == 0 && w.method == "GET" && !w.again && !a.trusts() { return a.send(a.renewed(Waiting { again: true, ..w })) }
+    if status != 401 && w.want is .SwitchCues { return a.switch_cues(if fine { body } else { "" }) }
     if status == 0 {
         a.note = "Can't reach the server"
         a.failed.push(w)
@@ -1328,7 +1369,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             }
             .Serial { id: show } => a.got_serial(show, v)
             .PacksHow { id: item } => a.got_packs_how(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Settled { .. } | .PlaceTold { .. } | .PacksWords { .. } | .Check | .Back | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .SwitchCues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Settled { .. } | .PlaceTold { .. } | .PacksWords { .. } | .Check | .Back | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
     } catch {
         std.json.Bad { .. } | std.NotFound { .. } => {

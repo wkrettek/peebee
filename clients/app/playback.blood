@@ -313,6 +313,61 @@ fn Player.subtitle_names(p: Player) -> Vec<str> {
     p.tracks.map { t => distinct_name(seen, t.name, t.index) }
 }
 
+@derive(std.Json, Eq, Show)
+pub struct PlayerChoice { pub index: i64, pub name: str }
+
+fn Player.audio_choices(p: Player) -> Vec<PlayerChoice> {
+    let seen: Map<str, i64> = Map.new()
+    for t in p.tongues { note_track(mut seen, t.name, t.index) }
+    p.tongues.map { t => PlayerChoice { index: t.index, name: distinct_name(seen, t.name, t.index) } }
+}
+
+fn speeds() -> Vec<f64> {
+    let out: Vec<f64> = []
+    for n in 2..9 { out.push(n.to_f64() / 4.0) }
+    out
+}
+
+@derive(Copy, Eq)
+struct SubtitleMenu { selected: i64, native: bool, picture: bool }
+
+@derive(Eq)
+struct ControlState {
+    subtitles: SubtitleMenu, native: bool, sound: i64, quality: i64, size: i64, speed: f64, next: bool
+    pending: str, error: str
+}
+
+/// Rebuild the menus only when opening the player or changing a control.
+fn App.send_controls(mut a: App, opening: bool) {
+    let p = a.player
+    let pending = if p.loading_track.is_some() { "Loading subtitles…" }
+        else if p.change is .Some(c) { if c.audio >= 0 { "Switching audio…" } else if c.quality >= 0 { "Switching quality…" } else { "Switching subtitles…" } }
+        else { "" }
+    let native = p.native_subtitle == .Active
+    let picture = a.picture()
+    let subtitles = SubtitleMenu {
+        selected: if p.selected_subtitle() is .Some(i) { i.to_i64() } else { -1 }
+        native: if p.loading_track.is_some() { false } else if p.change is .Some(c) && c.picture != picture { c.native } else { native }
+        picture: picture >= 0
+    }
+    let state = ControlState {
+        subtitles, native, sound: p.selected_sound(), quality: a.selected_quality(), size: p.caption_size
+        speed: a.likes.speed, next: !p.next.is_empty(), pending, error: if a.note.starts_with("Couldn't switch ") { a.note.clone() } else { "" }
+    }
+    if !opening && p.shown_controls is .Some(old) && old == state { return }
+    if opening || !(p.shown_controls is .Some(old) && old.subtitles == subtitles) {
+        a.todo.push(.Subtitles { names: p.subtitle_names(), selected: subtitles.selected, native: subtitles.native, picture: subtitles.picture })
+    }
+    let job = Do.Controls {
+        title: p.title.clone(), audio: p.audio_choices(), sound: state.sound, speed: state.speed, speeds: speeds()
+        quality: state.quality, qualities: a.rates().map { r => PlayerChoice { index: r, name: rate_name(r) } }
+        size: state.size, sizes: SIZES.to_vec(), resize: p.can_resize(), next: state.next, native: state.native
+        pending: state.pending.clone(), error: state.error.clone()
+    }
+    a.player.shown_controls = .Some(move state)
+    a.todo.push(move job)
+}
+
 fn player_menu(a: App, captions: bool, upper: f32, mut v: ui.View<Msg>) {
     let p = a.player
     let choices: Vec<(str, bool, Msg)> = []
@@ -327,17 +382,13 @@ fn player_menu(a: App, captions: bool, upper: f32, mut v: ui.View<Msg>) {
         }
         .Quality => "Quality"
         .Sound => {
-            let seen: Map<str, i64> = Map.new()
-            for t in p.tongues { note_track(mut seen, t.name, t.index) }
-            for t in p.tongues {
-                let name = distinct_name(seen, t.name, t.index)
-                choices.push((name, t.index == p.selected_sound(), .Sound(t.index)))
+            for t in p.audio_choices() {
+                choices.push((t.name.clone(), t.index == p.selected_sound(), .Sound(t.index)))
             }
             "Audio"
         }
         .Speed => {
-            for n in 2..9 {
-                let rate = n.to_f64() / 4.0
+            for rate in speeds() {
                 choices.push((if rate == 1.0 { "1× Normal" } else { times(rate) }, rate == a.likes.speed, .Speed(rate)))
             }
             "Speed"

@@ -1,0 +1,22 @@
+namespace peebee.app
+
+/// The action of the topmost page, including forms that share a screen with their parent.
+pub fn App.back_action(a: App) -> Option<Msg> {
+    if a.report.open { return .Some(.Back) }
+    if a.servers.open {
+        if a.servers.removing.is_empty() && !a.signed_in() && a.server.value.is_empty() { return .None }
+        return .Some(.Back)
+    }
+    if a.password.open || a.preference.is_some() || a.confirming_out { return .Some(.Back) }
+    match a.screen() {
+        .People if a.invite.open && a.expects(.CreatedPerson) => .None
+        .People if a.invite.open => .Some(.CancelPerson)
+        .Person { id } if a.removing == id && a.may_remove(id) => .Some(.CancelRemoval)
+        .SignIn if a.asks_server() => .Some(.SwitchServer)
+        .Home | .Library { .. } if a.choices != .Closed => .Some(.Choices(.Closed))
+        .Home if !a.search.value.is_empty() => .Some(.StopSearching)
+        .Player => .Some(.Back)
+        _ if a.screens.len() > 1 => .Some(.Back)
+        _ => .None
+    }
+}

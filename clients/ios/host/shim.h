@@ -1,6 +1,7 @@
 #include "BloodApp.h"
 #import "BloodViewController.h"
 #import "ui_abi.h"
+#import "AssRenderer.h"
 
 UiMetal *peebee_renderer(UIView *view);
 

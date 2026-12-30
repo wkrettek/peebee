@@ -1,0 +1,36 @@
+namespace peebee.app
+
+test "an edge swipe closes one settings page and leaves Home alone" {
+    let a = at_home()
+    assert a.back_action() is .None
+    press(mut a, .OpenSettings)
+    press(mut a, .EditPreference(.Skip(10)))
+    for screen in [Screen.Settings, .Home] {
+        let .Some(action) = a.back_action() else { assert false; return }
+        press(mut a, move action)
+        assert a.screen() == screen && a.preference.is_none()
+    }
+    assert a.back_action() is .None
+    press(mut a, .Open(0))
+    press(mut a, .Choices(.Sorting))
+    assert a.back_action() is .Some(.Choices(.Closed))
+    press(mut a, .Choices(.Closed))
+    assert a.back_action() is .Some(.Back)
+}
+
+test "an edge swipe cancels a user form before leaving Users" {
+    let a = at_home()
+    a.me.admin = true
+    press(mut a, .OpenSettings)
+    press(mut a, .OpenPeople)
+    press(mut a, .NewPerson)
+    assert a.back_action() is .Some(.CancelPerson)
+    a.ask(.CreatedPerson, "POST", "/Users/New", "")
+    assert a.back_action() is .None
+    a.disregard { w => w is .CreatedPerson }
+    press(mut a, .CancelPerson)
+    a.people = [Person { id: "other", name: "Other", policy: .Null }]
+    press(mut a, .OpenPerson("other"))
+    press(mut a, .RemovePerson("other"))
+    assert a.back_action() is .Some(.CancelRemoval)
+}
