@@ -169,8 +169,6 @@ export function player(v, hear) {
   addEventListener('fullscreenchange', () => hear({ FullScreen: { on: !!document.fullscreenElement } }))
   const stir = () => { const now = performance.now(); if (!v.hidden && now - moved > 500) { moved = now; hear('Moved') } }
   for (const e of ['pointermove', 'keydown']) addEventListener(e, stir)
-  // A finger that taps doesn't move. The app has to know of it before the host does.
-  addEventListener('pointerdown', e => { if (!v.hidden && e.isPrimary && e.button === 0 && e.pointerType !== 'mouse') hear('Touched') }, true)
   // What the lock screen, a headset and the media keys see. The browser shows it, and tells what is pressed.
   const session = navigator.mediaSession, press = what => hear({ Remote: { press: what } })
   const presses = {
