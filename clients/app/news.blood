@@ -101,6 +101,9 @@ fn App.saving_place(a: App) -> bool { a.returning.is_some() || a.expects(.Stoppe
 fn App.foreground(mut a: App) {
     if !a.signed_in() || a.saving_place() { return }
     if a.player.open { a.missed = true; return }
+    // Playback on another device can change both the position and which episode comes next.
+    a.cancel_card_requests()
+    a.shelves.retain { s => s.card.is_empty() }
     if a.browsing() is .Home { a.ask_onward() }
     if a.screen() is .Page { .. } { a.enter() }
 }
@@ -132,6 +135,7 @@ priv fn App.watched_elsewhere(mut a: App, u: std.json.Value) {
     let id = text(u, "ItemId").replace("-", "")
     // The film that is on, and what the server hasn't answered yet, are known better here.
     if id.is_empty() || a.player.open && a.player.item == id || a.changes.any({ c => c.id == id && c.upto == std.u64.MAX }) || a.unsaid() { return }
+    a.cancel_card_requests()
     a.changes.retain { c => c.id != id }
     let (begun, played) = (number(u, "PlaybackPositionTicks") > 0, truth(u, "Played"))
     let (seen, other) = (false, false)

@@ -51,9 +51,9 @@ fn App.keep_list(mut a: App, key: str, path: str, body: str) {
 }
 /// The server doesn't give this list any more. Then nobody may see how it was.
 fn App.forget_list(mut a: App, key: str, path: str) {
+    a.shelves.retain { s => s.key != key || !s.old }
     let name = a.kept_name(key, path)
     if name.is_empty() { return }
-    a.shelves.retain { s => s.key != key || !s.old }
     let _ = a.kept_sums.remove(name)
     a.todo.push(.Shelve { folder: folder_of(a.me), name, text: "" })
 }
@@ -67,13 +67,21 @@ fn App.keep_libraries(mut a: App) {
 
 /// Whether the list `key` is only what was known before.
 fn App.is_old(a: App, key: str) -> bool { a.shelf(key) is .Some(s) && s.old }
+fn Item.matches_start(i: Item, from: f64) -> bool {
+    if from <= 0.0 { i.position == 0 } else { (in_seconds(i.position) - from).abs() < 1.0 }
+}
 /// Somebody goes on with a film by a list that may be old.
 fn App.guess_place(mut a: App, item: str, from: f64) {
-    if from <= 0.0 { return }
     let phone = a.host.ios()
-    let key = if phone && a.expects(.Shelf { key: "page/$item" }) { "page/$item" } else { "resume" }
+    let key = if phone && a.expects(.Shelf { key: "page/$item" }) { "page/$item" }
+        else if phone && a.screens.len() > 1 && a.screens[a.screens.len() - 2] is .Page { id } && a.expects(.Shelf { key: "show/$id" }) { "show/$id" }
+        else { "resume" }
+    if from <= 0.0 && (!phone || key == "resume") { return }
     if !a.is_old(key) && !(phone && a.expects(.Shelf { key: key.clone() })) { return }
-    if a.item(item) is .Some(i) && (in_seconds(i.position) - from).abs() < 1.0 { a.player.guess = .Some((key, from)) }
+    let matched = if key.starts_with("show/") {
+        a.shelf(key) is .Some(s) && s.items.any({ i => i.id == item && i.matches_start(from) })
+    } else { a.item(item) is .Some(i) && i.matches_start(from) }
+    if matched { a.player.guess = .Some((key, from)) }
 }
 /// Now it is known where they were. The film goes there, unless they moved in it themselves.
 fn App.put_place_right(mut a: App, key: str) {
