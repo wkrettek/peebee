@@ -33,6 +33,18 @@ function take(fn, ...args) {
 const screenSize = () => `${innerWidth}x${innerHeight} of ${window.screen.width}x${window.screen.height}`
 const hear = event => { if (!ui.dead) { give('app_hear', event); send() } }
 const reply = ({ id, status, body }) => { if (!ui.dead) { give('app_reply', body, BigInt(id), BigInt(status)); send() } }
+// Apply only this tab's changes, keeping the newest choices last.
+function choices(saved, before, after, key, limit) {
+  const old = new Map(before.map(row => [row[key], row]))
+  const changed = after.filter(row => {
+    if (JSON.stringify(old.get(row[key])) !== JSON.stringify(row)) return true
+    old.delete(row[key])
+    return false
+  })
+  const replaced = new Set([...old.keys(), ...changed.map(row => row[key])])
+  return saved.filter(row => row && !replaced.has(row[key])).concat(changed).slice(-limit)
+}
+
 let likes
 let mine = read('peebee.saved') // The sign-in that this tab has.
 let leaving = false // A request made while the page closes has to outlive it.
@@ -132,7 +144,10 @@ const jobs = {
     let saved
     try { saved = JSON.parse(read('peebee.kept')) } catch {}
     for (const key of Object.keys(next)) {
-      if (saved?.[key] !== undefined && JSON.stringify(likes[key]) === JSON.stringify(next[key])) merged[key] = saved[key]
+      if (saved?.[key] === undefined) continue
+      if (JSON.stringify(likes[key]) === JSON.stringify(next[key])) merged[key] = saved[key]
+      else if (key === 'orders' && Array.isArray(saved.orders)) merged.orders = choices(saved.orders, likes.orders, next.orders, 'library', 50)
+      else if (key === 'shows' && Array.isArray(saved.shows)) merged.shows = choices(saved.shows, likes.shows, next.shows, 'show', 500)
     }
     likes = next
     write('peebee.kept', JSON.stringify(merged))
@@ -469,6 +484,10 @@ try {
   finger(surface, () => !ui.dead && (!film.shown() || playerList || access.inert), () => ui.exports.app_scrolled(ui.handle),
     (x, y) => ui.exports.app_on_scrollbar(ui.handle, x, y) || !access.inert && onSlider(x, y),
     () => film.shown() || access.inert)
+  // After finger has caught taps that stop a glide, before the host routes the press.
+  surface.addEventListener('pointerdown', e => {
+    if (film.shown() && e.isPrimary && e.button === 0 && e.pointerType !== 'mouse') hear('Touched')
+  }, true)
   // Mouse wheel adjusts volume while watching a film.
   surface.addEventListener('wheel', e => {
     if (!wheelVolume || ui.dead || !e.deltaY || e.ctrlKey || e.metaKey) return

@@ -889,7 +889,10 @@ scenario('APP-1113 sorting a library', async () => {
   await app.see('Newest first', { role: 'button' }); await app.click('Sort: Release date', 'button'); await app.gone('Oldest first', 2000)
   await app.click('Sort: Release date', 'button'); await app.see('Oldest first', { role: 'button' }); await app.key('escape'); await app.gone('Oldest first', 2000)
   if (other) {
-    await other.page.bringToFront(); await other.click('Settings', 'button')
+    await other.page.bringToFront(); await other.click('Shows', 'button')
+    await other.click('Sort: Name', 'button'); await other.click('Length', 'button')
+    await other.see('Sort: Length', { role: 'button' }); await other.key('escape')
+    await other.click('Back', 'button'); await other.click('Settings', 'button')
     await other.click('Audio language', 'button'); await other.click('English', 'button')
     await other.see('Settings', { role: 'heading' }); await other.page.close()
   }
@@ -898,7 +901,8 @@ scenario('APP-1113 sorting a library', async () => {
   await app.click('Sort: Release date', 'button'); await app.click('Name', 'button'); await order('by name again', FILMS)
   const random = () => door.log.filter(l => l.includes('sortBy=Random')).length, before = random()
   await app.click('Random', 'button'); await until('one random order', () => random() > before, 5000)
-  await app.key('escape'); await app.click(blue, 'button'); await app.click('Mark watched', 'button')
+  await app.key('escape'); await tabTo(blue); await app.key('enter'); await app.see(blue, { role: 'heading' })
+  await app.click('Mark watched', 'button')
   const { Id } = await movie(blue)
   await until('marked watched', async () => (await api.state(Id)).Played, 5000)
   await app.click(deep, 'button'); await app.see(deep, { role: 'heading' })
@@ -2667,6 +2671,23 @@ if (CLIENT === 'web') {
     }
     // Now they are there, so it counts.
     await tap('Pause'); await app.see('Play', { role: 'button' })
+    if (app.cdp) {
+      const touch = (type, ...touchPoints) => app.cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+      const middle = { x: 640, y: 300, id: 2 }, play = await app.find('Play', 'button')
+      const first = { x: play.x + play.w / 2, y: play.y + play.h / 2, id: 1 }
+      await app.touch([middle]); await until('hidden', async () => !(await words()), 2000)
+      await touch('touchStart', first); await touch('touchStart', first, middle); await touch('touchEnd')
+      await until('visible', words, 2000); assert.ok(await app.find('Play', 'button'))
+      await app.touch([middle]); await until('hidden', async () => !(await words()), 2000)
+      await touch('touchStart', middle); await app.resize(1160, 690); await touch('touchEnd')
+      await until('visible after resize', words, 2000); assert.ok(await app.find('Play', 'button'))
+      await app.touch([middle]); await until('hidden', async () => !(await words()), 2000)
+      await touch('touchStart', middle); await touch('touchCancel')
+      await app.key('k'); await app.see('Pause', { role: 'button' })
+      await app.key('k'); await app.see('Play', { role: 'button' })
+    }
+    await tap('Speed'); await app.see('1.25×', { role: 'button' }); await tap('1.25×')
+    await app.clickAt(640, 300); await app.see('Pause', { role: 'button' })
   })
   scenario('APP-55 a page can be opened by its address', async () => {
     await home(); const start = app.page.url(); await film('Red Tide'); const at = app.page.url(); assert.notEqual(at, start)
