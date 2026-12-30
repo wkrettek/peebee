@@ -43,7 +43,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         let before = s.surface.window.eph.scroll_clock
         let route = kind
         let sideways = false
-        if kind == ui.engine.EV_RESIZE { s.app.pan = .None }
+        if kind == ui.engine.EV_RESIZE { s.app.end_pan() }
         // A Metal retry keeps the current gesture. Resuming can resize to the same dimensions.
         if kind == REDRAW {
             route = ui.engine.EV_TICK

@@ -52,6 +52,9 @@ import VideoToolbox
             guard let self, self.handle != 0, self.system.controller == nil, !self.pendingSystem else { return false }
             return app_back(self.handle, commit)
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hear("MemoryPressure") }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.hear("Foreground") }
         }

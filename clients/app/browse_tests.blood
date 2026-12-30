@@ -683,7 +683,7 @@ test "the episode picture plays and its title opens the details" {
             press(mut a, .Show("s1"))
             let saved: i64 = if action == "play" { 0 } else { 600000000 }
             a.stock("show/s1", [Item { id: "e1", title: "One", kind: "Episode", position: saved, ticks: 1200000000, still: "image&wide" }], 42)
-            a.pictures.insert("image&wide${a.wide_size()}", .Here(3, 0))
+            a.pictures.insert("image&wide${a.wide_size()}", .Here(3, 0, 0))
             let w = ui.Scene.open<Msg>(256, width, 960.0)
             frame(mut a, mut w, 0, [])
             let row = a.lines()[0]
@@ -739,4 +739,41 @@ test "a landscape search result fits above the phone keyboard" {
     w.input_with(mut a, .Down { x, y }, draw, on)
     w.input_with(mut a, .Up { x, y }, draw, on)
     assert a.screen() is .Page { id: film } && film == "f2"
+}
+
+test "a jump replaces queued posters and a failed download frees a slot" {
+    let a = with_posters(200)
+    let first = followed(mut a).0
+    assert first.len() == 4
+    let w = ui.Scene.open<Msg>(64, 800.0, 600.0)
+    a.from = 18
+    a.upto = 24
+    a.want_posters(a.across, w, 20, 23)
+    assert a.take().is_empty()
+    a.hear(.Picture { url: first[0].clone(), id: 0 })
+    a.want_posters(a.across, w, 20, 23)
+    let next = a.take()
+    assert next.len() == 1 && next[0] is .Picture { url, .. } && url.contains("/p${20 * a.across}/")
+    a.sharpen(1.0)
+    a.want_posters(a.across, w, 20, 23)
+    assert a.take().is_empty()
+    a.hear(.Picture { url: first[1].clone(), id: 42 })
+    a.want_posters(a.across, w, 20, 23)
+    let after = a.take()
+    assert after.len() == 2 && after[0] is .Drop { id: 42 } && after[1] is .Picture { .. }
+}
+
+test "memory warnings keep visible posters and release old images" {
+    let a = with_posters(200)
+    let urls = followed(mut a).0
+    for n in 0..urls.len() { a.hear(.Picture { url: urls[n].clone(), id: n.to_u32() + 1, pixels: 135000 }) }
+    let w = ui.Scene.open<Msg>(64, 800.0, 600.0)
+    a.want_posters(a.across, w, 15, 18)
+    let jobs = a.take()
+    let .Picture { url, .. } = jobs[0] else { assert false; return }
+    a.hear(.Picture { url: url.clone(), id: 8, pixels: 135000 })
+    a.want_posters(a.across, w, 15, 18)
+    a.hear(.MemoryPressure)
+    assert a.picture_limit == MAX_PIXELS / 2 && a.picture_pixels == 135000
+    assert !a.take().any({ d => d is .Drop { id: 8 } })
 }

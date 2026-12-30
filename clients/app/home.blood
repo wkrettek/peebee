@@ -120,7 +120,11 @@ fn App.coast(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let before = a.glide.alpha
     a.glide.alpha = if now < a.glide.until { std.num.min(1.0, before + ms / 90.0) }
         else { std.num.max(0.0, 1.0 - (now - a.glide.until).to_f32() / 220_000_000.0) }
-    if now >= a.glide.until && a.glide.alpha == 0.0 { a.glide.until = 0; a.glide.frame = 0 }
+    if now >= a.glide.until && a.glide.alpha == 0.0 {
+        a.glide.until = 0
+        a.glide.frame = 0
+        a.lay_next()
+    }
     else {
         let holding = a.glide.left == 0.0 && a.glide.alpha == 1.0 && now < a.glide.until
         let due = if holding { a.glide.until } else { now + 16_000_000 }
@@ -178,10 +182,12 @@ fn carousel_arrow(key: str) -> ui.Id { in_rows().child("resume").child("head").c
 
 fn App.resume_page(mut a: App, from: u64) {
     if a.inline_open() { a.fold_panel() }
+    let changed = from != a.resume_from || a.glide.until != 0 || a.glide.left != 0.0
     a.resume_from = from
     a.glide = Glide {}
     if from == 0 && a.focus == carousel_arrow("prev") { a.refocus = carousel_arrow("next") }
     if a.focus == carousel_arrow("next") && from + a.wide >= a.going_on().len() { a.refocus = carousel_arrow("prev") }
+    if changed { a.lay_next() }
 }
 
 @derive(Copy, Eq)
@@ -324,7 +330,7 @@ fn settings_button(a: App, mut v: ui.View<Msg>) {
         v.button_box("open", "Settings", .Fill, .Fill, style, .OpenSettings)
         v.col("center", CENTERED) { mut v =>
             let size = HIT - 4.0
-            if a.pictures.get_cloned(a.avatar) is .Some(.Here(id, _)) {
+            if a.pictures.get_cloned(a.avatar) is .Some(.Here(id, _, _)) {
                 draw_picture(a, "avatar", id, size, size, size / 2.0, mut v)
             } else {
                 let face = v.style(ui.Style { bg: .Some(paint(PLATE)), corners: .Circle })

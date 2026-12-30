@@ -1,0 +1,162 @@
+namespace peebee.app
+
+fn direct_how(id: str) -> str {
+    FILE.replace(r#""Id":"f1""#, "\"Id\":\"$id\",\"Size\":6000000000,\"ETag\":\"v-$id\",\"Container\":\"mp4\"")
+}
+
+fn stream_how(id: str) -> str { STREAM.replace("f1", id) }
+
+fn resume_items(count: u64) -> Vec<Item> {
+    let items: Vec<Item> = []
+    for n in 0..count {
+        items.push(Item {
+            id: "f$n", title: "Film $n", kind: "Movie"
+            ticks: ticks(400.0), position: ticks((n + 1).to_f64() * 10.0)
+        })
+    }
+    items
+}
+
+test "APP-4730 iOS prepares the first visible title after a swipe" {
+    let a = at_home()
+    a.host.readies = true
+    a.host.overlays = true
+    a.host.under = true
+    a.stock("resume", resume_items(3), 0)
+    a.stock("next", [], 0)
+    let (first, _, url0, _, body0) = request(mut a)
+    assert url0.contains("/f0/PlaybackInfo") && body0.contains("\"IsPlayback\":false")
+    assert body0.contains("\"EnableTranscoding\":true") && body0.contains("\"StartTimeTicks\":100000000")
+    a.hear(.Reply { id: first, status: 200, body: direct_how("f0") })
+    assert a.take().any({ d => d is .Ready { hls: false, at, tag, .. } && at == 10.0 && tag == "v-f0" })
+    assert a.ready == "f0"
+
+    // Dragging and spring coasting do not churn preparation; returning to f0 reuses Ready.
+    let w = ui.Scene.open<Msg>(256, 390.0, 844.0)
+    for n in 0..3 { frame(mut a, mut w, n, []) }
+    let _ = a.take()
+    let .Some(cards) = w.rect_of(in_rows().child("resume").child("cards")) else { assert false; return }
+    let (x, y) = (cards.x + cards.w / 2.0, cards.y + cards.h / 2.0)
+    assert a.grab_row(w, x, y, false)
+    a.drag_row(-60.0)
+    a.release_row(-400.0, 1_000_000_000, false)
+    assert a.pan.is_some() && a.ready == "f0" && asked_how(a).is_empty() && a.take().is_empty()
+    assert a.grab_row(w, x, y, true)
+    a.drag_row(cards.w)
+    a.release_row(400.0, 1_050_000_000, true)
+    assert a.pan.is_none() && a.resume_from == 0 && a.ready == "f0" && asked_how(a).is_empty() && a.take().is_empty()
+
+    // A tap outside the moving row leaves the new title selected.
+    assert a.grab_row(w, x, y, false)
+    a.drag_row(-60.0)
+    a.release_row(-400.0, 1_100_000_000, false)
+    assert a.pan.is_some() && a.ready == "f0" && asked_how(a).is_empty() && a.take().is_empty()
+    assert !a.grab_row(w, -1.0, -1.0, true) && a.pan.is_none()
+    let settled = a.take()
+    assert settled.any({ d => d is .Unready })
+    let .Some(probe1) = asked_how(a).get_cloned(0) else { assert false; return }
+    assert probe1.path.contains("/f1/PlaybackInfo") && probe1.body.contains("\"StartTimeTicks\":200000000")
+
+    // Another settled page change cancels f1 and ignores its stale completion.
+    press(mut a, .ResumePage(2))
+    let .Some(probe2) = asked_how(a).get_cloned(0) else { assert false; return }
+    assert asked_how(a).len() == 1 && probe2.path.contains("/f2/PlaybackInfo") && probe2.body.contains("\"StartTimeTicks\":300000000")
+    let _ = a.take()
+    a.hear(.Reply { id: probe1.id, status: 200, body: direct_how("f1") })
+    assert a.take().is_empty() && a.ready.is_empty()
+
+    // HLS playlist preparation succeeds and is reused until quality changes or sign-out.
+    a.hear(.Reply { id: probe2.id, status: 200, body: stream_how("f2") })
+    assert a.take().any({ d => d is .Ready { hls: true, at, .. } && at == 30.0 }) && a.ready == "f2"
+    a.lay_next()
+    assert a.take().is_empty() && asked_how(a).is_empty()
+    a.likes.quality = 4_000_000
+    a.lay_next()
+    let changed = a.take()
+    assert changed.any({ d => d is .Unready })
+    let .Some(probe3) = asked_how(a).get_cloned(0) else { assert false; return }
+    assert probe3.path.contains("/f2/PlaybackInfo") && probe3.body.contains("\"MaxStreamingBitrate\":4000000")
+    press(mut a, .SignOut)
+    let out = a.take()
+    assert out.any({ d => d is .Only { urls } && urls.is_empty() }) && a.laying.is_empty() && a.laying_at == 0
+    a.hear(.Reply { id: probe3.id, status: 200, body: stream_how("f2") })
+    assert a.take().is_empty() && a.ready.is_empty()
+}
+
+test "APP-5871 desktop prepares visible titles first when scrolling stops" {
+    let a = at_home()
+    a.host.readies = true
+    a.stock("resume", resume_items(14), 0)
+    a.stock("next", [], 0)
+    let w = ui.Scene.open<Msg>(256, 800.0, 640.0)
+    for n in 0..3 { frame(mut a, mut w, n, []) }
+    assert a.wide == 2
+    let .Some(p0) = asked_how(a).get_cloned(0) else { assert false; return }
+    assert p0.path.contains("/f0/PlaybackInfo") && p0.body.contains("\"EnableTranscoding\":false")
+    let _ = a.take()
+    a.hear(.Reply { id: p0.id, status: 200, body: direct_how("f0") })
+    assert a.take().any({ d => d is .Ready { hls: false, keep: true, at, .. } && at == 10.0 })
+
+    // Continuous horizontal trackpad movement does not start new probes until glide settles.
+    let .Some(cards) = w.rect_of(in_rows().child("resume").child("cards")) else { assert false; return }
+    let (x, y) = (cards.x + 40.0, cards.y + 40.0)
+    let pitch = cards.w / 2.0 + GAP / 2.0
+    w.input_with(mut a, .Wheel { x, y, dx: pitch * 4.0, dy: 0.0, precise: true }, draw, on)
+    frame(mut a, mut w, 3, [])
+    assert a.resume_from == 4 && a.glide.until > 0
+    a.hear(.Laid)
+    assert a.take().any({ d => d is .Unready }) && asked_how(a).is_empty()
+    // Settling the glide starts preparing the visible cards f4 and f5 before the rest of 0..12.
+    w.input_with(mut a, .Tick { now_ns: a.glide.until }, draw, on)
+    let _ = a.follow(mut w)
+    assert asked_how(a).is_empty()
+    w.input_with(mut a, .Tick { now_ns: a.glide.until + 230_000_000 }, draw, on)
+    let _ = a.follow(mut w)
+    assert a.glide.until == 0
+
+    let order: Vec<str> = []
+    let steps: u64 = 0
+    while asked_how(a).get_cloned(0) is .Some(q) && steps < 20 {
+        steps += 1
+        let item = a.laying.clone()
+        order.push(item.clone())
+        let _ = a.take()
+        // f5 needs conversion; desktop skips non-direct items without preparing HLS.
+        if item == "f5" {
+            a.hear(.Reply { id: q.id, status: 200, body: stream_how(item) })
+            assert !a.take().any({ d => d is .Ready { .. } })
+        } else {
+            a.hear(.Reply { id: q.id, status: 200, body: direct_how(item) })
+            assert a.take().any({ d => d is .Ready { hls: false, keep: true, .. } })
+            a.hear(.Laid)
+        }
+    }
+    assert order == ["f4", "f5", "f1", "f2", "f3", "f6", "f7", "f8", "f9", "f10", "f11"]
+    assert a.take().any({ d => d is .Only { .. } })
+
+    // Settled page change past index 12 prepares newly visible titles.
+    press(mut a, .ResumePage(12))
+    let .Some(p12) = asked_how(a).get_cloned(0) else { assert false; return }
+    assert p12.path.contains("/f12/PlaybackInfo")
+}
+
+test "APP-5871 finishing a background start leaves the hovered film ready" {
+    let d = at_home()
+    d.host.readies = true
+    d.stock("resume", resume_items(3), 0)
+    d.stock("next", [], 0)
+    let .Some(q0) = asked_how(d).get_cloned(0) else { assert false; return }
+    let _ = d.take()
+    d.hear(.Reply { id: q0.id, status: 200, body: direct_how("f0") })
+    let _ = d.take()
+    assert d.laying == "f0" && d.ready == "f0"
+    press(mut d, .Hover { id: "f2", from: ticks(30.0) })
+    d.hear(.Awake { id: WAKE_HOVER })
+    let .Some(qh) = asked_how(d).get_cloned(0) else { assert false; return }
+    let _ = d.take()
+    d.hear(.Reply { id: qh.id, status: 200, body: direct_how("f2") })
+    let _ = d.take()
+    assert d.ready == "f2"
+    d.hear(.Laid)
+    assert d.ready == "f2" && d.take().is_empty()
+}

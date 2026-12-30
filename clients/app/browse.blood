@@ -140,15 +140,18 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let upto = if a.browsing() is .Home | .Library { .. } {
         (std.num.max(bottom, 0.0) / tall).to_u64() + 2
     } else { line + (scene.vp().h / tall).to_u64() + 6 }
-    let same = !changed && from == a.from && upto == a.upto && a.large_cover == large_cover(scene.vp().w, scene.vp().h)
+    let first = (std.num.max(at, 0.0) / tall).to_u64()
+    let same = !changed && first == a.first_visible && from == a.from && upto == a.upto && a.large_cover == large_cover(scene.vp().w, scene.vp().h)
     let zone = if a.inline_open() { (scene.scroll_of(a.list()) / 150.0).to_u64() } else { 0 }
-    if same && !a.moved && zone == a.panel.zone { return redraw }
+    if same && !a.moved && a.poster_hover == scene.hovered() && was == a.focus && zone == a.panel.zone { return redraw }
     a.panel.zone = zone
     a.moved = false
     a.large_cover = large_cover(scene.vp().w, scene.vp().h)
     a.from = from
     a.upto = upto
-    a.want_posters(a.across, scene)
+    a.poster_hover = scene.hovered()
+    a.want_posters(a.across, scene, first, upto - 1)
+    a.first_visible = first
     a.need_more()
     !same || redraw
 }
@@ -462,6 +465,7 @@ fn App.step(mut a: App, way: Way) -> bool {
             if way == .Right && at + 1 == a.wide && start + a.wide < count || way == .Left && at == 0 && start > 0 {
                 a.glide = Glide {}
                 a.resume_from = if way == .Right { start + 1 } else { start - 1 }
+                a.lay_next()
                 a.going = a.home_lines().0[line][at]
                 a.going_line = line
                 return true
@@ -594,16 +598,44 @@ pub fn crop(w: u64, h: u64, across: u64, down: u64) -> Crop {
     Crop { w: cw, h: ch, width: std.num.min(cw, across), height: std.num.min(ch, down), limit: std.num.min(limit, side) }
 }
 
-/// `Here` has the host's number and the decoded pixel count, if known.
+/// The host's image, its pixel count and the last viewport that used it.
 @derive(Copy, Eq)
-enum Picture { Coming, Failed, Here(u32, u64) }
+enum Picture { Coming, Failed(u64), Here(u32, u64, u64) }
 
-/// Above either limit, keep only pictures in or near the window.
-const KEPT: u64 = 150
-const MAX_PIXELS: u64 = 8 * 1024 * 1024 // 32 MiB of RGBA
+// Metal and wgpu have 256 image slots. Leave space for previews and uploads in flight.
+const KEPT: u64 = 224
+const MAX_PIXELS: u64 = 64 * 1024 * 1024 // 256 MiB of RGBA
+
+/// Put visible rows before the margin, even when scrolling back up.
+fn App.grid_pictures(a: App, items: [Item], first: u64, end: u64, mut need: Vec<str>, mut nearby: Vec<str>, target: ui.Id) -> str {
+    let across = a.across
+    let grid = a.film_grid()
+    let banner = ""
+    let down = first >= a.first_visible
+    let start = std.num.min(first * across, items.len())
+    let stop = std.num.min(end * across, items.len())
+    for n in start..stop {
+        let item = items[n]
+        need.push(item.poster.clone())
+        if !target.is_none() && grid.index(n / across).child(item.key()).child("card").child("open") == target {
+            banner = if a.grid_details() { item.banner() } else { item.background() }
+        }
+    }
+    for distance in 0..2u64 {
+        for ahead in [down, !down] {
+            if !ahead && first <= distance { continue }
+            let row = if ahead { end + distance } else { first - distance - 1 }
+            for n in row * across..std.num.min((row + 1) * across, items.len()) { nearby.push(items[n].poster.clone()) }
+        }
+    }
+    banner
+}
 
 /// Asks for the posters in or near the window that aren't here yet, and lets others go when there are many.
-fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
+fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>, first: u64, stop: u64) {
+    let nearby: Vec<str> = []
+    let banner = ""
+    let target = if scene.hovered().is_none() { a.focus } else { scene.hovered() }
     let need: Vec<str> = []
     // The full backdrop already has a size.
     let background = ""
@@ -620,36 +652,36 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
                 if a.shelf("found") is .Some(s) { for i in s.items { need.push(i.poster.clone()) } }
             } else {
                 let all = a.going_on()
-                let start = a.resume_start(all.len(), a.wide)
-                let end = a.resume_end(all.len(), a.wide)
-                let ahead = if a.host.ios() { a.wide } else { 0 }
-                for n in start.saturating_sub(ahead)..std.num.min(all.len(), end + ahead) { need.push(all[n].glimpse()) }
-                // Warm the next page in both directions. Keep visited stills when the cache fills.
-                if !a.host.ios() {
-                    let nearby = std.num.max(2, a.wide)
-                    let keep = std.num.max(6, nearby)
-                    for n in start.saturating_sub(keep)..std.num.min(end + keep, all.len()) {
-                        if n >= start && n < end { continue }
-                        let path = all[n].glimpse()
-                        if n + nearby >= start && n < end + nearby || a.pictures.contains("$path${a.wide_size()}") { need.push(path) }
-                    }
+                let row = a.strip(.Continue, a.resume_start(all.len(), a.wide), all.len(), a.wide, scene.vp().w)
+                let start = row.first
+                let end = if a.host.ios() { row.end } else { a.resume_end(all.len(), a.wide) }
+                for n in start..end { need.push(all[n].glimpse()) }
+                let ahead = std.num.max(2, a.wide)
+                let keep = std.num.max(6, ahead)
+                for n in start.saturating_sub(keep)..std.num.min(all.len(), end + keep) {
+                    if n >= start && n < end { continue }
+                    let path = all[n].glimpse()
+                    if a.pictures.contains("$path${a.wide_size()}") { need.push(path) }
+                    else if n + ahead >= start && n < end + ahead { nearby.push(path) }
                 }
                 if a.shelf("latest") is .Some(s) {
                     let recent = a.recent_start(s.items.len(), across)
-                    let ahead = if a.host.ios() { across } else { 0 }
-                    let end = if a.more_latest { s.items.len() } else { std.num.min(recent + across + ahead, s.items.len()) }
-                    for n in recent.saturating_sub(ahead)..end { need.push(s.items[n].poster.clone()) }
+                    let end = if a.more_latest { s.items.len() } else { std.num.min(recent + across, s.items.len()) }
+                    for n in recent..end { need.push(s.items[n].poster.clone()) }
+                    if a.host.ios() && !a.more_latest {
+                        for n in recent.saturating_sub(across)..std.num.min(end + across, s.items.len()) {
+                            if n < recent || n >= end { nearby.push(s.items[n].poster.clone()) }
+                        }
+                    }
                 }
                 if a.shelf("all") is .Some(s) {
-                    let end = std.num.min(a.upto * across, s.items.len())
-                    for n in std.num.min(a.from * across, end)..end { need.push(s.items[n].poster.clone()) }
+                    banner = a.grid_pictures(s.items, first, stop, mut need, mut nearby, target)
                 }
             }
         }
         .Library { id, name: _ } => {
             if a.shelf("library/$id") is .Some(s) {
-                let end = std.num.min(a.upto * across, s.items.len())
-                for n in std.num.min(a.from * across, end)..end { need.push(s.items[n].poster.clone()) }
+                banner = a.grid_pictures(s.items, first, stop, mut need, mut nearby, target)
             }
         }
         .Page { id } => if a.item(id) is .Some(i) {
@@ -664,12 +696,14 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
         }
     }
     need.retain { p => !p.is_empty() }
+    nearby.retain { p => !p.is_empty() }
     let end = a.poster_size(size)
+    for path in mut nearby { path.push(if path.contains(WIDE_MARK) { a.wide_size() } else { end }) }
     for path in mut need { path.push(if path.contains(WIDE_MARK) { a.wide_size() } else { end }) }
     if a.inline_open() && a.screen() is .Page { id } && a.item(id) is .Some(i) {
         let width = scene.vp().w
         if width >= 720.0 {
-            if !i.wide.is_empty() { need.push(i.banner()) }
+            if !i.wide.is_empty() { background = i.banner() }
             else if !i.poster.is_empty() { need.push("${i.poster}${a.poster_size(if a.large_cover { COVER_W } else { CARD_W })}") }
         }
         if a.panel.more && i.credits is .Some(c) {
@@ -679,44 +713,77 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>) {
             for row in a.panel.seasons(s.items, a.panel.room) {
                 if scene.rect_of(a.panel.id().child("season-${row.first}")) is .Some(r) && (r.y + r.h < -200.0 || r.y > scene.vp().h + 200.0) { continue }
                 let ahead = if a.host.ios() { row.across } else { 0 }
-                let first = std.num.max(row.first, row.start.saturating_sub(ahead))
+                let start = std.num.max(row.first, row.start.saturating_sub(ahead))
                 let end = row.end + std.num.min(ahead, row.last - row.start)
-                for n in first..end {
+                for n in start..end {
                     let path = s.items[n].still
                     if !path.is_empty() { need.push("$path${a.wide_size()}") }
                 }
             }
         }
     }
-    if !background.is_empty() { need.push(background) }
+
     if a.browsing() is .Home && a.trusts() && !a.avatar.is_empty() { need.push(a.avatar.clone()) }
-    for path in need {
-        if a.pictures.contains(path) { continue }
+    a.picture_round += 1
+    if !other.is_empty() { let _ = a.touch_picture(other) }
+    if !background.is_empty() { a.request_pictures([background]) }
+    a.request_pictures(need)
+    if a.picture_limit > MAX_PIXELS / 4 {
+        if !banner.is_empty() { a.request_pictures([banner]) }
+        a.request_pictures(nearby, true)
+    }
+    if !(a.screen() is .Player) { a.trim_pictures(false) }
+}
+
+fn App.touch_picture(mut a: App, path: str) -> bool {
+    let round = a.picture_round
+    a.pictures.modify(path) { mut p =>
+        if p is .Here(id, n, _) { p = .Here(id, n, round) }
+        else if p is .Failed(_) { p = .Failed(round) }
+    }
+}
+
+/// Reconsider unsent work on every viewport change. Already sent requests occupy a slot until the host replies.
+fn App.request_pictures(mut a: App, paths: Vec<str>, speculative: bool = false) {
+    let slots: u64 = if a.host.ios() { 6 } else { 4 }
+    let full = speculative && a.picture_pixels >= a.picture_limit
+    for path in paths {
+        if a.touch_picture(path) || full || a.loading_pictures.len() >= slots { continue }
+        let url = "${a.me.server}$path"
+        if !a.loading_pictures.insert(url.clone()) { continue }
         a.pictures.insert(path.clone(), .Coming)
         let behind = path.contains("/Images/Backdrop/") && !path.contains(WIDE_MARK)
         let (width, height) = if path.starts_with("/UserImage?") || path.contains("&cast&") { (675u64, 675u64) }
             else if behind || path.contains(WIDE_MARK) { (1920u64, 1080u64) } else { (450u64, 675u64) }
-        a.todo.push(.Picture { url: "${a.me.server}$path", width, height, behind })
-    }
-    if a.pictures.len() > KEPT || a.picture_pixels > MAX_PIXELS && !(a.screen() is .Player) {
-        // Keep the other size if it is here, without asking for it.
-        if !other.is_empty() { need.push(other) }
-        a.keep_pictures(need)
+        a.todo.push(.Picture { url, width, height, behind })
     }
 }
 
-/// Lets go of every picture that isn't in `need`.
-fn App.keep_pictures(mut a: App, need: Vec<str>) {
-    let gone: Vec<u32> = []
-    let pixels: u64 = 0
-    a.pictures.retain { path, p =>
-        let stays = need.contains(path)
-        if p is .Here(id, n) {
-            if stays { pixels += n } else { gone.push(id) }
-        }
-        stays
+/// Leave room for another scroll without evicting any pictures in use.
+fn App.trim_pictures(mut a: App, pressure: bool) {
+    let kept = if a.host.web() { 512u64 } else { KEPT }
+    if !pressure && a.pictures.len() <= kept && a.picture_pixels <= a.picture_limit { return }
+    let old: Vec<(u64, str)> = []
+    let round = a.picture_round
+    a.pictures.for_each { path, p =>
+        if p is .Here(_, _, used) && used != round { old.push((used, path.clone())) }
     }
-    a.picture_pixels = pixels
+    a.pictures.retain { _, p => !(p is .Failed(used) && used != round) }
+    old.sort_by { x, y => x.0.cmp(y.0) }
+    for (_, path) in old {
+        if !pressure && a.pictures.len() <= kept * 7 / 8 && a.picture_pixels <= a.picture_limit * 7 / 8 { break }
+        if a.pictures.remove(path) is .Some(.Here(id, n, _)) {
+            a.picture_pixels -= n
+            a.todo.push(.Drop { id })
+        }
+    }
+}
+
+fn App.clear_pictures(mut a: App) {
+    let gone: Vec<u32> = []
+    a.pictures.for_each { _, p => if p is .Here(id, _, _) { gone.push(id) } }
+    a.pictures.clear()
+    a.picture_pixels = 0
     for id in gone { a.todo.push(.Drop { id }) }
 }
 
@@ -725,7 +792,8 @@ fn App.keep_pictures(mut a: App, need: Vec<str>) {
 pub fn App.sharpen(mut a: App, dots: f64) {
     if dots == a.host.sharpness || !(dots > 0.0) { return }
     a.host.sharpness = dots
-    a.keep_pictures([])
+    a.moved = true
+    a.clear_pictures()
 }
 
 /// The end of a poster's address. More dots than the screen has only cost time and memory.
@@ -737,9 +805,10 @@ fn App.poster_size(a: App, width: f32) -> str {
 /// A picture came in, or there is none.
 fn App.framed(mut a: App, url: str, id: u32, pixels: u64) {
     if a.got_sheet(url, id) { return }
+    let _ = a.loading_pictures.remove(url)
     let path = if url.starts_with(a.me.server) { url[a.me.server.len()..url.len()].clone() } else { "" }
     if a.pictures.get_cloned(path) == .Some(.Coming) {
-        a.pictures.insert(path, if id > 0 { .Here(id, pixels) } else { .Failed })
+        a.pictures.insert(path, if id > 0 { .Here(id, pixels, a.picture_round) } else { .Failed(a.picture_round) })
         if id > 0 { a.picture_pixels += pixels }
     } else if id > 0 { a.todo.push(.Drop { id }) }
 }
@@ -751,11 +820,11 @@ fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
     let size = if !detail { a.card_w } else if w > CARD_W { COVER_W } else { CARD_W }
     let picture = a.pictures.get_cloned("$path${if path.contains(WIDE_MARK) { a.wide_size() } else { a.poster_size(size) }}")
     // Keep showing the poster while the other size arrives, including after a resize.
-    if !(picture is .Some(.Here(_, _))) && !path.contains(WIDE_MARK) {
+    if !(picture is .Some(.Here(_, _, _))) && !path.contains(WIDE_MARK) {
         let other = if detail && a.card_w != size { a.card_w } else if size == COVER_W { CARD_W } else { COVER_W }
         picture = a.pictures.get_cloned("$path${a.poster_size(other)}")
     }
-    let .Some(.Here(id, _)) = picture else { return false }
+    let .Some(.Here(id, _, _)) = picture else { return false }
     draw_picture(a, "poster", id, w, h, ROUND - 2.0, mut v)
     true
 }

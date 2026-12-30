@@ -166,6 +166,7 @@ pub enum Event {
     Closing
     /// The app returned from the background and may have missed progress on another device.
     Foreground
+    MemoryPressure
     /// Go back to the common screen, then follow the rest of the browser's history entry.
     Follow { trail: Vec<str>, back: u64 = 0 }
     /// Someone used a media key, the lock screen or a headset.
@@ -587,7 +588,10 @@ pub struct App {
     avatar: str = ""
     /// Each poster that was asked for, by its path including the size.
     pictures: Map<str, Picture> = Map.new()
-    picture_pixels: u64 = 0
+    picture_pixels: u64 = 0, picture_round: u64 = 0
+    picture_limit: u64 = MAX_PIXELS
+    loading_pictures: Set<str> = Set.new()
+    first_visible: u64 = 0, poster_hover: ui.Id = ui.Id.none()
     /// Whether something happened since [[App.follow]] last looked at which posters are needed.
     moved: bool = true
     waiting: Vec<Waiting> = []
@@ -726,6 +730,10 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.player.awake = a.player.at + STAY
         }
         .FullScreen { on } => a.full = on
+        .MemoryPressure => {
+            a.picture_limit = std.num.max(MAX_PIXELS / 4, a.picture_limit / 2)
+            a.trim_pictures(true)
+        }
         .Foreground => a.foreground()
         .Closing => {
             a.pan = .None
@@ -998,7 +1006,8 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.changes = []
     a.lost = .None
     a.returning = .None
-    a.keep_pictures([])
+    a.clear_pictures()
+    a.loading_pictures.clear()
     a.search.set("")
     a.searching_aim = false
     a.more_latest = false
