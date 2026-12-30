@@ -194,6 +194,7 @@ pub struct Player {
     change: Option<StreamChange> = .None
     pub choosing: Choosing = .Nothing
     focus_choice: bool = false
+    menu_from: ui.Id = ui.Id.none()
     menu_view: ui.Rect = ui.Rect.zero()
     quality_rows: Vec<Vec<ui.Id>> = []
     /// How many bits a second the film's file takes.
@@ -663,6 +664,8 @@ fn App.play_again(mut a: App) {
     // It gets a new session from the server, so the old one ends.
     if a.player.told { a.ask(.Ignored, "POST", "/Sessions/Playing/Stopped", a.player.report()) }
     a.player.told = false
+    // The desktop renderer released this script when playback failed.
+    if a.player.script.is_some() { a.player.clear_cues() }
     a.player.failed = false
     a.player.missing = false
     a.player.looked = false

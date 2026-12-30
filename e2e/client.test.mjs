@@ -2406,7 +2406,16 @@ scenario('APP-1229 faster and slower', async () => {
   await app.key('right'); await moves(); await is('2×')
   if (CLIENT === 'web') assert.deepEqual(await app.page.evaluate(() => { const v = document.querySelector('video'); return [v.playbackRate, v.preservesPitch] }), [2, true])
   // Choose the slowest, also while it is paused.
-  await app.click('Pause', 'button'); await app.click('Speed', 'button'); await app.click('0.5×', 'button'); await is('0.5×'); await app.click('Play', 'button'); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
+  await app.click('Pause', 'button'); await app.see('Play', { role: 'button' })
+  await app.click('Speed', 'button'); await app.see('2×', { role: 'button' }); await app.key('left')
+  await until('the first arrow moves from the current speed while paused', async () => (await focused())?.name === '1.75×', 3000)
+  await app.click('0.5×', 'button'); await is('0.5×')
+  await tabTo('Speed')
+  for (const key of ['escape', 'enter']) {
+    await app.key('enter'); await until('the chosen speed', async () => (await focused())?.name === '0.5×', 3000)
+    await app.key(key); await until('focus back on Speed', async () => (await focused())?.name === 'Speed', 3000)
+  }
+  await app.click('Play', 'button'); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
   await app.key('>'); await is('0.75×'); app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Deep Trench'); await is('0.75×'); near(await pace(), 0.75, 0.3, 'the next film is')
 })
 scenario('APP-12200 APP-12201 nothing disturbs a film', async () => {
