@@ -598,7 +598,8 @@ pub struct App {
     /// Display scale at dispatch, keyed by the full URL returned by the host.
     loading_pictures: Map<str, f64> = Map.new()
     picture_generation: u64 = 0
-    first_visible: u64 = 0, poster_hover: ui.Id = ui.Id.none()
+    first_visible: u64 = 0, scrolling_up: bool = false
+    poster_hover: ui.Id = ui.Id.none(), poster_banner: str = "", banner_ready: bool = false
     /// Whether something happened since [[App.follow]] last looked at which posters are needed.
     moved: bool = true
     waiting: Vec<Waiting> = []
@@ -701,6 +702,7 @@ pub fn App.hear(mut a: App, move e: Event) {
     let controls = a.system_player() && a.player.system_controls
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
+        .Awake { id: WAKE_BANNER } => a.banner_ready = true
         .Awake { id } if id >= WAKE_PREPARE => {
             let request = id - WAKE_PREPARE
             if a.joinable == request { a.joinable = 0 }
@@ -1022,6 +1024,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.clear_pictures()
     a.loading_pictures.clear()
     a.picture_generation += 1
+    a.poster_banner = ""
     a.search.set("")
     a.searching_aim = false
     a.more_latest = false

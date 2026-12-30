@@ -67,6 +67,7 @@ pub fn App.grab_row(mut a: App, scene: ui.Scene<Msg>, x: f32, y: f32, down: bool
     }
     if a.player.on_card { a.stop_playing() }
     a.pan = .Some(p)
+    a.moved = true
     true
 }
 

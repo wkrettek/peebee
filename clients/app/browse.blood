@@ -153,7 +153,6 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     a.upto = upto
     a.poster_hover = scene.hovered()
     a.want_posters(a.across, scene, first, upto - 1)
-    a.first_visible = first
     a.need_more()
     !same || redraw
 }
@@ -273,6 +272,7 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         if it.x > row.x { a.resume_from += 1 }
         a.glide = Glide {}
         a.moved = true
+        a.lay_next()
     }
     // The header and mini-player are outside the scrolling list.
     let mini = a.player.song && !(a.screen() is .Player)
@@ -613,7 +613,6 @@ fn App.grid_pictures(a: App, items: [Item], first: u64, end: u64, mut need: Vec<
     let across = a.across
     let grid = a.film_grid()
     let banner = ""
-    let down = first >= a.first_visible
     let start = std.num.min(first * across, items.len())
     let stop = std.num.min(end * across, items.len())
     for n in start..stop {
@@ -624,7 +623,7 @@ fn App.grid_pictures(a: App, items: [Item], first: u64, end: u64, mut need: Vec<
         }
     }
     for distance in 0..2u64 {
-        for ahead in [down, !down] {
+        for ahead in [!a.scrolling_up, a.scrolling_up] {
             if !ahead && first <= distance { continue }
             let row = if ahead { end + distance } else { first - distance - 1 }
             for n in row * across..std.num.min((row + 1) * across, items.len()) { nearby.push(items[n].poster.clone()) }
@@ -647,6 +646,8 @@ fn App.grid_posters(a: App, key: str, rows: Rows, mut need: Vec<str>) {
 
 /// Asks for the posters in or near the window that aren't here yet, and lets others go when there are many.
 fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>, first: u64, stop: u64) {
+    if first != a.first_visible { a.scrolling_up = first < a.first_visible }
+    a.first_visible = first
     let nearby: Vec<str> = []
     let banner = ""
     let target = if scene.hovered().is_none() { a.focus } else { scene.hovered() }
@@ -680,12 +681,11 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>, first: u64, s
                 }
                 if a.more_latest { a.grid_posters("latest", a.card_rows.recent, mut need) }
                 else if a.shelf("latest") is .Some(s) {
-                    let recent = a.recent_start(s.items.len(), across)
-                    let end = std.num.min(recent + across, s.items.len())
-                    for n in recent..end { need.push(s.items[n].poster.clone()) }
+                    let row = a.strip(.Recent, a.recent_start(s.items.len(), across), s.items.len(), across, scene.vp().w)
+                    for n in row.first..row.end { need.push(s.items[n].poster.clone()) }
                     if a.host.ios() {
-                        for n in recent.saturating_sub(across)..std.num.min(end + across, s.items.len()) {
-                            if n < recent || n >= end { nearby.push(s.items[n].poster.clone()) }
+                        for n in row.first.saturating_sub(across)..std.num.min(row.end + across, s.items.len()) {
+                            if n < row.first || n >= row.end { nearby.push(s.items[n].poster.clone()) }
                         }
                     }
                 }
@@ -743,15 +743,25 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>, first: u64, s
     if a.browsing() is .Home && a.trusts() && !a.avatar.is_empty() { need.push(a.avatar.clone()) }
     let art: Vec<str> = []
     if a.host.ios() { a.warm_cards(scene, mut art) }
+    if banner != a.poster_banner {
+        a.poster_banner = banner.clone()
+        a.banner_ready = false
+        if !banner.is_empty() { a.todo.push(.Wake { id: WAKE_BANNER, after: HOVERS_MS }) }
+    }
+    if !a.host.web() { nearby.truncate(KEPT.saturating_sub(need.len())) }
     // Keep two ages per viewport so a warning can release prefetches first.
     a.picture_round += 2
     if !other.is_empty() { let _ = a.touch_picture(other) }
     if !background.is_empty() { a.request_pictures([background]) }
     a.request_pictures(need)
     if a.picture_limit > MAX_PIXELS / 4 {
-        if !banner.is_empty() { a.request_pictures([banner]) }
-        if a.picture_limit == MAX_PIXELS { a.request_pictures(art, .Detail) }
-        a.request_pictures(nearby, .Nearby)
+        if a.banner_ready && !banner.is_empty() { a.request_pictures([banner], .Detail) }
+        // Give the first card a turn without putting the whole detail page ahead of the next row.
+        let next = std.num.min(across, nearby.len())
+        if a.picture_limit == MAX_PIXELS && !art.is_empty() { a.request_pictures(art[0..1], .Detail) }
+        a.request_pictures(nearby[0..next], .Nearby)
+        if a.picture_limit == MAX_PIXELS && art.len() > 1 { a.request_pictures(art[1..art.len()], .Detail) }
+        a.request_pictures(nearby[next..nearby.len()], .Nearby)
     }
     if !(a.screen() is .Player) || a.player.song { a.trim_pictures(false) }
 }
@@ -768,7 +778,7 @@ fn App.touch_picture(mut a: App, path: str, expendable: bool = false) -> bool {
 enum PictureUse { Visible, Nearby, Detail }
 
 /// Reconsider unsent work on every viewport change. Already sent requests occupy a slot until the host replies.
-fn App.request_pictures(mut a: App, paths: Vec<str>, kind: PictureUse = .Visible) {
+fn App.request_pictures(mut a: App, paths: [str], kind: PictureUse = .Visible) {
     let slots: u64 = if a.host.ios() { 6 } else { 4 }
     // The first warning releases detail artwork, the next one also releases nearby rows.
     let release = kind is .Detail || kind is .Nearby && a.picture_limit < MAX_PIXELS

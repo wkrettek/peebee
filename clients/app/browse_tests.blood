@@ -855,6 +855,27 @@ test "a jump replaces queued posters and a failed download frees a slot" {
     assert after.len() == 2 && after[0] is .Drop { id: 42 } && after[1] is .Picture { .. }
 }
 
+test "APP-17 prefetch leaves room for visible posters on a 4K display" {
+    let a = with_posters(400)
+    let w = ui.Scene.open<Msg>(64, 3840.0, 2160.0)
+    a.sharpen(1.0)
+    a.across = poster_grid(w.vp().w).columns
+    let id = 0u32
+    for _ in 0..80 {
+        a.want_posters(a.across, w, 4, 12)
+        let work = a.take()
+        if work.is_empty() { break }
+        for d in work {
+            if d is .Picture { url, .. } {
+                id += 1
+                assert id <= KEPT
+                a.hear(.Picture { url: url.clone(), id, pixels: 150 * 225 })
+            }
+        }
+    }
+    assert a.pictures.len() >= 8 * a.across
+}
+
 test "memory warnings keep visible posters and release old images" {
     let a = with_posters(200)
     let urls = followed(mut a).0
