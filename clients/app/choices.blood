@@ -47,8 +47,12 @@ fn Part.count(p: Part) -> u64 { p.genres.len() + (if p.seen == .All { 0 } else {
 /// `Films/Marvel/Iron (2008)`, and not the films.
 fn App.library_path(a: App, library: str) -> str {
     let (by, down) = a.order(library)
-    let lists = a.views.any({ v => v.id == library && (v.kind == "playlists" || v.kind == "boxsets") })
-    let of = if library == EVERYTHING { "&recursive=true&includeItemTypes=Movie,Series" } else { "&parentId=$library${if lists { "" } else { "&recursive=true&includeItemTypes=Movie,Series,Video,MusicVideo" }}" }
+    let of = if library == EVERYTHING { "&recursive=true&includeItemTypes=Movie,Series" }
+        else if !a.sorts(library) { "&parentId=$library" }
+        else {
+            let kinds = if a.music && a.views.any({ v => v.id == library && v.kind == "music" }) { "MusicAlbum" } else { "Movie,Series,Video,MusicVideo" }
+            "&parentId=$library&recursive=true&includeItemTypes=$kinds"
+        }
     let out = "/Items?userId=${a.me.user}$of&sortBy=${by.asked()}"
     // Those that are equal are by name, from A on.
     if by != .Name && by != .Random { out.push(",SortName") }

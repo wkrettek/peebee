@@ -114,6 +114,7 @@ fn App.got_folder(mut a: App, path: str, v: std.json.Value) { a.show_folders(pat
 fn App.show_folders(mut a: App, path: str, move folders: Vec<Folder>) {
     a.adding.path = path.clone()
     a.adding.folders = move folders
+    if a.screen() is .AddLibrary { a.scroll_to = .Some(0.0) }
     if a.adding.sift.value == a.adding.used { a.adding.sift.set("") }
     a.adding.used = ""
     a.adding.closed = ""
