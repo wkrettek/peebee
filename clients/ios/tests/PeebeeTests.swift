@@ -182,7 +182,8 @@ final class PeebeeTests: XCTestCase {
 
         tap("Play")
         // APP-20: Close returns to the film page.
-        let system = app.otherElements["PeebeeSystemPlayer"].firstMatch
+        let players = app.otherElements.matching(identifier: "PeebeeSystemPlayer")
+        let system = players.firstMatch
         XCTAssertTrue(system.waitForExistence(timeout: 30))
         picture("5 system player")
         let close = app.buttons.matching(NSPredicate(format: "label IN {'Close', 'Done'}")).firstMatch
@@ -247,9 +248,12 @@ final class PeebeeTests: XCTestCase {
         resume.tap()
         see("Pause", 30)
         tap("iOS player")
-        // A separate wait for the player can outlast its controls.
-        let pause = system.descendants(matching: .any).matching(NSPredicate(format: "label == 'Pause'")).firstMatch
-        XCTAssertTrue(pause.waitForExistence(timeout: 30), "Pause is missing from the iOS player.\n\(app.debugDescription)")
+        let playing = players.containing(NSPredicate(format: "label == 'Pause'")).firstMatch
+        if !playing.exists {
+            // Capture the controls before they fade.
+            let controls = app.debugDescription
+            XCTAssertTrue(playing.waitForExistence(timeout: 30), "Pause is missing from the iOS player.\n\(controls)")
+        }
         sleep(4)
         let shot = XCUIScreen.main.screenshot()
         picture("5 playing", shot)
