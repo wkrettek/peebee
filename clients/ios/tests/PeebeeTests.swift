@@ -258,9 +258,9 @@ final class PeebeeTests: XCTestCase {
         let resume = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Resume from'")).firstMatch
         XCTAssertTrue(resume.waitForExistence(timeout: 10))
         resume.tap()
-        see("Pause", 30)
-        tap("iOS player")
-        // A separate wait for the player can outlast its controls.
+        // Pause and the player switch appear together. Two 1 s polls can miss the 3 s window.
+        if !thing("Pause").exists { see("Pause", 30) }
+        thing("iOS player").tap()
         let pause = system.descendants(matching: .any).matching(NSPredicate(format: "label == 'Pause'")).firstMatch
         XCTAssertTrue(pause.waitForExistence(timeout: 30), "Pause is missing from the iOS player.\n\(app.debugDescription)")
         sleep(4)
