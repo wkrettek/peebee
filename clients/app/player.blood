@@ -1825,7 +1825,8 @@ fn caption_layout(a: App, top: f32, space: f32, mut v: ui.View<Msg>) -> CaptionL
     size = std.num.min(size, std.num.max(1.0, (available / rows.len().to_f32() - 8.0).floor() / 1.25))
     let free = std.num.max(0.0, space - rows.len().to_f32() * ((size * 1.25).ceil() + 8.0))
     if p.video_aspect > 0.0 && v.height() > v.width() && upper == 0 {
-        let below = (v.height() + v.width() / p.video_aspect) * 0.5 + 8.0 - top
+        let gap = if a.host.ios() && !p.overlay.ready { 16.0f32 } else { 8.0 }
+        let below = (v.height() + v.width() / p.video_aspect) * 0.5 + gap - top
         free = std.num.max(0.0, std.num.min(below, free))
     }
     CaptionLayout { rows: move rows, upper, size, free }

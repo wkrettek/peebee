@@ -22,7 +22,7 @@ final class SubtitleTests: XCTestCase {
                 XCTAssertTrue(safe.contains(frame))
                 XCTAssertEqual(frame.midX, safe.midX)
                 if safe == portrait && height < 800 {
-                    XCTAssertEqual(frame.minY, video.maxY + 8)
+                    XCTAssertEqual(frame.minY, video.maxY + 16)
                 } else {
                     XCTAssertEqual(frame.maxY, safe.maxY - 96)
                 }

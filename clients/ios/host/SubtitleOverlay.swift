@@ -5,7 +5,7 @@ func subtitleFrame(safe: CGRect, video: CGRect, size: CGSize) -> CGRect {
     let bottom = safe.maxY - 96
     var y = bottom - size.height
     if safe.height > safe.width && !video.isEmpty {
-        y = min(y, video.maxY + 8)
+        y = min(y, video.maxY + 16)
     }
     return CGRect(x: safe.midX - size.width / 2, y: max(safe.minY, y), width: size.width, height: size.height)
 }
