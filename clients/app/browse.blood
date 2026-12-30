@@ -269,8 +269,9 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         a.glide = Glide {}
         a.moved = true
     }
-    // Above the list, so not in it.
-    if it.y + it.h <= area.y { return false }
+    // The header and mini-player are outside the scrolling list.
+    let mini = a.player.song && !(a.screen() is .Player)
+    if it.y + it.h <= area.y || mini && it.y >= area.y + area.h { return false }
     let y = it.y - area.y + scene.scroll_of(list)
     a.focus_y = y
     if a.scroll_to.is_some() { return false }

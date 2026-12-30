@@ -504,8 +504,8 @@ pub struct App {
     pub views: Vec<View> = []
     /// The playlists and collections that were opened: see `lists.blood`.
     lists: Map<str, ListKind> = Map.new()
-    /// The one that is about to be played whole, or empty, and what comes after the film that is playing.
-    whole: str = "", queue: Vec<Item> = []
+    /// The list being loaded, the complete play order and the current index.
+    whole: str = "", queue: Vec<Item> = [], queue_at: u64 = 0
     /// The lists that a film can go into, which film that is, and the name for a new one.
     choice: Vec<Among> = [], sorting: str = "", pub list_name: ui.TextField = ui.TextField {}, only_mine: bool = false
     /// The list that may be deleted next, if the person says so.
@@ -785,6 +785,7 @@ fn App.follow_trail(mut a: App, trail: Vec<str>) {
             "lists" => a.open_lists(id)
             "person" => if a.me.admin { a.go(.Person { id }) } else { return }
             "play" => {
+                if a.player.song && a.player.item == id { a.show_player(); continue }
                 let from = if a.item(id) is .Some(i) { i.position } else { 0 }
                 a.play(id, in_seconds(from))
             }
@@ -1641,12 +1642,11 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, in_seconds(from)) }
+        .NextSong if a.player.song && !a.queue.is_empty() => a.play_queued(a.queue_at + 1)
         .NextSong => if a.player.song { a.play_next() }
+        .PreviousSong if a.player.song && !a.queue.is_empty() && a.queue_at > 0 => a.play_queued(a.queue_at - 1)
         .PreviousSong => if a.player.song && a.item(a.player.previous) is .Some(i) { a.play_on(i) }
-        .ReopenSong => if a.player.song && !(a.screen() is .Player) {
-            a.leave_place()
-            a.screens.push(.Player)
-        }
+        .ReopenSong => if a.player.song { a.show_player() }
         .StopMusic => if a.player.song { a.stop_playing() }
         .NextEpisode => if !a.player.song { a.play_next() }
         .NextAction { play } => a.choose_next(play)

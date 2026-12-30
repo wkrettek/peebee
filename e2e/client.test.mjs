@@ -1169,6 +1169,7 @@ scenario('APP-18 Back and Escape return to the previous screen', async () => {
 })
 
 scenario('APP-790 APP-791 play an album, skip a song and start on a song', async () => {
+  let playlist
   const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
   assert.equal((await api.post('/Library/VirtualFolders?name=Records&collectionType=music&refreshLibrary=false', {
     LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
@@ -1208,10 +1209,41 @@ scenario('APP-790 APP-791 play an album, skip a song and start on a song', async
     await app.click('Back', 'button'); await app.click('Wind Map', 'button')
     await app.click('East Wind', 'button')
     await app.see('East Wind', { role: 'heading' }); await moves()
-    await app.click('Back', 'button'); await app.see('Play album', { role: 'button' }); await app.click('Stop music', 'button')
+    if (CLIENT === 'web') {
+      await app.click('Pause', 'button'); await app.see('Play', { role: 'button' })
+      const at = await app.position()
+      await app.page.goBack(); await app.see('Stop music', { role: 'button' })
+      await app.page.goForward(); await app.see('Position', { role: 'slider' })
+      assert.ok(await app.find('Play', 'button')); assert.equal(await app.position(), at)
+    }
+    await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
+    if (CLIENT === 'web') {
+      await app.click('Home', 'button'); await app.resize(800, 520)
+      const top = (await app.see('Recently added', { role: 'heading' })).y
+      await app.click('Play', 'button'); await app.click('Pause', 'button'); await app.key('tab')
+      await until('Stop music focused', async () => (await focused())?.name === 'Stop music', 3000)
+      assert.equal((await app.see('Recently added', { role: 'heading' })).y, top)
+    }
+    await app.click('Stop music', 'button')
     // A song ignores the saved film quality. Jellyfin needs an explicit limit to play above 8 Mbit/s.
-    if (CLIENT === 'web') assert.deepEqual(audioPlans.map(p => p.MaxStreamingBitrate), Array(5).fill(TARGET === 'jellyfin' ? 1_000_000_000 : undefined))
-  } finally { await api.del('/Library/VirtualFolders?name=Records') }
+    if (CLIENT === 'web') {
+      assert.deepEqual(audioPlans.map(p => p.MaxStreamingBitrate), Array(5).fill(TARGET === 'jellyfin' ? 1_000_000_000 : undefined))
+      // The local server lists only videos. Supply a music playlist with a song from another album.
+      const tracks = await songs(), albums = (await api.items('recursive=true&includeItemTypes=MusicAlbum')).Items
+      const Items = [tracks.find(t => t.Name === 'East Wind'), albums.find(i => i.Name === 'Low Water')]
+      playlist = (await api.post('/Playlists', { Name: 'Across albums', Ids: Items.map(i => i.Id), UserId: api.userId })).json.Id
+      await app.page.route('**/Playlists/' + playlist + '/Items?*', r => r.fulfill({ json: { Items, TotalRecordCount: Items.length } }))
+      await app.resize(1280, 720); await app.page.reload(); await library('Playlists')
+      await app.click('Across albums', 'button'); await app.click('Play all', 'button')
+      await app.see('East Wind', { role: 'heading' }); await app.click('Next song', 'button')
+      await app.see('Sand Flats', { role: 'heading' }); await app.click('Previous song', 'button')
+      await app.see('East Wind', { role: 'heading' }); await moves(); await app.key('9')
+      await app.see('Sand Flats', { role: 'heading', ms: 15000 })
+      await app.click('Next song', 'button'); await app.see('The Ferry', { role: 'heading' })
+      assert.equal(await app.find('Next song', 'button'), undefined)
+      await moves(); await app.key('9'); await app.see('Play all', { role: 'button', ms: 15000 })
+    }
+  } finally { if (playlist) await api.del('/Items/' + playlist); await api.del('/Library/VirtualFolders?name=Records') }
 })
 
 // --- playing ----------------------------------------------------------------------------------
