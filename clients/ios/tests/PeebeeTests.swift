@@ -249,11 +249,16 @@ final class PeebeeTests: XCTestCase {
         see("Pause", 30)
         tap("iOS player")
         let playing = players.containing(NSPredicate(format: "label == 'Pause'")).firstMatch
-        if !playing.exists {
-            // Capture the controls before they fade.
-            let controls = app.debugDescription
-            XCTAssertTrue(playing.waitForExistence(timeout: 30), "Pause is missing from the iOS player.\n\(controls)")
+        var controls: String?
+        let hasPause = NSPredicate { _, _ in
+            if playing.exists { return true }
+            // Capture the controls before they fade, once the player has opened.
+            if controls == nil && system.exists && close.exists { controls = self.app.debugDescription }
+            return false
         }
+        let ready = XCTNSPredicateExpectation(predicate: hasPause, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed,
+            "Pause is missing from the iOS player.\n\(controls ?? app.debugDescription)")
         sleep(4)
         let shot = XCUIScreen.main.screenshot()
         picture("5 playing", shot)
