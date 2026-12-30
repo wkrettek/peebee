@@ -482,8 +482,9 @@ fn App.go_far(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     a.to_end = part == 1.0 && a.sorted() is .Some(id) && a.more_coming(id)
     let list = a.list()
     // Desktop can ask before the new list has a measured range.
-    if part == 0.0 { return scene.eph.scroll_by(list, 0.0, 0.0, scene.now_ns) }
-    let .Some(range) = scene.scroll_range_for(list.bits) else { return false }
+    let .Some(range) = scene.scroll_range_for(list.bits) else {
+        return part == 0.0 && scene.eph.scroll_by(list, 0.0, 0.0, scene.now_ns)
+    }
     let at = scene.scroll_of(list)
     scroll(mut scene, list, part * range.most - at)
 }
