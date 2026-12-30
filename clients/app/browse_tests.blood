@@ -777,3 +777,16 @@ test "memory warnings keep visible posters and release old images" {
     assert a.picture_limit == MAX_PIXELS / 2 && a.picture_pixels == 135000
     assert !a.take().any({ d => d is .Drop { id: 8 } })
 }
+
+test "a long music queue leaves room for the next cover" {
+    let a = at_home()
+    a.screens.push(.Player)
+    a.player.song = true
+    for n in 1..=300u64 {
+        a.player.cover = "/art/$n"
+        a.moved = true
+        let (jobs, dropped) = followed(mut a)
+        assert jobs.len() == 1 && a.pictures.len() <= KEPT && !dropped.contains(n.to_u32())
+        a.hear(.Picture { url: jobs[0].clone(), id: n.to_u32(), pixels: 10000 })
+    }
+}

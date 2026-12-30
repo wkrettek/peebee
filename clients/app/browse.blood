@@ -732,7 +732,7 @@ fn App.want_posters(mut a: App, across: u64, scene: ui.Scene<Msg>, first: u64, s
         if !banner.is_empty() { a.request_pictures([banner]) }
         a.request_pictures(nearby, true)
     }
-    if !(a.screen() is .Player) { a.trim_pictures(false) }
+    if !(a.screen() is .Player) || a.player.song { a.trim_pictures(false) }
 }
 
 fn App.touch_picture(mut a: App, path: str) -> bool {
