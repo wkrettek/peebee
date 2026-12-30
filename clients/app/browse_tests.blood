@@ -687,7 +687,7 @@ test "the episode picture plays and its title opens the details" {
             let w = ui.Scene.open<Msg>(256, width, 960.0)
             frame(mut a, mut w, 0, [])
             let row = a.lines()[0]
-            let picture = page_list().child("parts").child("e1").child("still").child("picture")
+            let picture = page_list("s1").child("parts").child("e1").child("still").child("picture")
             let sign = picture.child("over").child("sign")
             assert w.rect_of(sign) is .None
             let area = w.rect_of(row[0]) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }

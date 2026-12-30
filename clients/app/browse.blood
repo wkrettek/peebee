@@ -123,7 +123,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let redraw = coasting || aimed || scrolled || bar_changed || a.in_list != listed || a.adrift != drifted || a.focus != was
     let (at, tall): (f32, f32) = match a.browsing() {
         .Library { id, name: _ } => (scene.scroll_of(screen_key(a.library_root(id)).child(id)), grid.step)
-        .Page { .. } => (scene.scroll_of(page_list()) - ABOVE, EPISODE_H)
+        .Page { .. } => (scene.scroll_of(a.list()) - ABOVE, EPISODE_H)
         .Home => (scene.scroll_of(a.list()) - (films_top(scene) ?? 0.0), grid.step)
         _ => (0.0, grid.step)
     }
@@ -176,7 +176,7 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         id = previous
         // Play can replace Resume, and on a narrow screen the second Play moves up a row.
         if a.screen() is .Page { .. } && scene.rect_of(id) is .None {
-            let film = if a.inline_open() { a.panel.id().child("film").child("text") } else { page_list().child("film") }
+            let film = if a.inline_open() { a.panel.id().child("film").child("text") } else { a.list().child("film") }
             let actions = film.child("about").child("actions")
             let watch = actions.child("watch")
             if id == watch.child("resume").child("open") || id == actions.child("play").child("open") {
@@ -228,7 +228,7 @@ fn App.list(a: App) -> ui.Id {
     match a.browsing() {
         .Home => screen_key("home").child("rows")
         .Library { id, name: _ } => screen_key(a.library_root(id)).child(id)
-        .Page { .. } => page_list()
+        .Page { id } => page_list(id)
         .AddLibrary => screen_key("add-library").child("body").child("picker").child("folders")
         .Settings => screen_key("settings").child(a.settings_list())
         .People => screen_key("people").child("list")
@@ -391,7 +391,7 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
         .Library { id, name: _ } => a.lines_of("library/$id", screen_key(a.library_root(id)).child(id).child("films"), std.u64.MAX, mut out)
         .Page { id } => for key in ["show/$id", "tracks/$id"] {
             if a.shelf(key) is .Some(s) {
-                let list = page_list().child(if key.starts_with("show/") { "parts" } else { "songs" })
+                let list = page_list(id).child(if key.starts_with("show/") { "parts" } else { "songs" })
                 for e in s.items {
                     let row = list.child(e.id)
                     let name = row.child("name").child("open")
@@ -504,7 +504,10 @@ fn App.go_far(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     // Whoever goes to the end means the last film, which may still have to be asked for.
     a.to_end = part == 1.0 && a.sorted() is .Some(id) && a.more_coming(id)
     let list = a.list()
-    let .Some(range) = scene.scroll_range_for(list.bits) else { return false }
+    // Desktop can ask before the new list has a measured range.
+    let .Some(range) = scene.scroll_range_for(list.bits) else {
+        return part == 0.0 && scene.eph.scroll_by(list, 0.0, 0.0, scene.now_ns)
+    }
     let at = scene.scroll_of(list)
     scroll(mut scene, list, part * range.most - at)
 }

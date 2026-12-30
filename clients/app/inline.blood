@@ -5,7 +5,7 @@ const REVEAL_STEPS: u64 = 14
 
 struct Panel {
     grid: ui.Id = ui.Id.none(), index: u64 = 0, zone: u64 = 0, depth: u64 = 0
-    stale: bool = false, room: f32 = 0.0
+    stale: bool = false, onward: bool = false, room: f32 = 0.0
     more: bool = false, starts: Map<u64, u64> = Map.new()
     steps: u64 = 0, last: Option<f32> = .None
 }
@@ -34,10 +34,10 @@ fn App.fold_panel(mut a: App) {
         let _ = a.screens.pop() ?? break
         let _ = a.behind.try_pop()
     }
-    let stale = a.panel.stale
+    let (stale, onward) = (a.panel.stale, a.panel.onward)
     a.panel = Panel {}
     a.placed()
-    if stale { a.enter() }
+    if stale { a.enter() } else if onward { a.ask_onward() }
     a.note = ""
     a.failed = []
     a.lost = .None
