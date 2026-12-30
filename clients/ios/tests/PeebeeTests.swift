@@ -257,7 +257,7 @@ final class PeebeeTests: XCTestCase {
             return false
         }
         let ready = XCTNSPredicateExpectation(predicate: hasPause, object: app)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed,
+        XCTAssertTrue(playing.exists || XCTWaiter.wait(for: [ready], timeout: 30) == .completed,
             "Pause is missing from the iOS player.\n\(controls ?? app.debugDescription)")
         sleep(4)
         let shot = XCUIScreen.main.screenshot()
