@@ -35,19 +35,17 @@ final class PlayerViewController: BloodViewController {
         fullScreen && traitCollection.userInterfaceIdiom == .phone ? .landscape : super.supportedInterfaceOrientations
     }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        guard let player = presentedViewController, player.isBeingDismissed else { return }
-        if let transition = transitionCoordinator, transition.isInteractive {
-            transition.notifyWhenInteractionChanges { context in
-                if !context.isCancelled { Host.shared.returned(from: player) }
-            }
-        } else { Host.shared.returned(from: player) }
+    override var childForStatusBarHidden: UIViewController? { playing ? children.first : nil }
+    override var childForHomeIndicatorAutoHidden: UIViewController? { childForStatusBarHidden }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        Host.shared.layoutVideo()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if presentedViewController == nil { Host.shared.returned() }
+        Host.shared.presentPlayer()
         if !fullScreen && restorePortrait { updateOrientation() }
     }
 
@@ -59,6 +57,7 @@ final class PlayerViewController: BloodViewController {
     func setPlaying(_ on: Bool) {
         playing = on
         setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
     }
 
     func setFullScreen(_ on: Bool) {
@@ -69,7 +68,6 @@ final class PlayerViewController: BloodViewController {
         fullScreen = on
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
-        // UIKit ignores rotation requests while the system player is dismissing.
         if presentedViewController == nil { updateOrientation() }
     }
 
@@ -92,7 +90,6 @@ final class PlayerViewController: BloodViewController {
     private var pip: AVPictureInPictureController?
     private var possible: NSKeyValueObservation?
     private var prepared: PlayerControls?
-    private weak var presenter: UIViewController?
     private weak var film: Film?
     var nextCard: (UIView & UIContentView)?
     var tracks: [String: Any]? { didSet { if let tracks { controller?.options.tracks(tracks) } } }
@@ -112,19 +109,19 @@ final class PlayerViewController: BloodViewController {
         let vc = prepared ?? PlayerControls(subtitle)
         prepared = nil
         self.film = film
-        presenter = page
         controller = vc
         film.system = self
         subtitle.nativeControls = true
+        page.addChild(vc)
+        vc.view.frame = page.view.bounds
         vc.view.insertSubview(film, at: 0)
         film.frame = vc.view.bounds
         vc.follow(film)
         if let tracks { vc.options.tracks(tracks) }
         if let settings { vc.controls(settings) }
-        page.present(vc, animated: false) { [weak self, weak vc, weak film] in
-            guard let self, let vc, let film, self.controller === vc else { return }
-            self.connect(film, vc)
-        }
+        page.view.addSubview(vc.view)
+        vc.didMove(toParent: page)
+        connect(film, vc)
     }
 
     func follow(_ film: Film) {
@@ -172,13 +169,15 @@ final class PlayerViewController: BloodViewController {
         nextCard = nil
         subtitle.nativeControls = false
         subtitle.nextCard = nil
-        if let film, let page = presenter {
+        if let film, let page = vc.parent {
             film.system = nil
             page.view.insertSubview(film, at: 0)
             film.frame = page.view.bounds
         }
         film = nil
-        if vc.presentingViewController != nil && !vc.isBeingDismissed { vc.dismiss(animated: false) }
+        vc.willMove(toParent: nil)
+        vc.view.removeFromSuperview()
+        vc.removeFromParent()
     }
 
     func pictureInPictureControllerWillStartPictureInPicture(_ pip: AVPictureInPictureController) {
@@ -188,7 +187,7 @@ final class PlayerViewController: BloodViewController {
         pictureInPictureControllerDidStopPictureInPicture(pip)
     }
     func pictureInPictureController(_ pip: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
-        completion(pip === self.pip && controller?.presentingViewController != nil)
+        completion(pip === self.pip && controller?.parent != nil)
     }
     func pictureInPictureControllerDidStopPictureInPicture(_ pip: AVPictureInPictureController) {
         guard pip === self.pip else { return }

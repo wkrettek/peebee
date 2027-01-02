@@ -25,7 +25,7 @@ fn in_rows() -> ui.Id { screen_key("home").child("rows").child("in") }
 fn all_of_it() -> ui.Id { in_rows().child("all").child("films") }
 
 fn App.home_shortcut(mut a: App, search: bool) {
-    if a.me.token.is_empty() || a.screen() is .Player { return }
+    if a.me.token.is_empty() || a.screen() is .Player || a.browsing_video() { return }
     a.choices = .Closed
     if !search { a.clear_search() }
     if !(a.screen() is .Home) {

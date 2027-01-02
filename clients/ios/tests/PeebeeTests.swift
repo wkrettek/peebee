@@ -87,8 +87,8 @@ final class PeebeeTests: XCTestCase {
         sleep(2)
         let coasted = heading()
         XCTAssertGreaterThan(held - coasted, 120)
-        // Leave room for the reverse flick to keep moving while XCTest schedules the tap.
-        drag(-app.frame.height * 0.5, hold: 0.2)
+        // Start the reverse flick at a known position so the heading comes back into view.
+        drag(app.frame.height * 0.15 - coasted, hold: 0.2)
         drag(110, speed: 1150)
         start.tap()
         let stopped = heading()
@@ -250,7 +250,7 @@ final class PeebeeTests: XCTestCase {
 
         tap("Play")
         // APP-20: Close returns to the film page.
-        let system = app.otherElements["PeebeeSystemPlayer"].firstMatch
+        let system = app.descendants(matching: .any)["PeebeeSystemPlayer"].firstMatch
         XCTAssertTrue(system.waitForExistence(timeout: 30))
         XCTAssertTrue(system.buttons["Pause"].firstMatch.waitForExistence(timeout: 10))
         system.buttons["Pause"].firstMatch.tap()
@@ -265,6 +265,23 @@ final class PeebeeTests: XCTestCase {
         XCTAssertEqual(position.normalizedSliderPosition, 0.25, accuracy: 0.08)
         XCTAssertTrue(system.buttons["Play"].firstMatch.exists)
         let close = system.buttons["Close"].firstMatch
+        func details() {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.67))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -230)))
+            see("Favourite", 5)
+            XCTAssertLessThan(system.frame.maxY, thing("Favourite").frame.minY)
+        }
+        details()
+        XCTAssertTrue(system.buttons["Play"].firstMatch.isHittable)
+        XCTAssertEqual(position.normalizedSliderPosition, 0.25, accuracy: 0.08)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        waitForLandscape(true)
+        XCTAssertLessThanOrEqual(system.frame.maxX, thing("Back").frame.minX)
+        picture("5 landscape details")
+        XCUIDevice.shared.orientation = .portrait
+        waitForLandscape(false)
+        tap("Back")
+        XCTAssertTrue(system.buttons["Play"].firstMatch.isHittable)
         let side = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.35))
         side.press(forDuration: 0.05, thenDragTo: side.withOffset(CGVector(dx: 40, dy: 0)),
                    withVelocity: .slow, thenHoldForDuration: 0.2)
@@ -301,11 +318,41 @@ final class PeebeeTests: XCTestCase {
         tap("Play")
         let next = system.buttons["Next episode"].firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 10))
+        let at = position.normalizedSliderPosition
+        details()
+        picture("5 playing episode details")
+        let pinned = system.frame
+        let actions = thing("Favourite").frame.minY
+        let up = row.withOffset(CGVector(dx: 0, dy: -90))
+        row.press(forDuration: 0.1, thenDragTo: up, withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertEqual(actions - thing("Favourite").frame.minY, 90, accuracy: 3)
+        XCTAssertEqual(system.frame, pinned)
+        up.press(forDuration: 0.1, thenDragTo: row, withVelocity: .slow, thenHoldForDuration: 0.2)
+        tap("Fin Tales")
+        see("Season 1")
+        XCTAssertLessThan(system.frame.width, app.frame.width * 0.6)
+        picture("5 playing over the show")
+        let mini = system.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        mini.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.2)))
+        XCTAssertLessThan(system.frame.midY, app.frame.midY)
+        row.press(forDuration: 0.1, thenDragTo: row.withOffset(CGVector(dx: 0, dy: -350)), withVelocity: .fast, thenHoldForDuration: 0.2)
+        XCTAssertTrue(thing("Season 2").isHittable)
+        system.tap()
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(position.normalizedSliderPosition, at)
         next.tap()
         XCTAssertTrue(position.waitForNonExistence(timeout: 2))
         XCTAssertTrue(close.isHittable)
         XCTAssertTrue(system.buttons["Pause"].firstMatch.waitForExistence(timeout: 10))
+        details()
+        tap("Fin Tales")
+        tap("Play The Bay")
+        XCTAssertTrue(system.buttons["Pause"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertGreaterThan(system.frame.width, app.frame.width * 0.95)
+        details()
         close.tap()
+        see("Season 1")
+        XCTAssertLessThan(thing("Back").frame.maxY, app.frame.height * 0.2)
         tap("Back")
         tap("Back")
 
@@ -323,6 +370,10 @@ final class PeebeeTests: XCTestCase {
         thing("Pause").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         see("Play")
         see("Speed")
+        details()
+        system.buttons["Expand video"].firstMatch.tap()
+        see("Speed")
+        XCTAssertTrue(thing("Play").isHittable)
         tap("Full screen")
         see("Leave full screen")
         waitForLandscape(true)

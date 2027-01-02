@@ -438,7 +438,7 @@ fn back_button(a: App, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg, plain: b
 /// The line across the top of every screen after signing in.
 pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
     let first = a.screens.len() == 1
-    let has_home = !first && !(a.screen() is .Player) && !a.me.token.is_empty() && !(a.host.ios() && a.screen() is .Page { .. })
+    let has_home = !first && !(a.screen() is .Player) && !a.browsing_video() && !a.me.token.is_empty() && !(a.host.ios() && a.screen() is .Page { .. })
     let fills = a.screen() is .Player && a.host.windowed
     let (full, full_short) = if a.full { ("Leave full screen", "Leave") } else { ("Full screen", "Full screen") }
     let tells = a.reports() && !a.player.failed

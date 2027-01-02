@@ -661,7 +661,7 @@ pub fn App.take(mut a: App) -> Vec<Do> {
     a.tune()
     if a.host.ios() {
         let opening = a.todo.any({ d => d is .NativePlayer })
-        if a.system_player() && a.player.system_controls {
+        if a.native_video() && a.player.started {
             a.send_controls(opening)
             a.send_up_next()
         }
@@ -1416,6 +1416,7 @@ fn App.leave_place(mut a: App) {
 
 fn App.close_screen(mut a: App) {
     let _ = a.screens.try_pop()
+    if a.screens.len() == a.player.detail_depth { a.player.detail_depth = 0 }
     a.come_back()
 }
 

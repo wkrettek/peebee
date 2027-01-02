@@ -161,6 +161,8 @@ pub struct Player {
     /// Whether the host has been given something to play.
     started: bool = false
     system_controls: bool = false
+    /// Stack depth of the player while browsing above it.
+    detail_depth: u64 = 0
     shown_controls: Option<ControlState> = .None
     video_aspect: f32 = 0.0
     /// It plays by what was known, and the server's answer is still on its way.
@@ -261,7 +263,33 @@ fn in_seconds(ticks: i64) -> f64 { ticks.to_f64() / 10000000.0 }
 /// Keep the native player on screen while its stream is requested or replaced.
 pub fn App.native_video(a: App) -> bool {
     let p = a.player
-    a.host.ios() && p.open && p.system_controls && !p.on_card && !p.failed && !p.song
+    a.host.ios() && p.open && (p.system_controls || a.browsing_video()) && !p.on_card && !p.failed && !p.song
+}
+
+pub fn App.browsing_video(a: App) -> bool { a.player.detail_depth != 0 }
+
+pub fn App.video_page(a: App) -> bool {
+    a.browsing_video() && a.screen() is .Page { id } && id == a.player.item
+}
+
+pub fn App.can_browse_video(a: App) -> bool {
+    a.system_player() && a.screen() is .Player && !a.report.open && a.player.choosing == .Nothing && a.player.drag.is_none()
+}
+
+/// The player stays below the pages reached through the film or its show.
+pub fn App.browse_video(mut a: App, open: bool) {
+    if open {
+        if !a.can_browse_video() { return }
+        a.player.detail_depth = a.screens.len()
+        if !a.player.system_controls { a.player.shown_controls = .None }
+        a.go(.Page { id: a.player.item.clone() })
+    } else {
+        let depth = a.player.detail_depth
+        if depth == 0 { return }
+        while a.screens.len() > depth { a.close_screen() }
+        a.note = ""
+        a.failed = []
+    }
 }
 
 fn App.awaiting_video(a: App) -> bool {
@@ -276,7 +304,12 @@ fn App.show_player(mut a: App) {
 
 fn App.play(mut a: App, item: str, from: f64) {
     let i = a.item(item) ?? Item { id: item.clone(), title: "", kind: "" }
-    if a.player.open { a.stop_playing() }
+    if a.player.open {
+        if a.browsing_video() && item == a.player.item { return a.browse_video(false) }
+        let origin: Option<Screen> = if a.browsing_video() { .Some(a.screen()) } else { .None }
+        a.stop_playing()
+        if origin is .Some(page) && page != a.screen() { a.go(page) }
+    }
     a.note = ""
     a.missed = !a.failed.is_empty()
     a.failed = []
@@ -392,7 +425,7 @@ fn unsure_of_sound(source: view std.json.Value) -> bool {
 fn App.turned_page(mut a: App) -> bool {
     if a.hover is .Some(h) && h.on != a.screen() { a.hover = .None }
     a.tidy_ready()
-    let now = if a.screen() is .Page { id } { id } else { "" }
+    let now = if !a.browsing_video() && a.screen() is .Page { id } { id } else { "" }
     if !a.host.readies || now == a.page { return false }
     a.page = now
     a.pages += 1
@@ -415,7 +448,7 @@ fn App.offers(a: App, id: str, item: str) -> bool {
 }
 /// The film that the host gets ready isn't wanted once its page is left, except for the film itself.
 fn App.tidy_ready(mut a: App) {
-    if a.ready.is_empty() { return }
+    if a.ready.is_empty() || a.browsing_video() { return }
     let stays = a.is_hovered(a.ready) || match a.screen() { .Page { id } => a.offers(id, a.ready), .Player => a.player.item == a.ready || a.player.next == a.ready, .Home => a.laying == a.ready, _ => false }
     if stays { return }
     a.ready = ""
@@ -430,6 +463,7 @@ fn App.ready_for(a: App, id: str, at: i64) -> bool {
 /// Asks how the film would be played. The server mustn't convert anything for somebody who only looks. It only says how
 /// it would, and begins with the first piece that is asked for.
 fn App.ask_ready(mut a: App) {
+    if a.browsing_video() { return }
     let .Page { id } = a.screen() else { return }
     let .Some(i) = a.page_start(id) else { return }
     if i.kind is "Series" | "Season" | "MusicAlbum" || i.ticks == 0 { return }
@@ -449,9 +483,10 @@ fn App.ask_how(mut a: App, id: str, from: i64 = 0) {
 fn App.got_ready(mut a: App, item: str, at: i64, v: std.json.Value) {
     // On its page, on Home when it is this one's turn, or behind the episode before it.
     let lays = a.screen() is .Home && a.laying == item
-    let follows = a.screen() is .Player && a.player.next == item && a.player.laid
+    let follows = (a.screen() is .Player || a.browsing_video()) && a.player.next == item && a.player.laid
     let hovered = !a.player.open && a.is_hovered(item)
-    if !lays && !follows && !hovered && !(a.screen() is .Page { id } && a.offers(id, item)) { return }
+    let offered = !a.browsing_video() && a.screen() is .Page { id } && a.offers(id, item)
+    if !lays && !follows && !hovered && !offered { return }
     let .Some(s) = first_source(v) else { return }
     let direct = truth(s, "SupportsDirectPlay")
     if !direct && lays && !a.host.overlays { return a.laid_one() }
@@ -688,6 +723,7 @@ fn App.looked_for_file(mut a: App, item: str, status: u64) {
 
 fn App.cannot_play(mut a: App, reason: str = "Check your connection or try a lower quality in Settings.") {
     if !a.player.open { return }
+    a.browse_video(false)
     // Whatever was known of it, the server is asked first from now on.
     let item = a.player.item.clone()
     a.how.retain { k => k.item != item }
@@ -903,6 +939,7 @@ fn App.play_on(mut a: App, i: Item) {
 /// Lets go of what plays and says where it was left. Whether something was missed that the page behind it needs, and that no
 /// answer will bring.
 fn App.end_film(mut a: App) -> bool {
+    a.browse_video(false)
     let last = a.player.report()
     let told = a.player.told
     if told { for c in mut a.changes { if c.id == a.player.item && c.what is .Played { c.doubt = true } } }

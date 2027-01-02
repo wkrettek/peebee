@@ -12,6 +12,8 @@ import VideoToolbox
     private var backGesture: BackGesture?
     private var embedded: [NSLayoutConstraint] = []
     private var edgeToEdge: [NSLayoutConstraint] = []
+    private var expanded = false
+    private let swipeUp = UISwipeGestureRecognizer()
     private let film = Film()
     private let system = SystemPlayer()
     private var waking = false
@@ -48,8 +50,12 @@ import VideoToolbox
         film.addSubview(system.subtitle)
         film.subtitle = system.subtitle
         page.view.insertSubview(film, belowSubview: surface)
+        swipeUp.direction = .up
+        swipeUp.isEnabled = false
+        swipeUp.addTarget(self, action: #selector(openDetails))
+        surface.addGestureRecognizer(swipeUp)
         backGesture = BackGesture(page: page, surface: surface) { [weak self] commit in
-            guard let self, self.handle != 0, self.system.controller == nil, !self.pendingSystem else { return false }
+            guard let self, self.handle != 0, self.system.controller?.layout != .full, !self.pendingSystem else { return false }
             return app_back(self.handle, commit)
         }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
@@ -60,9 +66,16 @@ import VideoToolbox
         }
     }
 
-    func returned(from dismissed: UIViewController? = nil, explicit: Bool = false) {
-        guard let current = system.controller else { return presentPlayer() }
-        guard explicit || !system.inPicture, dismissed == nil || dismissed === current else { return }
+    @objc private func openDetails() { browseVideo(true) }
+
+    @discardableResult func browseVideo(_ open: Bool) -> Bool {
+        guard !system.inPicture, app_browse_video(handle, open) else { return false }
+        surface?.perform(Selector(("stopGlide")))
+        surface?.perform(Selector(("tick:")), with: nil)
+        return true
+    }
+
+    func closeVideo() {
         hear(["Remote": ["press": "Stop"]])
         jobs()
     }
@@ -73,15 +86,15 @@ import VideoToolbox
         film.stop()
         system.close()
         system.subtitle.clear()
+        surface?.isHidden = false
     }
 
-    // The previous controller can still cover the page when the next part is ready.
-    private func presentPlayer() {
+    func presentPlayer() {
         guard !background else { return }
         if pendingSystem, let page {
-            showFilm(true)
             system.show(from: page, film: film)
             pendingSystem = system.controller == nil
+            showFilm(true)
         }
         if resumeWhenVisible && visible {
             resumeWhenVisible = false
@@ -126,19 +139,23 @@ import VideoToolbox
         DispatchQueue.main.async { [self] in
             waking = false
             // A covered or inactive surface ignores ticks. Stops and progress still have to go out.
-            if system.controller != nil || surface?.window == nil || UIApplication.shared.applicationState != .active { jobs() }
-            else { surface?.perform(Selector(("tick:")), with: nil) }
+            let active = surface?.window != nil && UIApplication.shared.applicationState == .active
+            if system.controller?.layout == .full || !active { jobs() }
+            if active && system.controller?.layout != .full { surface?.perform(Selector(("tick:")), with: nil) }
         }
     }
 
     private func stepped(showing: Bool, secret: Bool, input: UITextField, field: UIAccessibilityElement?) {
         let card = app_card(handle)
+        swipeUp.isEnabled = card.swipe_up
         backGesture?.onCard = card.visible
         if card.slide != 0 { backGesture?.slide(opening: card.slide > 0) }
         jobs()
-        if showing && system.controller == nil && app_native_video(handle) { pendingSystem = true }
+        let native = app_native_video(handle)
+        if showing && system.controller == nil && native { pendingSystem = true }
+        if !native && system.controller != nil { system.close() }
         if pendingSystem || resumeWhenVisible { presentPlayer() }
-        showFilm(showing)
+        showFilm(showing, card.pinned ? .pinned : card.floating ? .floating : .full)
         let keyboard: UIKeyboardType = field.map { $0.accessibilityLabel == "Server" ? .URL : .default } ?? input.keyboardType
         if input.isSecureTextEntry != secret || input.keyboardType != keyboard {
             input.isSecureTextEntry = secret
@@ -314,14 +331,42 @@ import VideoToolbox
         return vImageUnpremultiplyData_RGBA8888(&buffer, &buffer, 0) == kvImageNoError ? pixels : nil
     }
 
-    private func showFilm(_ showing: Bool) {
-        if film.isHidden == showing {
-            page?.setPlaying(showing)
-            film.isHidden = !showing
-            NSLayoutConstraint.deactivate(showing ? embedded : edgeToEdge)
-            NSLayoutConstraint.activate(showing ? edgeToEdge : embedded)
-        }
-        // The screen stays on while a film is up.
+    private func showFilm(_ showing: Bool, _ layout: PlayerControls.Layout = .full) {
+        film.isHidden = !showing
         UIApplication.shared.isIdleTimerDisabled = showing
+        surface?.isHidden = system.controller != nil && layout == .full
+        let full = showing && layout == .full
+        if full != expanded {
+            expanded = full
+            page?.setPlaying(full)
+            NSLayoutConstraint.deactivate(full ? embedded : edgeToEdge)
+            NSLayoutConstraint.activate(full ? edgeToEdge : embedded)
+        }
+        guard let controller = system.controller, controller.layout != layout else { return }
+        controller.layout = layout
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.25, delay: 0,
+                       options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]) {
+            self.layoutVideo()
+            self.page?.view.layoutIfNeeded()
+        }
+    }
+
+    func layoutVideo() {
+        guard let view = page?.view else { return }
+        let safe = view.safeAreaLayoutGuide.layoutFrame
+        let pinned = system.controller?.layout == .pinned
+        let beside = pinned && safe.width > safe.height && safe.width >= 640
+        let width = beside ? (safe.width * 0.5).rounded() : safe.width
+        let height = pinned && !beside ? min((width * 9 / 16).rounded(), (safe.height * 0.45).rounded()) : 0
+        for constraint in embedded {
+            if constraint.firstAttribute == .top { constraint.constant = height }
+            if constraint.firstAttribute == .leading { constraint.constant = beside ? width : 0 }
+        }
+        guard let controller = system.controller, !controller.dragging else { return }
+        switch controller.layout {
+        case .full: controller.view.frame = view.bounds
+        case .pinned: controller.view.frame = CGRect(origin: safe.origin, size: CGSize(width: width, height: beside ? safe.height : height))
+        case .floating: controller.place(in: safe)
+        }
     }
 }
