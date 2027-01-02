@@ -1082,6 +1082,44 @@ test "APP-1110 the system player offers the next episode and Play now finishes t
     assert a.waiting.any({ w => w.want is .Stopped && w.body.contains("\"PositionTicks\":4000000000") })
 }
 
+test "APP-20 the show stays open through autoplay and after the last episode" {
+    for (shared, start) in [(true, "home"), (false, "home"), (false, "show"), (false, "switch")] {
+        let a = two_episodes()
+        a.host.overlays = true
+        a.host.under = true
+        a.likes.peebee_player = shared
+        a.focus_y = 64.0
+        if start != "home" {
+            press(mut a, .Show("s1"))
+            a.focus_y = 320.0
+        }
+        press(mut a, .Play { id: "e1", from: 0 })
+        a.player.started = true
+        a.player.next = "e2"
+        a.browse_video(true)
+        press(mut a, .Show("s1"))
+        a.hear(.Media { now: .Ended, at: 400.0 })
+        assert a.screen() == .Page { id: "s1" } && a.player.item == "e2" && a.native_video()
+        press(mut a, .Back)
+        assert a.video_page()
+        press(mut a, .Show("s1"))
+        a.player.started = true
+        if start == "switch" {
+            press(mut a, .Play { id: "e1", from: 0 })
+            assert a.screen() == .Player && a.behind.len() + 1 == a.screens.len()
+            a.hear(.Remote { press: .Stop })
+        } else { a.hear(.Media { now: .Ended, at: 400.0 }) }
+        assert a.screen() == .Page { id: "s1" } && !a.player.open
+        assert a.behind.len() + 1 == a.screens.len()
+        press(mut a, .Back)
+        if start == "home" {
+            assert a.screen() == .Page { id: "e2" }
+            press(mut a, .Back)
+        }
+        assert a.screen() == .Home && a.behind.is_empty() && a.focus_y == 64.0
+    }
+}
+
 test "APP-34957 prepare the next episode at the saved quality during a pending change" {
     let a = two_episodes()
     let _ = a.take()

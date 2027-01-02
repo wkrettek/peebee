@@ -83,7 +83,7 @@ final class BackGesture: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        (touch.startsAtLeftEdge || onCard && touch.type == .direct) && canBegin &&
+        touch.view === surface && (touch.startsAtLeftEdge || onCard && touch.type == .direct) && canBegin &&
             surface?.perform(Selector(("finger"))) == nil && back(false)
     }
 
@@ -105,7 +105,7 @@ final class BackGesture: NSObject, UIGestureRecognizerDelegate {
                 surface.perform(Selector(("stopGlide")))
                 width = view.bounds.width
                 overlay.frame = view.bounds
-                view.addSubview(overlay)
+                view.insertSubview(overlay, aboveSubview: surface)
                 arrow.center.y = pan.location(in: view).y
             }
             let progress = min(1, distance / target)

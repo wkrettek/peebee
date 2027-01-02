@@ -2,7 +2,7 @@ import AVFoundation
 import UIKit
 
 func subtitleFrame(safe: CGRect, video: CGRect, size: CGSize) -> CGRect {
-    let bottom = safe.maxY - 96
+    let bottom = safe.maxY - (safe.height < 260 ? 12 : 96)
     var y = bottom - size.height
     if safe.height > safe.width && !video.isEmpty {
         y = min(y, video.maxY + 16)
@@ -112,7 +112,7 @@ final class SubtitleOverlay: UIView {
         let safe = safeAreaLayoutGuide.layoutFrame
         let video = picture?.videoRect ?? .zero
         ass.frame = video
-        let room = CGSize(width: max(0, safe.width - 40), height: max(0, (safe.height - 120) / 2))
+        let room = CGSize(width: max(0, safe.width - 40), height: max(0, (safe.height - (safe.height < 260 ? 24 : 120)) / 2))
         for label in [lower, upper] {
             label.isHidden = label.text?.isEmpty != false
             if label.isHidden { continue }

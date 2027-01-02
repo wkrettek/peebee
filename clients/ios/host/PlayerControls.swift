@@ -1,8 +1,27 @@
 import AVKit
 import UIKit
 
+private final class VideoView: UIView {
+    override func accessibilityActivate() -> Bool { Host.shared.browseVideo(false) }
+}
+
 /// One transport for the server's tracks and the options available on the device.
 final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
+    enum Layout { case full, pinned, floating }
+    var layout: Layout = .full {
+        didSet {
+            view.layer.cornerRadius = layout == .floating ? 14 : 0
+            view.clipsToBounds = layout == .floating
+            chrome.isHidden = layout == .floating
+            view.isAccessibilityElement = layout == .floating
+            view.accessibilityLabel = layout == .floating ? "Expand video" : nil
+            view.accessibilityTraits = layout == .floating ? .button : []
+            play.accessibilityCustomActions = layout == .full ? [Host.shared.showDetails] : nil
+            view.setNeedsLayout()
+            show(true)
+        }
+    }
+    private var corner = CGPoint(x: 1, y: 1)
     private let chrome = UIView()
     private let shade = CAGradientLayer()
     private let heading = UILabel(), elapsed = UILabel(), remaining = UILabel(), notice = UILabel()
@@ -11,6 +30,7 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
     private let spinner = CAShapeLayer()
     private var delay: DispatchWorkItem?
     private let close = UIButton(type: .system), play = UIButton(type: .system)
+    private let expand = UIButton(type: .system)
     private let back = UIButton(type: .system), forward = UIButton(type: .system)
     private let subtitles = OptionButton(type: .system), audio = OptionButton(type: .system)
     private let settings = OptionButton(type: .system), nextEpisode = UIButton(type: .system)
@@ -25,22 +45,27 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
     private var playing = false
     private var visible = true
     private var duration = 0.0
-    private var startSize = CGSize.zero
+    private var startFrame = CGRect.zero
+    private var swipingUp = false
     private lazy var tools = capsule([nextEpisode, audio, subtitles, settings])
     private lazy var routes = capsule([picture, route])
     private lazy var swipe = UIPanGestureRecognizer(target: self, action: #selector(drag))
-    private lazy var down = UIPanGestureRecognizer(target: self, action: #selector(drag))
+    private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(drag))
 
     init(_ overlay: SubtitleOverlay) {
         native = NativeSubtitles(overlay)
         super.init(nibName: nil, bundle: nil)
-        modalPresentationStyle = .fullScreen
     }
 
     required init?(coder: NSCoder) { nil }
     override var prefersStatusBarHidden: Bool { !visible || view.bounds.width > view.bounds.height }
     override var prefersHomeIndicatorAutoHidden: Bool { !visible }
-    override func accessibilityPerformEscape() -> Bool { dismissFilm(); return true }
+    override func accessibilityPerformEscape() -> Bool {
+        if layout == .full { dismissFilm() } else { Host.shared.browseVideo(false) }
+        return true
+    }
+
+    override func loadView() { view = VideoView() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -55,6 +80,8 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
         chrome.layer.addSublayer(shade)
 
         button(close, "xmark", "Close") { [weak self] in self?.dismissFilm() }
+        button(expand, "arrow.up.left.and.arrow.down.right", "Expand video") { Host.shared.browseVideo(false) }
+        play.accessibilityCustomActions = [Host.shared.showDetails]
         button(picture, "pip.enter", "Picture in Picture") { [weak self] in self?.onPicture?() }
         picture.isHidden = !AVPictureInPictureController.isPictureInPictureSupported()
         picture.isEnabled = false
@@ -75,8 +102,8 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
             }
         }
         options.layout = { [weak self] in self?.view.setNeedsLayout() }
-        for button in [close, play, back, forward] {
-            let diameter: CGFloat = button === play ? 76 : button === close ? 44 : 56
+        for button in [close, expand, play, back, forward] {
+            let diameter: CGFloat = button === play ? 76 : button === back || button === forward ? 56 : 44
             button.bounds.size = CGSize(width: diameter, height: diameter)
             button.layer.cornerRadius = diameter / 2
             button.backgroundColor = .black.withAlphaComponent(0.45)
@@ -126,9 +153,9 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
         view.layer.addSublayer(spinner)
 
         swipe.maximumNumberOfTouches = 1
-        down.maximumNumberOfTouches = 1
+        pan.maximumNumberOfTouches = 1
         let tap = UITapGestureRecognizer(target: self, action: #selector(toggle))
-        for gesture in [swipe, down, tap] {
+        for gesture in [swipe, pan, tap] {
             gesture.delegate = self
             view.addGestureRecognizer(gesture)
         }
@@ -166,7 +193,14 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
         let bounds = view.bounds
         chrome.frame = bounds
         shade.frame = bounds
-        let safe = view.safeAreaLayoutGuide.layoutFrame.insetBy(dx: 16, dy: 8)
+        let compact = layout != .full
+        let safe = view.safeAreaLayoutGuide.layoutFrame.insetBy(dx: compact ? 8 : 16, dy: compact ? 4 : 8)
+        for button in [play, back, forward] {
+            button.transform = compact ? CGAffineTransform(scaleX: 0.8, y: 0.8) : .identity
+        }
+        expand.isHidden = !compact || !started
+        for item in [routes, tools, heading] { item.isHidden = compact || !started }
+        expand.center = CGPoint(x: safe.maxX - 22, y: safe.minY + 22)
         let landscape = bounds.width > bounds.height
         let gap = min(114, safe.width / 3)
         close.center = CGPoint(x: safe.minX + 22, y: safe.minY + 22)
@@ -184,8 +218,8 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
         let inline = safe.width - buttons >= 370 && landscape
         tools.frame = CGRect(x: inline ? safe.maxX - buttons : safe.midX - buttons / 2,
                              y: safe.maxY - 44, width: buttons, height: 44)
-        let trackY = tools.frame.minY - (inline ? 0 : 54)
-        let end = inline ? tools.frame.minX - 16 : safe.maxX
+        let trackY = tools.frame.minY - (inline || compact ? 0 : 54)
+        let end = inline && !compact ? tools.frame.minX - 16 : safe.maxX
         let timeWidth: CGFloat = duration >= 3600 ? 68 : 50
         elapsed.frame = CGRect(x: safe.minX, y: trackY, width: timeWidth, height: 44)
         remaining.frame = CGRect(x: end - timeWidth, y: trackY, width: timeWidth, height: 44)
@@ -242,6 +276,7 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
         if !started {
             for control in chrome.subviews where control !== close { control.isHidden = waiting }
             started = !waiting
+            view.setNeedsLayout()
         }
         guard waiting != (delay != nil) else { return }
         film?.subtitle?.isHidden = waiting
@@ -318,7 +353,10 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func voiceOver() { show(true) }
-    @objc private func toggle() { if started { show(!visible) } }
+    @objc private func toggle() {
+        if layout == .floating { Host.shared.browseVideo(false) }
+        else if started { show(!visible) }
+    }
 
     @objc private func scheduleHide() {
         hiding?.cancel()
@@ -344,7 +382,7 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard film?.system?.inPicture != true || gesture is UITapGestureRecognizer else { return false }
-        if gesture === swipe && !touch.startsAtLeftEdge { return false }
+        if gesture === swipe && (layout != .full || !touch.startsAtLeftEdge) { return false }
         let target = touch.view
         return target === view || target === chrome || target === film
     }
@@ -352,32 +390,69 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard let pan = gesture as? UIPanGestureRecognizer else { return true }
         let speed = pan.velocity(in: view)
-        return pan === down ? speed.y > abs(speed.x) : speed.x > abs(speed.y)
+        if layout == .floating { return true }
+        if pan === swipe { return speed.x > abs(speed.y) }
+        return abs(speed.y) > abs(speed.x) && (speed.y > 0 || started && layout == .full)
     }
 
     private func dismissFilm() {
         guard let film, film.system?.controller === self else { return }
-        Host.shared.returned(from: self, explicit: true)
+        Host.shared.closeVideo()
+    }
+
+    var dragging: Bool {
+        pan.state == .began || pan.state == .changed || swipe.state == .began || swipe.state == .changed
+    }
+
+    func place(in safe: CGRect) {
+        let width = min((safe.width * 0.48).rounded(), 240)
+        let size = CGSize(width: width, height: (width * 9 / 16).rounded())
+        let room = safe.insetBy(dx: 12, dy: 12)
+        view.frame = CGRect(x: room.minX + (room.width - size.width) * corner.x,
+                            y: room.minY + (room.height - size.height) * corner.y,
+                            width: size.width, height: size.height)
+    }
+
+    private func moveVideo(_ pan: UIPanGestureRecognizer) {
+        guard let parent = view.superview else { return }
+        let safe = parent.safeAreaLayoutGuide.layoutFrame
+        if pan.state == .changed {
+            let delta = pan.translation(in: parent)
+            view.center = CGPoint(x: view.center.x + delta.x, y: view.center.y + delta.y)
+            pan.setTranslation(.zero, in: parent)
+        } else if pan.state == .ended || pan.state == .cancelled {
+            corner = CGPoint(x: view.center.x < safe.midX ? 0 : 1, y: view.center.y < safe.midY ? 0 : 1)
+            UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.2) { self.place(in: safe) }
+        }
     }
 
     @objc private func drag(_ pan: UIPanGestureRecognizer) {
+        if layout == .floating { return moveVideo(pan) }
         let side = pan === swipe
         let offset = pan.translation(in: view.window)
-        let amount = max(0, side ? offset.x : offset.y)
         let speed = pan.velocity(in: view.window)
-        let velocity = side ? speed.x : speed.y
-        let limit = min(220, (side ? view.bounds.width : view.bounds.height) * 0.36)
+        if pan.state == .began {
+            startFrame = view.frame
+            swipingUp = !side && speed.y < 0
+        }
+        let direction: CGFloat = swipingUp ? -1 : 1
+        let amount = max(0, side ? offset.x : direction * offset.y)
+        let velocity = side ? speed.x : direction * speed.y
+        let limit = min(swipingUp ? 120 : 220, (side ? view.bounds.width : view.bounds.height) * 0.36)
         let reduced = UIAccessibility.isReduceMotionEnabled
         switch pan.state {
         case .began, .changed:
-            if pan.state == .began { startSize = view.bounds.size }
-            if !reduced { view.transform = CGAffineTransform(translationX: side ? amount : 0, y: side ? 0 : amount) }
-            view.alpha = 1 - 0.3 * min(amount / limit, 1)
-        case .ended, .failed, .cancelled:
-            if pan.state == .ended && startSize == view.bounds.size && amount >= 32 && velocity > -250 && amount + velocity * 0.15 >= limit {
-                return dismissFilm()
+            if !reduced {
+                let by = swipingUp ? min(amount, view.bounds.height * 0.3) : amount
+                view.frame = startFrame.offsetBy(dx: side ? by : 0, dy: side ? 0 : direction * by)
             }
-            UIView.animate(withDuration: reduced ? 0.1 : 0.2) { self.view.transform = .identity; self.view.alpha = 1 }
+            if !swipingUp && layout == .full { view.alpha = 1 - 0.3 * min(amount / limit, 1) }
+        case .ended, .failed, .cancelled:
+            if pan.state == .ended && startFrame.size == view.bounds.size && amount >= 32 && velocity > -250 && amount + velocity * 0.15 >= limit {
+                if !swipingUp && layout == .full { return dismissFilm() }
+                if Host.shared.browseVideo(swipingUp) { return }
+            }
+            UIView.animate(withDuration: reduced ? 0.1 : 0.2) { Host.shared.layoutVideo(); self.view.alpha = 1 }
         default: break
         }
     }

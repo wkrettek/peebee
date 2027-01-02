@@ -2,7 +2,10 @@
 namespace peebee.ios
 
 @repr(C) @derive(Copy)
-pub struct Card { pub visible: bool = false, pub slide: i32 = 0 }
+pub struct Card {
+    pub visible: bool = false, pub slide: i32 = 0
+    pub swipe_up: bool = false, pub pinned: bool = false, pub floating: bool = false
+}
 
 struct State {
     app: peebee.app.App
@@ -113,7 +116,16 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         }
         // Present the movie through UIKit without flashing the shared controls underneath.
         s.card.slide = 0
-        if !s.app.native_video() && (s.card_until == 0 || s.app.loading_card) {
+        let browsing = s.app.browsing_video()
+        let native = s.app.native_video()
+        if browsing != (s.card.pinned || s.card.floating) {
+            s.depth = 0
+            s.card.visible = false
+        }
+        s.card.swipe_up = !native && s.app.can_browse_video()
+        s.card.pinned = s.app.video_page()
+        s.card.floating = browsing && !s.card.pinned
+        if (!native || browsing) && (s.card_until == 0 || s.app.loading_card) {
             let depth = s.app.screens.len()
             let detail = s.app.detail_card()
             if !reduced && kind != ui.engine.EV_RESIZE {
@@ -129,7 +141,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         let field = ui.engine.current_field(s.surface.window, s.surface.window.focused())
         let requests = s.surface.requests(if field.is_some() { MOST_TYPED } else { 0 }, false)
         // The two free bits below the editor size go to peebee_stepped.
-        if showing(s) { requests |= 64 }
+        if browsing || showing(s) { requests |= 64 }
         if field.is_some() && peebee.app.secret_field(s.surface.window) { requests |= 128 }
         if moving || s.card_until != 0 || s.app.pan is .Some(p) && p.released != 0 { requests |= ui.ios.REQ_WANTS_FRAME }
         // Scrolled tells BloodViewController that a row took the drag or that the list moved.
@@ -167,6 +179,17 @@ priv fn difference(old: [u8], new: [u8]) -> Option<(u64, u64, str)> {
 @export("app_card")
 pub fn card(handle: u64) -> Card {
     std.hot.try_with_box_mut<State, Card>(handle, { mut s => s.card }) ?? Card {}
+}
+
+@export("app_browse_video")
+pub fn browse_video(handle: u64, open: bool) -> bool {
+    std.hot.try_with_box_mut<State, bool>(handle, { mut s =>
+        let before = s.app.browsing_video()
+        s.app.browse_video(open)
+        if before == s.app.browsing_video() { return false }
+        s.surface.window.invalidate()
+        true
+    }) ?? false
 }
 
 @export("app_back")

@@ -13,7 +13,7 @@ struct Panel {
 fn Panel.id(p: Panel) -> ui.Id { p.grid.child("details") }
 
 fn App.inline_open(a: App) -> bool {
-    !a.compact_page && a.panel.depth > 0 && a.panel.depth < a.screens.len() && a.screen() is .Page { .. }
+    !a.browsing_video() && !a.compact_page && a.panel.depth > 0 && a.panel.depth < a.screens.len() && a.screen() is .Page { .. }
 }
 
 pub fn App.browsing(a: App) -> Screen {

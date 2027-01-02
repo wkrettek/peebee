@@ -116,7 +116,7 @@ fn Item.next_info(i: Item) -> (str, str, str) {
 
 /// AVKit covers the app's own player.
 fn App.send_up_next(mut a: App) {
-    let seconds = a.up_next_seconds()
+    let seconds = if !a.browsing_video() { a.up_next_seconds() } else { 0 }
     if seconds == a.player.shown_next { return }
     a.player.shown_next = seconds
     let (title, place, details) = if seconds > 0 && a.item(a.player.next) is .Some(i) { i.next_info() } else { ("", "", "") }

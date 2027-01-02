@@ -36,8 +36,10 @@ for (const dir of ['movies', 'shows']) {
     const flags = file.endsWith('.mp4') ? ['-movflags', '+faststart'] : []
     const embedded = dest === drift + '.mp4'
     const inputs = embedded ? ['-i', spanish] : []
+    // Browse both episodes before the last three minutes, when the next one starts buffering.
+    const repeat = file.includes('Fin Tales S01E') ? ['-stream_loop', '29'] : []
     const tracks = embedded ? ['-map', '1:s:0', '-c:s', 'mov_text', '-metadata:s:s:0', 'language=spa'] : ['-map', '0:s?']
-    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', source, ...inputs, '-map', '0:v:0', '-an', '-c', 'copy', ...tracks, ...flags, dest])
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', ...repeat, '-i', source, ...inputs, '-map', '0:v:0', '-an', '-c', 'copy', ...tracks, ...flags, dest])
     const streams = probe(dest).streams
     if (!streams.some(s => s.codec_type === 'video') || streams.some(s => s.codec_type === 'audio')) throw Error(`Expected silent video in ${file}`)
   }
@@ -62,7 +64,11 @@ const season = join(media, 'shows/Fin Tales (2020)/Season 02/Fin Tales S02E0')
 for (let n = 2; n <= 9; n++) copyFileSync(season + '1.mp4', season + n + '.mp4')
 await scan(admin, 'the longer second season', async () => (await admin.episodes()).length === 11)
 const green = await admin.movie('A Green Sea')
-door.lag(new RegExp(`/${(await admin.episodes())[1].Id}/PlaybackInfo`, 'i'), 5000)
+const [episode, next] = await admin.episodes()
+const overview = 'A storm cuts power to the harbour. The crew returns to shore to find a light still flashing across the bay. '.repeat(10)
+const edited = await admin.post(`/Items/${episode.Id}`, { ...await admin.item(episode.Id), Name: 'The Bay', Overview: overview })
+if (edited.status !== 204) throw Error(`editing the first episode: ${edited.status}`)
+door.lag(new RegExp(`/${next.Id}/PlaybackInfo`, 'i'), 5000)
 const clip = readFileSync(join(media, 'movies/A Green Sea (2005)/A Green Sea (2005).mp4'))
 let partial = false
 const hold = createServer(async (request, response) => {

@@ -49,7 +49,7 @@ fn portrait_margin(h: f32) -> f32 { std.num.clamp((h - 500.0) / 2.0, 12.0, EDGE)
 /// On a phone the poster is above the title. Keep Play in the same place as the plot and credits arrive.
 fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
     let landscape = v.width() >= 520.0 && v.height() < 480.0
-    let wide = v.width() >= 640.0 || landscape
+    let wide = !a.video_page() && (v.width() >= 640.0 || landscape)
     let ends = if !wide { portrait_margin(v.height()) } else if landscape && v.height() < 320.0 { 12.0 } else { EDGE }
     let large = large_cover(v.width(), v.height()) && i.kind is "Movie" | "Episode" | "Series"
     let room = std.num.min(v.width() - 2.0 * EDGE, 980.0)
@@ -168,7 +168,7 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
     let place = if i.position > 0 { i.position } else if a.lost is .Some(l) && l.id == i.id { l.position } else { 0 }
     let buttons: Option<FilmButtons> = if i.kind == "Series" || i.kind == "MusicAlbum" && a.music { .None }
         else { .Some(film_buttons(place, controls, wide && !landscape && room >= 400.0, mut v)) }
-    if !wide {
+    if !wide && !a.video_page() {
         let w = if v.height() < 620.0 { 120.0 } else { CARD_W }
         let below: f32 = if v.height() < 620.0 { 12.0 } else { 18.0 }
         if buttons is .Some(b) {
@@ -212,7 +212,7 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
             return waiting_ring(mut v)
         }
         // The confirmation uses the space of the bar and its margins, so no button jumps.
-        if place > 0 {
+        if place > 0 && !a.video_page() {
             v.col("place", ui.Box { min_h: 2.0 * gap + 5.0, justify: .Center, align }) { mut v =>
                 if i.position == 0 && a.lost is .Some(l) {
                     lost_place(l.words, room, t, mut v)
@@ -315,6 +315,7 @@ fn actions(a: App, i: Item, room: f32, b: FilmButtons, t: ui.Theme, mut v: ui.Vi
     if b.rows.len() == 1 { for w in b.rows[0].widths { need += w + b.gap } }
     let together = a.inline_open() && b.wide && !b.split && b.rows.len() == 1 && need <= room
     v.col("actions", ui.Box { gap: ACTION_GAP }) { mut v =>
+        if a.video_page() { return library_buttons(i, b.rows, b.wide, mut v) }
         v.row("watch", ui.Box { gap: b.gap, align: .Center }) { mut v =>
             action_button(mut v, if resume { "resume" } else { "play" }, if resume { b.title } else { "Play" }, .Fixed(b.first), FIELD_H, if resume { .Resume } else { .Play }, .Play { id: i.id.clone(), from: i.position })
             if b.pair && !b.split { second_action(i, .Fixed(PLAY_W), mut v) }

@@ -327,10 +327,9 @@ fn App.ask_for(mut a: App, key: str, path: str) {
     a.ask(.Shelf { key: key.clone() }, "GET", path, "")
 }
 
-/// Goes to a screen. Never from a film, which would play on behind it: a press can be meant for the
-/// screen before, when the film's own isn't drawn yet.
+/// Ignore taps meant for the previous screen until the player explicitly opens its details.
 fn App.go(mut a: App, move s: Screen) {
-    if a.screen() is .Player { return }
+    if a.screen() is .Player && !a.browsing_video() { return }
     a.note = ""
     a.failed = []
     a.lost = .None
