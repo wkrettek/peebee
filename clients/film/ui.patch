@@ -574,7 +574,7 @@ diff -ru a/package.blood b/package.blood
 -    [self point:Down at:_origin];
 +    _dragging = _controlDrag = _sideways = NO;
 +    _stopping = glideBegin(&_glide, _finger.timestamp);
-+    [self point:_stopping ? Move : Down at:_origin];
++    if (!_stopping) [self point:Down at:_origin];
  }
  - (void)track:(UITouch *)touch {
 @@ -404,9 +430,14 @@
@@ -621,7 +621,8 @@ diff -ru a/package.blood b/package.blood
  - (BOOL)accessibilityScroll:(UIAccessibilityScrollDirection)direction {
      if (direction != UIAccessibilityScrollDirectionDown && direction != UIAccessibilityScrollDirectionUp) return NO;
 +    _glide = (Glide){0};
-     [self point:Move at:CGPointMake(_size.width / 2, _size.height / 2)];
+-    [self point:Move at:CGPointMake(_size.width / 2, _size.height / 2)];
++    [self point:UI_EV_BLUR at:CGPointMake(_size.width / 2, _size.height / 2)];
      CGFloat delta = _size.height / 3 * (direction == UIAccessibilityScrollDirectionDown ? -1 : 1);
 -    [self send:Scroll mods:0 a:0 b:fixed(delta) text:nil];
 +    if (![self send:Scroll mods:0 a:0 b:fixed(delta) text:nil]) return NO;

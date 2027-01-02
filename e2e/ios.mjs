@@ -20,7 +20,7 @@ if (only) test.push(`-only-testing:PeebeeTests/${only}`)
 const out = (local ? undefined : args[0]) ?? join(mkdtempSync(join(tmpdir(), 'peebee-results-')), 'ios')
 console.log(`Results: ${out}.xcresult`)
 if (local) process.env.MEDIA ??= join(root, 'build/media')
-const { MEDIA, PASS, USER, probe, readyServer, until } = await import('./lib.mjs')
+const { MEDIA, PASS, USER, probe, readyServer, scan, until } = await import('./lib.mjs')
 // Simulator can send sound to the Mac's speakers. Keep the shared fixtures intact.
 const media = mkdtempSync(join(tmpdir(), 'peebee-ios-'))
 process.on('exit', () => rmSync(media, { recursive: true, force: true }))
@@ -57,6 +57,10 @@ Dialogue: 0,0:00:00.00,0:06:40.00,Default,,0,0,0,,{\an7\pos(45,26)}North
 Dialogue: 0,0:00:00.00,0:06:40.00,Default,,0,0,0,,{\an7\pos(500,26)}South
 `)
 const { server, admin } = await readyServer(media), door = await openDoor(server.url)
+// Leave enough episodes below the finger for a flick to coast.
+const season = join(media, 'shows/Fin Tales (2020)/Season 02/Fin Tales S02E0')
+for (let n = 2; n <= 9; n++) copyFileSync(season + '1.mp4', season + n + '.mp4')
+await scan(admin, 'the longer second season', async () => (await admin.episodes()).length === 11)
 const green = await admin.movie('A Green Sea')
 door.lag(new RegExp(`/${(await admin.episodes())[1].Id}/PlaybackInfo`, 'i'), 5000)
 const clip = readFileSync(join(media, 'movies/A Green Sea (2005)/A Green Sea (2005).mp4'))

@@ -14,7 +14,10 @@ final class BackGesture: NSObject, UIGestureRecognizerDelegate {
         withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .bold)))
     private var width: CGFloat = 0
     private var transition: UIViewPropertyAnimator?
-    var onCard = false
+    private let pan = UIPanGestureRecognizer()
+    var onCard = false {
+        didSet { if onCard != oldValue { pan.delaysTouchesBegan = !onCard } }
+    }
 
     init(page: UIViewController, surface: UIView, back: @escaping (Bool) -> Bool) {
         self.page = page
@@ -27,9 +30,9 @@ final class BackGesture: NSObject, UIGestureRecognizerDelegate {
         arrow.backgroundColor = UIColor(red: 0.18, green: 0.48, blue: 0.47, alpha: 1)
         arrow.tintColor = .white
         overlay.addSubview(arrow)
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(drag))
+        pan.addTarget(self, action: #selector(drag))
         pan.maximumNumberOfTouches = 1
-        // Wait before sending Down. Cancelling a Down can blur a field or move a row.
+        // Cards stop a glide on contact. Elsewhere a Down can blur a field or move a row.
         pan.delaysTouchesBegan = true
         pan.delegate = self
         page.view.addGestureRecognizer(pan)
@@ -59,7 +62,7 @@ final class BackGesture: NSObject, UIGestureRecognizerDelegate {
         }
         let animator = UIViewPropertyAnimator(duration: opening ? 0.30 : 0.20,
             controlPoint1: CGPoint(x: 0.18, y: 0.85), controlPoint2: CGPoint(x: 0.32, y: 1))
-        animator.isUserInteractionEnabled = false
+        animator.isUserInteractionEnabled = opening
         animator.addAnimations {
             card.transform = opening ? .identity : outside
             underneath.transform = opening ? behind : .identity
@@ -76,12 +79,12 @@ final class BackGesture: NSObject, UIGestureRecognizerDelegate {
     }
 
     private var canBegin: Bool {
-        transition == nil && overlay.superview == nil && page?.presentedViewController == nil &&
-            surface?.perform(Selector(("finger"))) == nil
+        transition == nil && overlay.superview == nil && page?.presentedViewController == nil
     }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        (touch.startsAtLeftEdge || onCard && touch.type == .direct) && canBegin && back(false)
+        (touch.startsAtLeftEdge || onCard && touch.type == .direct) && canBegin &&
+            surface?.perform(Selector(("finger"))) == nil && back(false)
     }
 
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {

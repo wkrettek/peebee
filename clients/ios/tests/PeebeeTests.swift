@@ -287,8 +287,16 @@ final class PeebeeTests: XCTestCase {
         XCTAssertEqual(play.midX, app.frame.midX, accuracy: 1)
         XCTAssertGreaterThan(play.width, 120)
         picture("5 show")
-        app.swipeUp()
+        // A finger resting on a moving episode stops the list immediately, even if held.
+        let season = thing("Season 1")
+        let before = season.frame.minY
+        let row = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.8))
+        row.press(forDuration: 0.1, thenDragTo: row.withOffset(CGVector(dx: 0, dy: -110)),
+                  withVelocity: XCUIGestureVelocity(rawValue: 1150), thenHoldForDuration: 0)
+        row.press(forDuration: 1.2)
         XCTAssertTrue(thing("Season 2").isHittable)
+        XCTAssertLessThan(before - season.frame.minY, 520)
+        picture("5 stopped show")
         app.swipeDown()
         tap("Play")
         let next = system.buttons["Next episode"].firstMatch
