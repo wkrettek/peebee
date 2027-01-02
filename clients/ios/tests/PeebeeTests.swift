@@ -243,10 +243,18 @@ final class PeebeeTests: XCTestCase {
         // APP-20: Close returns to the film page.
         let system = app.otherElements["PeebeeSystemPlayer"].firstMatch
         XCTAssertTrue(system.waitForExistence(timeout: 30))
+        XCTAssertTrue(system.buttons["Pause"].firstMatch.waitForExistence(timeout: 10))
         system.buttons["Pause"].firstMatch.tap()
         see("Play")
         picture("5 system player")
         try checkTracks(system)
+        // APP-760: both jumps land while paused. XCTest drags to approximate positions.
+        let position = system.sliders["Position"].firstMatch
+        position.adjust(toNormalizedSliderPosition: 0.75)
+        XCTAssertEqual(position.normalizedSliderPosition, 0.75, accuracy: 0.08)
+        position.adjust(toNormalizedSliderPosition: 0.25)
+        XCTAssertEqual(position.normalizedSliderPosition, 0.25, accuracy: 0.08)
+        XCTAssertTrue(system.buttons["Play"].firstMatch.exists)
         let close = system.buttons["Close"].firstMatch
         let side = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.35))
         side.press(forDuration: 0.05, thenDragTo: side.withOffset(CGVector(dx: 40, dy: 0)),

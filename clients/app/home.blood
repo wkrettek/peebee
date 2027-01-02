@@ -627,11 +627,9 @@ fn going_card(a: App, i: Item, index: u64, w: f32, t: ui.Theme, mut v: ui.View<M
         }
         if a.player.on_card && a.player.item == i.id {
             v.row("pending", ui.Box { h: .Fixed(UNDER_H), align: .Center, gap: 8.0 }) { mut v =>
-                ui.kit.spinner(mut v, "spinner", 18.0, t.accent)
+                waiting_ring(mut v, "Loading ${i.title}")
+                v.space()
                 let cancel = button_width(mut v, "Cancel")
-                let label = std.text.join(wrap(mut v, "Loading ${i.title}", BUTTON_FONT, w - cancel - 36.0, 2), "\n")
-                v.text_box("loading", label, .Fill, .Fixed(UNDER_H), v.style(ui.Style { font: lettered(BUTTON_FONT, label), color: .Some(t.text) }))
-                v.describe(0, STATUS)
                 action_button(mut v, "cancel", "Cancel", .Fixed(cancel), UNDER_H, .Quiet, .Back)
             }
             return

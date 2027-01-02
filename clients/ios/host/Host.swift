@@ -133,6 +133,7 @@ import VideoToolbox
 
     private func stepped(showing: Bool, secret: Bool, input: UITextField, field: UIAccessibilityElement?) {
         jobs()
+        if showing && system.controller == nil && app_native_video(handle) { pendingSystem = true }
         if pendingSystem || resumeWhenVisible { presentPlayer() }
         showFilm(showing)
         let keyboard: UIKeyboardType = field.map { $0.accessibilityLabel == "Server" ? .URL : .default } ?? input.keyboardType
@@ -221,7 +222,12 @@ import VideoToolbox
             presentPlayer()
         case "Seek": film.seek(to: at)
         case "Alert": film.alert(at: at)
-        case "Stop": stop()
+        case "Stop":
+            // A decoder retry replaces the stream inside the same player.
+            if app_native_video(handle), let controller = system.controller {
+                film.stop()
+                controller.waitForVideo(true)
+            } else { stop() }
         default: assertionFailure("the app asked for \(name), which this host doesn't know")
         }
     }

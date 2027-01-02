@@ -71,7 +71,7 @@ fn App.lay_next(mut a: App) {
         a.laying = i.id.clone()
         a.laying_at = i.position
         a.usual = Usual {}
-        return a.ask_how(i.id)
+        return a.ask_how(i.id, i.position)
     }
     a.laying = ""
     // Home is up to date, and all of it is ready. What isn't on it any more is watched, or was taken from this person.
@@ -114,7 +114,7 @@ fn App.lay_first(mut a: App) {
     a.laying = all[0].id.clone()
     a.laying_at = all[0].position
     a.usual = Usual {}
-    a.ask_how(a.laying.clone())
+    a.ask_how(a.laying.clone(), a.laying_at)
 }
 /// So long before the end of an episode the next one is got ready, in seconds.
 const COMING: f64 = 180.0
@@ -158,7 +158,7 @@ fn App.ready_hovered(mut a: App) {
     if !a.is_hovered(h.item) || a.player.open || a.ready == h.item && a.laying.is_empty() { return }
     a.laying = ""
     a.usual = Usual {}
-    a.ask_how(h.item)
+    a.ask_how(h.item, h.from)
 }
 fn App.unhover(mut a: App) {
     a.hover = .None

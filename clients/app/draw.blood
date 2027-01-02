@@ -159,6 +159,15 @@ pub const PICTURE: str = "picture"
 pub const ALERT: str = "alert"
 pub const STATUS: str = "status"
 
+/// Keep the label for VoiceOver.
+fn waiting_ring(mut v: ui.View<Msg>, label: str = "Loading") {
+    v.stack("loading", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0) }) { mut v =>
+        ui.kit.spinner(mut v, "spinner", 36.0, paint(STRAWBERRY))
+        v.text_box("status", label, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), color: .Some(ui.Color.clear()) }))
+        v.describe(0, STATUS)
+    }
+}
+
 /// The gap between buttons, and what a button is wider than its words.
 const BESIDE: f32 = 12.0
 const AROUND: f32 = 32.0

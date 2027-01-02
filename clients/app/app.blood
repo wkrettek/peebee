@@ -101,7 +101,7 @@ pub enum Do {
     Caption { line: str, upper: u64, size: i64 }
     Script { text: str }
     Controls {
-        title: str, audio: Vec<PlayerChoice>, sound: i64, speed: f64, speeds: Vec<f64>
+        title: str, length: f64, audio: Vec<PlayerChoice>, sound: i64, speed: f64, speeds: Vec<f64>
         quality: i64, qualities: Vec<PlayerChoice>, size: i64, sizes: Vec<i64>, resize: bool
         next: bool, native: bool, pending: str, error: str
     }

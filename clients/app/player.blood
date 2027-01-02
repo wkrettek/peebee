@@ -258,6 +258,12 @@ fn ticks(seconds: f64) -> i64 { (seconds * 10000000.0 + 0.5).to_i64() }
 /// Ticks in seconds.
 fn in_seconds(ticks: i64) -> f64 { ticks.to_f64() / 10000000.0 }
 
+/// Keep the native player on screen while its stream is requested or replaced.
+pub fn App.native_video(a: App) -> bool {
+    let p = a.player
+    a.host.ios() && p.open && p.system_controls && !p.on_card && !p.failed && !p.song
+}
+
 fn App.awaiting_video(a: App) -> bool {
     a.host.ios() && a.player.open && !a.player.started && !a.player.failed && !a.player.song
 }
@@ -390,13 +396,27 @@ fn App.turned_page(mut a: App) -> bool {
     if !a.host.readies || now == a.page { return false }
     a.page = now
     a.pages += 1
+    if a.host.ios() {
+        if !a.page.is_empty() { a.ask_ready() }
+        else { a.cancel_probes(); a.usual = Usual {} }
+        return false
+    }
     if a.usual.item != a.page { a.usual = Usual {} }
     !a.page.is_empty()
+}
+
+/// Use the same episode and position as the show's Play or Resume button.
+fn App.page_start(a: App, id: str) -> Option<Item> {
+    if a.host.ios() && a.shelf("show/$id") is .Some(s) { return s.items.get_cloned(next_of(s.items)?) }
+    a.item(id)
+}
+fn App.offers(a: App, id: str, item: str) -> bool {
+    id == item || a.host.ios() && a.page_start(id) is .Some(i) && i.id == item
 }
 /// The film that the host gets ready isn't wanted once its page is left, except for the film itself.
 fn App.tidy_ready(mut a: App) {
     if a.ready.is_empty() { return }
-    let stays = a.is_hovered(a.ready) || match a.screen() { .Page { id } => id == a.ready, .Player => a.player.item == a.ready || a.player.next == a.ready, .Home => a.laying == a.ready, _ => false }
+    let stays = a.is_hovered(a.ready) || match a.screen() { .Page { id } => a.offers(id, a.ready), .Player => a.player.item == a.ready || a.player.next == a.ready, .Home => a.laying == a.ready, _ => false }
     if stays { return }
     a.ready = ""
     a.prepared = .None
@@ -411,16 +431,19 @@ fn App.ready_for(a: App, id: str, at: i64) -> bool {
 /// it would, and begins with the first piece that is asked for.
 fn App.ask_ready(mut a: App) {
     let .Page { id } = a.screen() else { return }
-    let .Some(i) = a.item(id) else { return }
-    if i.kind == "Series" || i.kind == "Season" || i.kind == "MusicAlbum" || i.ticks == 0 { return }
-    if a.ready_for(id, i.position) { return }
-    if !a.host.overlays || !a.expects(.Readied { id: id.clone(), quality: a.likes.quality, at: i.position }) { a.ask_how(id) }
+    let .Some(i) = a.page_start(id) else { return }
+    if i.kind is "Series" | "Season" | "MusicAlbum" || i.ticks == 0 { return }
+    if a.ready_for(i.id, i.position) { return }
+    if a.host.ios() {
+        if !a.ready.is_empty() { a.drop_following() }
+        if a.usual.item != i.id { a.usual = Usual {} }
+    }
+    if !a.host.overlays || !a.expects(.Readied { id: i.id.clone(), quality: a.likes.quality, at: i.position }) { a.ask_how(i.id, i.position) }
 }
-fn App.ask_how(mut a: App, id: str) {
+fn App.ask_how(mut a: App, id: str, from: i64 = 0) {
     if a.host.ios() { a.cancel_probes() }
     let sound = if a.usual.item == id { "\"MediaSourceId\":\"${a.usual.source}\",\"AudioStreamIndex\":${a.usual.sound}," } else { "" }
     let convert = a.screen() is .Page { .. } || a.host.overlays
-    let from = if a.screen() is .Home && a.laying == id { a.laying_at } else if a.screen() is .Page { .. } && a.item(id) is .Some(i) { i.position } else { 0 }
     a.ask_playback(.Readied { id: id.clone(), quality: a.likes.quality, at: from }, id, "\"IsPlayback\":false,\"StartTimeTicks\":$from,\"EnableTranscoding\":$convert${a.most(a.likes.quality)}", sound)
 }
 fn App.got_ready(mut a: App, item: str, at: i64, v: std.json.Value) {
@@ -428,21 +451,21 @@ fn App.got_ready(mut a: App, item: str, at: i64, v: std.json.Value) {
     let lays = a.screen() is .Home && a.laying == item
     let follows = a.screen() is .Player && a.player.next == item && a.player.laid
     let hovered = !a.player.open && a.is_hovered(item)
-    if !lays && !follows && !hovered && !(a.screen() is .Page { id } && id == item) { return }
+    if !lays && !follows && !hovered && !(a.screen() is .Page { id } && a.offers(id, item)) { return }
     let .Some(s) = first_source(v) else { return }
     let direct = truth(s, "SupportsDirectPlay")
     if !direct && lays && !a.host.overlays { return a.laid_one() }
     let (usual, liked) = (number(s, "DefaultAudioStreamIndex"), a.liked_sound(item, s))
     if a.usual.item != item && (direct && !a.ours && unsure_of_sound(s) || liked >= 0 && liked != usual) {
         a.usual = Usual { item: item.clone(), source: text(s, "Id"), sound: if liked >= 0 { liked } else { usual } }
-        return a.ask_how(item)
+        return a.ask_how(item, at)
     }
     if !direct { return a.prepare(item, at, s, v) }
     a.remember_how(item, s, at)
     if lays && a.host.web() { return a.laid_one() }
     a.prepared = .None
     // The first button goes on from there, if there is such a place.
-    let from = if follows { 0.0 } else if lays { in_seconds(a.laying_at) } else if hovered && a.hover is .Some(h) { in_seconds(h.from) } else if a.item(item) is .Some(i) { in_seconds(i.position) } else { 0.0 }
+    let from = in_seconds(at)
     let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), usual) } else { -1 }
     a.ready = item.clone()
     a.direct_start(s, a.file_of(item, text(s, "Id")), from, sound, lays || from > 0.0)
@@ -1719,6 +1742,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 fn buffering(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    if a.host.ios() { return waiting_ring(mut v) }
     v.row("buffering", ui.Box { w: .Hug, align: .Center, gap: 12.0, pad: ui.Insets.xy(18.0, 12.0), style: v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.9)), radius: ROUND }) }) { mut v =>
         ui.kit.spinner(mut v, "spinner", 22.0, t.accent)
         say(mut v, "wait", if a.reconnecting() { "Reconnecting…" } else { "Loading" }, ui.Style { color: .Some(t.text), font: ui.Font.sized(17.0, ui.FACE_MEDIUM) })
@@ -2125,7 +2149,7 @@ fn loudness(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.describe(0, amount)
         v.on_drag({ e: ui.DragEvent => .Some(Msg.Volume { to: if e.kind is .Cancel { level } else { along(e) }, done: e.kind is .End | .Cancel }) })
         let hot = v.is_hovered(owner) || a.player.volume_drag
-        looks(wide, level.to_f32(), 0.0, owner, t.text, hot, mut v)
+        looks(wide, level.to_f32(), 0.0, owner, t, hot, mut v)
         if hot {
             v.col("readout", ui.Box { h: .Fixed(0.0), justify: .End, align: .Center }) { mut v =>
                 on_black(a, mut v, "percent", amount, 13.0)
@@ -2226,15 +2250,19 @@ fn slider(a: App, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
             match e.kind { .Move => .Send(Msg.Point(length * r.to_f64())), .Leave => .Send(Msg.Unpoint), _ => .Pass }
         })
         let loaded = if length > 0.0 { (p.buffered / length).to_f32() } else { 0.0 }
-        looks(width, part, loaded, owner, t.accent, p.over.is_some() || p.drag.is_some(), mut v)
+        looks(width, part, loaded, owner, t, p.over.is_some() || p.drag.is_some(), mut v, true)
     }
 }
 
 /// How a slider looks that is at `part`, from 0 to 1. `owner` is what has the focus.
-fn looks(width: f32, part: f32, loaded: f32, owner: ui.Id, ink: ui.Color, hot: bool, mut v: ui.View<Msg>) {
+priv fn looks(width: f32, part: f32, loaded: f32, owner: ui.Id, t: ui.Theme, hot: bool, mut v: ui.View<Msg>, timeline: bool = false) {
     let h: f32 = if hot { 6.0 } else { 3.0 }
-    let size: f32 = if hot { THUMB } else { 10.0 }
+    let ink = if timeline { paint(STRAWBERRY) } else { t.text }
+    let dot: f32 = if hot { THUMB } else { 10.0 }
+    let (wide, high): (f32, f32) = if !timeline { (dot, dot) } else if hot { (35.0, 20.0) } else { (30.0, 16.0) }
+    let thumb = std.num.min(wide, width)
     let center = (width - THUMB) * std.num.min(std.num.max(part, 0.0), 1.0) + THUMB / 2.0
+    let left = std.num.clamp(center - thumb / 2.0, 0.0, width - thumb)
     let white = paint(0xffffff)
     v.stack("looks", ui.Box.fill()) { mut v =>
         v.decorative()
@@ -2250,8 +2278,8 @@ fn looks(width: f32, part: f32, loaded: f32, owner: ui.Id, ink: ui.Color, hot: b
         v.col("gone", ui.Box { h: .Fill, justify: .Center }) { mut v =>
             v.rect("part", ui.Box { w: .Fixed(center), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(ink), radius: h / 2.0 }) })
         }
-        v.row("thumbs", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: center - size / 2.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.rect("thumb", ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { bg: .Some(white), corners: .Circle, focus_for: owner }) })
+        v.row("thumbs", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left } }) { mut v =>
+            v.rect("thumb", ui.Box { w: .Fixed(thumb), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(white), corners: .Capsule, focus_for: owner }) })
         }
     }
 }

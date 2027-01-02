@@ -95,7 +95,8 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
                 s.surface.step_hidden_with(s.app, handle, peebee.app.draw)
             }
         }
-        if s.card_until == 0 || s.app.loading_card { s.surface.show_single_line(handle, 0.0, 0) }
+        // Present the movie through UIKit without flashing the shared controls underneath.
+        if !s.app.native_video() && (s.card_until == 0 || s.app.loading_card) { s.surface.show_single_line(handle, 0.0, 0) }
         let field = ui.engine.current_field(s.surface.window, s.surface.window.focused())
         let requests = s.surface.requests(if field.is_some() { MOST_TYPED } else { 0 }, false)
         // The two free bits below the editor size go to peebee_stepped.
@@ -169,6 +170,11 @@ pub fn reply(handle: u64, id: u64, status: u64, data: [u8]) -> bool {
 /// Readies what the app wants done, as a JSON list, and gives its length. Empty lists give 0.
 @export("app_todo")
 pub fn todo(handle: u64) -> u32 { std.hot.try_with_box_mut<State, u32>(handle, { mut s => peebee.app.todo_json(s.app.take(), mut s.out) }) ?? 0 }
+
+@export("app_native_video")
+pub fn native_video(handle: u64) -> bool {
+    std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.app.native_video() }) ?? false
+}
 
 priv fn showing(s: State) -> bool {
     for p in s.surface.window.surfaces() { if p.visible && p.slot_id == peebee.app.FILM { return true } }

@@ -23,18 +23,8 @@ final class Film: UIView {
     private var pendingAudio: Audio?
     private var startupVolume: Float?
     private var playWhenVisible = false
-    private let waiting: UILabel = {
-        let label = UILabel(frame: CGRect(x: 0, y: 0, width: 112, height: 32))
-        label.text = "Buffering…"
-        label.textAlignment = .center
-        label.font = .systemFont(ofSize: 15, weight: .semibold)
-        label.textColor = .white
-        label.backgroundColor = UIColor.black.withAlphaComponent(0.65)
-        label.layer.cornerRadius = 6
-        label.clipsToBounds = true
-        label.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
-        return label
-    }()
+    private var seekID = 0
+    private var target: Double?
     private(set) var player = AVPlayer()
     private(set) var picture = AVPlayerLayer()
     private var priming: NSKeyValueObservation?
@@ -51,6 +41,8 @@ final class Film: UIView {
 
     var preparing: Bool { !on && prepared != nil }
     var wantsPlayback: Bool { playWhenVisible || player.timeControlStatus != .paused }
+    var displayable: Bool { picture.isReadyForDisplay || system?.inPicture == true || player.isExternalPlaybackActive }
+    var position: Double { displayable ? now : start }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -152,7 +144,7 @@ final class Film: UIView {
         item.preferredForwardBufferDuration = 10
         player.replaceCurrentItem(with: item)
         start = at
-        if at > 0 { player.seek(to: time(at), toleranceBefore: .zero, toleranceAfter: .zero) }
+        if at > 0 { seek(to: at) }
         priming = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             DispatchQueue.main.async {
                 guard let self, self.prepared?.item === item, self.player.currentItem === item, !self.on, self.player.rate == 0,
@@ -165,7 +157,7 @@ final class Film: UIView {
 
     func unprepare() {
         priming = nil
-        if !on { player.replaceCurrentItem(with: nil) }
+        if !on { target = nil; player.replaceCurrentItem(with: nil) }
         prepared?.ranges?.cancel()
         prepared?.item.asset.cancelLoading()
         prepared = nil
@@ -273,7 +265,7 @@ final class Film: UIView {
                 MainActor.assumeIsolated {
                     guard let self, self.player.currentItem === item, self.system?.controller != nil else { return }
                     if self.player.timeControlStatus == .paused { self.say() }
-                    else if self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate, self.waiting.superview != nil {
+                    else if self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate, self.system?.controller?.showingWait == true {
                         self.tell("Waiting")
                     }
                 }
@@ -414,7 +406,7 @@ final class Film: UIView {
         reading?.going = false
         clearWait()
         player.pause()
-        system?.controller?.progress(now, playing: false)
+        system?.controller?.progress(position, playing: false)
     }
 
     func resume() {
@@ -428,8 +420,16 @@ final class Film: UIView {
         over = false
         drop(&bell)
         guard let item = player.currentItem else { return }
-        player.seek(to: time(at), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] done in
-            DispatchQueue.main.async { if done && self?.player.currentItem === item { self?.say() } }
+        seekID += 1
+        let id = seekID
+        target = at
+        system?.controller?.progress(at, playing: wantsPlayback)
+        player.seek(to: time(at), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self, self.player.currentItem === item, self.seekID == id else { return }
+                self.target = nil
+                self.say()
+            }
         }
     }
 
@@ -446,6 +446,7 @@ final class Film: UIView {
     func stop(keepingStage: Bool = false) {
         if !keepingStage { unstage() }
         on = false
+        target = nil
         choosingAudio = false
         clearWait()
         playWhenVisible = false
@@ -470,6 +471,7 @@ final class Film: UIView {
 
     /// Until the film is open, its position is where it was asked to begin.
     var now: Double {
+        if let target { return target }
         guard let item = player.currentItem, item.status == .readyToPlay else { return start }
         let s = item.currentTime().seconds
         return s.isFinite ? s : start
@@ -483,20 +485,19 @@ final class Film: UIView {
             // Retry the original file before asking the server to convert it.
             return play(reading.url.absoluteString, at: at, going: reading.going, audio: reading.audio)
         }
-        if reading != nil, player.currentItem?.status == .readyToPlay {
+        if player.currentItem?.status == .readyToPlay, what == "Playing" || what == "Paused" {
             start = at
-            if what == "Playing" || what == "Paused" { reading?.going = what == "Playing" }
+            reading?.going = what == "Playing"
         }
         let range = player.currentItem?.loadedTimeRanges.first { $0.timeRangeValue.containsTime(time(at)) }
         let end = range?.timeRangeValue.end.seconds ?? 0
-        system?.controller?.progress(at, playing: wantsPlayback)
+        system?.controller?.progress(position, playing: wantsPlayback)
         Host.shared.media(what, at: at, buffered: end)
     }
 
     private func clearWait() {
         buffering?.cancel()
         buffering = nil
-        waiting.removeFromSuperview()
     }
 
     private func say() {
@@ -514,18 +515,15 @@ final class Film: UIView {
             }
         }
         let playing = player.timeControlStatus == .playing
-        let jumping = (item as? FilmItem)?.pending == true
+        let jumping = target != nil || (item as? FilmItem)?.pending == true
         let stopped = !visible && local && item.timebase.map(CMTimebaseGetEffectiveRate) == 0
         let stalled = player.timeControlStatus == .waitingToPlayAtSpecifiedRate || playing && (jumping || stopped)
+        system?.controller?.waitForVideo(!over && (!displayable || jumping || playWhenVisible || stalled))
         if !over && (playWhenVisible || stalled) {
-            system?.controller?.progress(now, playing: true)
+            system?.controller?.progress(position, playing: true)
             guard buffering == nil else { return }
             let work = DispatchWorkItem { [weak self] in
                 guard let self, self.player.currentItem === item, self.playWhenVisible || self.player.rate != 0 else { return }
-                if let overlay = self.system?.controller?.view {
-                    self.waiting.center = CGPoint(x: overlay.bounds.midX, y: overlay.bounds.midY - 82)
-                    overlay.addSubview(self.waiting)
-                }
                 self.tell("Waiting")
                 // Some prepared items need a moving clock to display a frame.
                 if self.playWhenVisible && !self.choosingAudio {
