@@ -153,6 +153,10 @@ final class PlayerViewController: BloodViewController {
         }
     }
 
+    func restorePicture() {
+        if inPicture { pip?.stopPictureInPicture() }
+    }
+
     func close() {
         settings = nil
         tracks = nil

@@ -297,19 +297,15 @@ fn App.awaiting_video(a: App) -> bool {
 }
 
 fn App.show_player(mut a: App) {
-    if a.screen() is .Player { return }
+    if a.screen() is .Player || a.browsing_video() { return }
     a.leave_place()
     a.screens.push(.Player)
 }
 
 fn App.play(mut a: App, item: str, from: f64) {
+    if a.browsing_video() && item == a.player.item { return a.browse_video(false) }
     let i = a.item(item) ?? Item { id: item.clone(), title: "", kind: "" }
-    if a.player.open {
-        if a.browsing_video() && item == a.player.item { return a.browse_video(false) }
-        let origin: Option<Screen> = if a.browsing_video() { .Some(a.screen()) } else { .None }
-        a.stop_playing()
-        if origin is .Some(page) && page != a.screen() { a.go(page) }
-    }
+    if a.player.open { a.stop_playing() }
     a.note = ""
     a.missed = !a.failed.is_empty()
     a.failed = []
@@ -321,10 +317,10 @@ fn App.play(mut a: App, item: str, from: f64) {
 }
 
 /// Puts a film or song into the player.
-fn App.open_film(mut a: App, i: Item, from: f64) {
+fn App.open_film(mut a: App, i: Item, from: f64, depth: u64 = 0) {
     let song = a.music && i.kind == "Audio"
     a.player = Player {
-        open: true, system_controls: !a.likes.peebee_player, caption_size: a.likes.caption_size, item: i.id.clone(), title: i.title.clone(), song
+        open: true, detail_depth: depth, system_controls: !a.likes.peebee_player, caption_size: a.likes.caption_size, item: i.id.clone(), title: i.title.clone(), song
         length: in_seconds(i.ticks), at: from, told_at: from, awake: from + STAY
         before: if from == 0.0 { i.to_lose("Started from the beginning.") } else { .None }
     }
@@ -927,19 +923,33 @@ fn App.stop_playing(mut a: App) {
     if !a.player.open { return }
     a.fill_screen(false)
     a.queue = []
+    let depth = a.player.detail_depth
     let missed = a.end_film()
-    if a.screen() is .Player { a.close_screen() }
+    if depth > 0 {
+        // Keep browsing. Skip the player and any return to the page that launched it.
+        let at = depth - 1
+        let count = 1u64
+        for n in depth..a.screens.len() {
+            if at > 0 && a.screens[n] == a.screens[at - 1] { count = n - at + 1 }
+        }
+        for _ in 0..count {
+            let _ = a.screens.try_remove(at)
+            let _ = a.behind.try_remove(at)
+        }
+    } else if a.screen() is .Player { a.close_screen() }
     if missed { a.enter() }
 }
 /// The next song or episode in the same player. The full screen stays, as does the page behind it.
 fn App.play_on(mut a: App, i: Item) {
+    let depth = a.player.detail_depth
+    if depth > 0 { a.screens[depth] = .Page { id: i.id.clone() } }
     a.missed = a.end_film()
-    a.open_film(i, 0.0)
+    a.open_film(i, 0.0, depth)
+    if a.video_page() { a.enter() }
 }
 /// Lets go of what plays and says where it was left. Whether something was missed that the page behind it needs, and that no
 /// answer will bring.
 fn App.end_film(mut a: App) -> bool {
-    a.browse_video(false)
     let last = a.player.report()
     let told = a.player.told
     if told { for c in mut a.changes { if c.id == a.player.item && c.what is .Played { c.doubt = true } } }
@@ -1051,7 +1061,7 @@ fn App.remote(mut a: App, press: Remote) {
         .Play => if !a.player.going { a.toggle() }
         .Pause => if a.player.going { a.toggle() }
         .Toggle => a.toggle()
-        .Stop => a.stop_playing()
+        .Stop => { a.browse_video(false); a.stop_playing() }
         .Skip { by } => a.jump(a.player.at + by)
         .Seek { to } => a.jump(to)
         .Volume { to } => a.set_volume(to, true)

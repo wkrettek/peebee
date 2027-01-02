@@ -1,6 +1,10 @@
 import AVKit
 import UIKit
 
+private final class VideoView: UIView {
+    override func accessibilityActivate() -> Bool { Host.shared.browseVideo(false) }
+}
+
 /// One transport for the server's tracks and the options available on the device.
 final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
     enum Layout { case full, pinned, floating }
@@ -12,6 +16,7 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
             view.isAccessibilityElement = layout == .floating
             view.accessibilityLabel = layout == .floating ? "Expand video" : nil
             view.accessibilityTraits = layout == .floating ? .button : []
+            play.accessibilityCustomActions = layout == .full ? [Host.shared.showDetails] : nil
             view.setNeedsLayout()
             show(true)
         }
@@ -60,11 +65,7 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
         return true
     }
 
-    override func accessibilityActivate() -> Bool {
-        guard layout == .floating else { return super.accessibilityActivate() }
-        Host.shared.browseVideo(false)
-        return true
-    }
+    override func loadView() { view = VideoView() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -80,7 +81,7 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
 
         button(close, "xmark", "Close") { [weak self] in self?.dismissFilm() }
         button(expand, "arrow.up.left.and.arrow.down.right", "Expand video") { Host.shared.browseVideo(false) }
-        play.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Show details") { _ in Host.shared.browseVideo(true) }]
+        play.accessibilityCustomActions = [Host.shared.showDetails]
         button(picture, "pip.enter", "Picture in Picture") { [weak self] in self?.onPicture?() }
         picture.isHidden = !AVPictureInPictureController.isPictureInPictureSupported()
         picture.isEnabled = false

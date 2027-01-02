@@ -14,6 +14,7 @@ import VideoToolbox
     private var edgeToEdge: [NSLayoutConstraint] = []
     private var expanded = false
     private let swipeUp = UISwipeGestureRecognizer()
+    let showDetails = UIAccessibilityCustomAction(name: "Show details") { _ in Host.shared.browseVideo(true) }
     private let film = Film()
     private let system = SystemPlayer()
     private var waking = false
@@ -69,7 +70,8 @@ import VideoToolbox
     @objc private func openDetails() { browseVideo(true) }
 
     @discardableResult func browseVideo(_ open: Bool) -> Bool {
-        guard !system.inPicture, app_browse_video(handle, open) else { return false }
+        guard app_browse_video(handle, open) else { return false }
+        if !open { system.restorePicture() }
         surface?.perform(Selector(("stopGlide")))
         surface?.perform(Selector(("tick:")), with: nil)
         return true
@@ -94,7 +96,7 @@ import VideoToolbox
         if pendingSystem, let page {
             system.show(from: page, film: film)
             pendingSystem = system.controller == nil
-            showFilm(true)
+            showFilm(true, system.controller?.layout ?? .full)
         }
         if resumeWhenVisible && visible {
             resumeWhenVisible = false
@@ -152,6 +154,11 @@ import VideoToolbox
         if card.slide != 0 { backGesture?.slide(opening: card.slide > 0) }
         jobs()
         let native = app_native_video(handle)
+        if showing && !native && UIAccessibility.isVoiceOverRunning {
+            let buttons = surface?.accessibilityElements as? [UIAccessibilityElement]
+            let play = buttons?.first { $0.accessibilityLabel == "Play" || $0.accessibilityLabel == "Pause" }
+            play?.accessibilityCustomActions = card.swipe_up ? [showDetails] : nil
+        }
         if showing && system.controller == nil && native { pendingSystem = true }
         if !native && system.controller != nil { system.close() }
         if pendingSystem || resumeWhenVisible { presentPlayer() }
@@ -331,7 +338,7 @@ import VideoToolbox
         return vImageUnpremultiplyData_RGBA8888(&buffer, &buffer, 0) == kvImageNoError ? pixels : nil
     }
 
-    private func showFilm(_ showing: Bool, _ layout: PlayerControls.Layout = .full) {
+    private func showFilm(_ showing: Bool, _ layout: PlayerControls.Layout) {
         film.isHidden = !showing
         UIApplication.shared.isIdleTimerDisabled = showing
         surface?.isHidden = system.controller != nil && layout == .full
