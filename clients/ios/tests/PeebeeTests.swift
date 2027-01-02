@@ -240,10 +240,12 @@ final class PeebeeTests: XCTestCase {
         picture("4 film")
         let backX = thing("Back").frame.midX
         XCTAssertLessThan(backX, 64)
-        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 40, dy: 0)),
-                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.35))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 40, dy: 0)),
+                     withVelocity: .slow, thenHoldForDuration: 0.2)
         XCTAssertTrue(thing("Play").isHittable)
-        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: app.frame.width * 0.6, dy: 0)))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: app.frame.width * 0.45, dy: 0)))
+        see("A Green Sea")
         tap("Long Drift")
 
         tap("Play")
@@ -285,6 +287,9 @@ final class PeebeeTests: XCTestCase {
         XCTAssertEqual(play.midX, app.frame.midX, accuracy: 1)
         XCTAssertGreaterThan(play.width, 120)
         picture("5 show")
+        app.swipeUp()
+        XCTAssertTrue(thing("Season 2").isHittable)
+        app.swipeDown()
         tap("Play")
         let next = system.buttons["Next episode"].firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 10))

@@ -1,5 +1,9 @@
 namespace peebee.app
 
+pub fn App.detail_card(a: App) -> bool {
+    !a.report.open && a.browsing() is .Page { .. }
+}
+
 /// The action of the topmost page, including forms that share a screen with their parent.
 pub fn App.back_action(a: App) -> Option<Msg> {
     if a.report.open { return .Some(.Back) }

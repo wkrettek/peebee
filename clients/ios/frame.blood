@@ -1,13 +1,15 @@
 /// The iPhone host and BloodViewController call the shared app here.
 namespace peebee.ios
 
+@repr(C) @derive(Copy)
+pub struct Card { pub visible: bool = false, pub slide: i32 = 0 }
+
 struct State {
     app: peebee.app.App
     surface: ui.ios.Surface<peebee.app.Msg>
     card_until: u64 = 0
     depth: u64 = 0
-    detail: bool = false
-    slide: i32 = 0
+    card: Card = Card {}
     back_from: Option<(peebee.app.Screen, peebee.app.Msg, str, peebee.app.Choosing)> = .None
     /// Text waiting for the host to copy it out.
     out: str = ""
@@ -99,18 +101,18 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
             }
         }
         // Present the movie through UIKit without flashing the shared controls underneath.
-        s.slide = 0
+        s.card.slide = 0
         if !s.app.native_video() && (s.card_until == 0 || s.app.loading_card) {
             let depth = s.app.screens.len()
-            let detail = s.app.browsing() is .Page { .. }
+            let detail = s.app.detail_card()
             if !reduced && kind != ui.engine.EV_RESIZE {
-                if detail && depth > s.depth && s.depth > 0 { s.slide = 1 }
-                if s.detail && depth < s.depth && s.app.browsing() is .Home | .Library { .. } | .Page { .. } { s.slide = -1 }
+                if detail && depth > s.depth && s.depth > 0 { s.card.slide = 1 }
+                if s.card.visible && depth < s.depth && s.app.browsing() is .Home | .Library { .. } | .Page { .. } { s.card.slide = -1 }
             }
-            s.detail = detail
+            s.card.visible = detail
             s.depth = depth
             // Present the new Metal frame and the UIKit animation in the same transaction.
-            if s.slide != 0 { s.surface.shell.core.pending_onscreen.sync_surfaces = true }
+            if s.card.slide != 0 { s.surface.shell.core.pending_onscreen.sync_surfaces = true }
             s.surface.show_single_line(handle, 0.0, 0)
         }
         let field = ui.engine.current_field(s.surface.window, s.surface.window.focused())
@@ -151,9 +153,9 @@ priv fn difference(old: [u8], new: [u8]) -> Option<(u64, u64, str)> {
     .Some((head, old.len() - tail, std.text.from_utf8_slice(new[head..new.len() - tail]) ?? return .None))
 }
 
-@export("app_slide")
-pub fn slide(handle: u64) -> i32 {
-    std.hot.try_with_box_mut<State, i32>(handle, { mut s => s.slide }) ?? 0
+@export("app_card")
+pub fn card(handle: u64) -> Card {
+    std.hot.try_with_box_mut<State, Card>(handle, { mut s => s.card }) ?? Card {}
 }
 
 @export("app_back")

@@ -14,6 +14,7 @@ final class BackGesture: NSObject, UIGestureRecognizerDelegate {
         withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .bold)))
     private var width: CGFloat = 0
     private var transition: UIViewPropertyAnimator?
+    var onCard = false
 
     init(page: UIViewController, surface: UIView, back: @escaping (Bool) -> Bool) {
         self.page = page
@@ -80,7 +81,7 @@ final class BackGesture: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        touch.startsAtLeftEdge && canBegin && back(false)
+        (touch.startsAtLeftEdge || onCard && touch.type == .direct) && canBegin && back(false)
     }
 
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
