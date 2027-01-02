@@ -269,6 +269,20 @@ final class PeebeeTests: XCTestCase {
         tap("Back")
         tap("Back")
 
+        // APP-20: the second episode's stream is delayed. Only Close is available until it starts.
+        tap("Shows")
+        tap("Fin Tales")
+        tap("Play")
+        let next = system.buttons["Next episode"].firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        next.tap()
+        XCTAssertTrue(position.waitForNonExistence(timeout: 2))
+        XCTAssertTrue(close.isHittable)
+        XCTAssertTrue(system.buttons["Pause"].firstMatch.waitForExistence(timeout: 10))
+        close.tap()
+        tap("Back")
+        tap("Back")
+
         // Peebee controls are an explicit choice, including after a relaunch.
         tap("Settings")
         if !thing("Use Peebee player").isHittable { app.swipeUp() }

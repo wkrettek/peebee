@@ -220,6 +220,15 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
         progress(film.position, playing: film.wantsPlayback)
     }
 
+    func restart() {
+        started = false
+        duration = 0
+        notice.text = nil
+        notice.isHidden = true
+        waitForVideo(true)
+        if !visible { show(true) }
+    }
+
     func detach() {
         waitForVideo(false)
         hiding?.cancel()

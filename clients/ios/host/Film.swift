@@ -180,7 +180,6 @@ final class Film: UIView {
             // AirPlay and a failed cache read reopen the same file during a switch.
             stop(keepingStage: reading?.url == url)
             player.replaceCurrentItem(with: item)
-            start = 0
         }
         if let ranges = ready?.ranges {
             reading = (url, ranges, going, audio)
@@ -447,6 +446,7 @@ final class Film: UIView {
         if !keepingStage { unstage() }
         on = false
         target = nil
+        start = 0
         choosingAudio = false
         clearWait()
         playWhenVisible = false

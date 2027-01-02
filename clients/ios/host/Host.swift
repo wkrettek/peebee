@@ -90,9 +90,9 @@ import VideoToolbox
     }
 
     func media(_ state: String, at: Double, buffered: Double) {
-        if state == "Ended" { stop() }
         if state == "Playing" && background { return film.pause() }
         hear(["Media": ["now": state, "at": at, "end": buffered.isFinite ? buffered : 0]])
+        if state == "Ended" { flushPlayback() }
     }
 
     // MARK: Talking to the app
@@ -223,10 +223,11 @@ import VideoToolbox
         case "Seek": film.seek(to: at)
         case "Alert": film.alert(at: at)
         case "Stop":
-            // A decoder retry replaces the stream inside the same player.
+            // A retry or the next episode replaces the stream in the same player.
             if app_native_video(handle), let controller = system.controller {
                 film.stop()
-                controller.waitForVideo(true)
+                system.upNext([:])
+                controller.restart()
             } else { stop() }
         default: assertionFailure("the app asked for \(name), which this host doesn't know")
         }
