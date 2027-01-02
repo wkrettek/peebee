@@ -14,8 +14,11 @@ fn collect_cards(items: [Item], first: u64, end: u64, resume: bool, mut cards: V
         let i = items[n]
         if !(i.kind is "Movie" | "Episode" | "Series") { continue }
         let id = if resume { i.resume_target() } else { i.id.clone() }
-        if is_id(id) && !cards.any({ c => c.id == id }) {
-            let wide = if id == i.id || i.wide.starts_with("/Items/$id/") { i.wide.clone() } else { "" }
+        if !is_id(id) { continue }
+        let wide = if id == i.id || i.wide.starts_with("/Items/$id/") { i.wide.clone() } else { "" }
+        if cards.find_index({ c => c.id == id }) is .Some(at) {
+            if cards[at].wide.is_empty() { cards[at].wide = wide }
+        } else {
             cards.push(ReadyCard { series: i.kind == "Series" || id != i.id, poster: i.poster.clone(), wide, id })
         }
     }
@@ -190,8 +193,10 @@ fn App.card_reply(mut a: App, want: Want, asked: u64, status: u64, body: str) {
     if want is .Cards { ids } {
         for x in items {
             let id = text(x, "Id")
-            if !ids.contains(id) || !a.cards.any({ c => c.id == id }) || a.shelf("page/$id").is_some() { continue }
+            if !ids.contains(id) || a.shelf("page/$id").is_some() { continue }
+            let .Some(n) = a.cards.find_index({ c => c.id == id }) else { continue }
             let i = item_in(x)
+            if i.wide.is_empty() && x.get_view("BackdropImageTags").is_none() { i.wide = a.cards[n].wide.clone() }
             i.credits = .Some(std.Box.new(credits(x)))
             let card = if a.screen() is .Page { id: open } && open == id { "" } else { id.clone() }
             a.put_shelf(Shelf { key: "page/$id", items: [i], old: true, card, asked })

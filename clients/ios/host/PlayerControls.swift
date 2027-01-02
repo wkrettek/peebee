@@ -7,6 +7,9 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
     private let shade = CAGradientLayer()
     private let heading = UILabel(), elapsed = UILabel(), remaining = UILabel(), notice = UILabel()
     private let slider = UISlider()
+    private let progressRed = UIColor(red: 221/255, green: 33/255, blue: 68/255, alpha: 1)
+    private let spinner = CAShapeLayer()
+    private var delay: DispatchWorkItem?
     private let close = UIButton(type: .system), play = UIButton(type: .system)
     private let back = UIButton(type: .system), forward = UIButton(type: .system)
     private let subtitles = OptionButton(type: .system), audio = OptionButton(type: .system)
@@ -18,6 +21,7 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
     private(set) lazy var options = PlayerOptions(subtitles: subtitles, audio: audio, settings: settings, native: native)
     private weak var film: Film?
     private var hiding: DispatchWorkItem?
+    private var started = false
     private var playing = false
     private var visible = true
     private var duration = 0.0
@@ -97,7 +101,7 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
         chrome.addSubview(routes)
         chrome.addSubview(tools)
         slider.accessibilityLabel = "Position"
-        slider.minimumTrackTintColor = .white
+        slider.minimumTrackTintColor = progressRed
         slider.maximumTrackTintColor = .white.withAlphaComponent(0.34)
         slider.addTarget(self, action: #selector(scrub), for: .valueChanged)
         slider.addTarget(self, action: #selector(seek), for: [.touchUpInside, .touchUpOutside])
@@ -112,6 +116,14 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
         notice.numberOfLines = 2
         notice.isHidden = true
         view.addSubview(notice)
+
+        spinner.path = UIBezierPath(arcCenter: .zero, radius: 16, startAngle: 0, endAngle: 1.55 * .pi, clockwise: true).cgPath
+        spinner.fillColor = nil
+        spinner.strokeColor = progressRed.cgColor
+        spinner.lineWidth = 3.5
+        spinner.lineCap = .round
+        spinner.isHidden = true
+        view.layer.addSublayer(spinner)
 
         swipe.maximumNumberOfTouches = 1
         down.maximumNumberOfTouches = 1
@@ -159,6 +171,7 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
         let gap = min(114, safe.width / 3)
         close.center = CGPoint(x: safe.minX + 22, y: safe.minY + 22)
         play.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        spinner.position = play.center
         back.center = CGPoint(x: bounds.midX - gap, y: bounds.midY)
         forward.center = CGPoint(x: bounds.midX + gap, y: bounds.midY)
         let width: CGFloat = picture.isHidden ? 44 : 94
@@ -184,6 +197,10 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
 
     func controls(_ data: [String: Any]) {
         heading.text = data["title"] as? String
+        if let length = data["length"] as? Double, length > 0, let film {
+            duration = length
+            progress(film.position, playing: film.wantsPlayback)
+        }
         options.controls(data)
         nextEpisode.isHidden = data["next"] as? Bool != true
         let error = data["error"] as? String ?? ""
@@ -199,13 +216,58 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
     func follow(_ film: Film) {
         self.film = film
         native.follow(film.player.currentItem)
-        progress(film.now, playing: film.wantsPlayback)
+        waitForVideo(!film.displayable)
+        progress(film.position, playing: film.wantsPlayback)
+    }
+
+    func restart() {
+        started = false
+        duration = 0
+        notice.text = nil
+        notice.isHidden = true
+        waitForVideo(true)
+        if !visible { show(true) }
     }
 
     func detach() {
+        waitForVideo(false)
         hiding?.cancel()
         native.follow(nil)
         film = nil
+    }
+
+    var showingWait: Bool { !spinner.isHidden }
+
+    func waitForVideo(_ waiting: Bool) {
+        if !started {
+            for control in chrome.subviews where control !== close { control.isHidden = waiting }
+            started = !waiting
+        }
+        guard waiting != (delay != nil) else { return }
+        film?.subtitle?.isHidden = waiting
+        if !waiting {
+            delay?.cancel()
+            delay = nil
+            spinner.isHidden = true
+            spinner.removeAllAnimations()
+            play.imageView?.isHidden = false
+            scheduleHide()
+            return
+        }
+        hiding?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let spin = CABasicAnimation(keyPath: "transform.rotation")
+            spin.toValue = 2 * Double.pi
+            spin.duration = 0.85
+            spin.repeatCount = .infinity
+            self.spinner.isHidden = false
+            self.spinner.add(spin, forKey: "spin")
+            self.play.imageView?.isHidden = true
+            if UIAccessibility.isVoiceOverRunning { UIAccessibility.post(notification: .announcement, argument: "Loading") }
+        }
+        delay = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     func progress(_ time: Double, playing: Bool) {
@@ -219,10 +281,10 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
         let length = film?.player.currentItem?.duration.seconds ?? 0
         if length.isFinite, length > 0, duration != length {
             duration = length
-            slider.maximumValue = Float(duration)
             view.setNeedsLayout()
         }
         slider.isEnabled = duration > 0
+        if slider.maximumValue != Float(duration) { slider.maximumValue = Float(duration) }
         slider.value = Float(time)
         showTime(time)
     }
@@ -242,20 +304,25 @@ final class PlayerControls: UIViewController, UIGestureRecognizerDelegate {
         hiding?.cancel()
         showTime(Double(slider.value))
     }
-    @objc private func seek() { remote(["Seek": ["to": Double(slider.value)]]) }
+    @objc private func seek() {
+        // A drag can send both valueChanged and touchUp for the same position.
+        guard let film, Float(film.position) != slider.value else { return scheduleHide() }
+        remote(["Seek": ["to": Double(slider.value)]])
+    }
     private func skip(_ by: Double) { remote(["Skip": ["by": by]]) }
     private func remote(_ press: Any) {
         guard film != nil else { return }
         scheduleHide()
         Host.shared.hear(["Remote": ["press": press]])
+        Host.shared.flushPlayback()
     }
 
     @objc private func voiceOver() { show(true) }
-    @objc private func toggle() { show(!visible) }
+    @objc private func toggle() { if started { show(!visible) } }
 
     @objc private func scheduleHide() {
         hiding?.cancel()
-        guard visible && playing && !UIAccessibility.isVoiceOverRunning else { return }
+        guard visible && playing && delay == nil && !UIAccessibility.isVoiceOverRunning else { return }
         let hide = DispatchWorkItem { [weak self] in
             guard let self, !self.slider.isTracking, self.presentedViewController == nil else { return }
             self.show(false)

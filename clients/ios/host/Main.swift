@@ -99,7 +99,10 @@ final class PlayerViewController: BloodViewController {
     var settings: [String: Any]? { didSet { if let settings { controller?.controls(settings) } } }
 
     func prepare() {
-        if controller == nil && prepared == nil { prepared = PlayerControls(subtitle) }
+        if controller == nil && prepared == nil {
+            prepared = PlayerControls(subtitle)
+            prepared?.loadViewIfNeeded()
+        }
     }
 
     func unprepare() { prepared = nil }
@@ -115,15 +118,22 @@ final class PlayerViewController: BloodViewController {
         subtitle.nativeControls = true
         vc.view.insertSubview(film, at: 0)
         film.frame = vc.view.bounds
-        follow(film)
+        vc.follow(film)
         if let tracks { vc.options.tracks(tracks) }
         if let settings { vc.controls(settings) }
-        page.present(vc, animated: false)
+        page.present(vc, animated: false) { [weak self, weak vc, weak film] in
+            guard let self, let vc, let film, self.controller === vc else { return }
+            self.connect(film, vc)
+        }
     }
 
     func follow(_ film: Film) {
         guard let controller else { return }
         controller.follow(film)
+        connect(film, controller)
+    }
+
+    private func connect(_ film: Film, _ controller: PlayerControls) {
         nowPlaying.follow(film.player)
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
         if let pip {

@@ -18,6 +18,7 @@ fn page_of(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) 
         top(a, "", mut v)
         note(a, t, mut v)
         if a.note.is_empty() && a.expects(.Shelf { key: "page/$id" }) {
+            if a.host.ios() { return waiting_ring(mut v) }
             quiet(mut v, "loading", "Loading…", t)
             v.describe(0, STATUS)
         }

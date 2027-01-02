@@ -57,7 +57,7 @@ fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
     let list = i.kind is "Series" | "MusicAlbum"
     let above = if wide && !list { std.num.max((v.height() - 540.0) * 0.38, 0.0) } else { 0.0 }
     let tint = ui.Color.over_srgb(t.bg, paint(PLATE), 0.24)
-    let behind: Option<Picture> = if a.loading_card { .None } else { a.pictures.get_cloned(a.backdrop_path(i)) }
+    let behind = a.pictures.get_cloned(a.backdrop_path(i))
     // In a browser that picture is under the canvas, so nothing may be painted over it here.
     let page = v.style(if !(behind is .Some(.Here(_, _))) { ui.Style { gradient: .Some(ui.Gradient { from: tint, to: t.bg, vertical: true }) } } else { ui.Style { bg: .Some(if a.host.web() { ui.Color.clear() } else { t.bg }) } })
     v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
@@ -209,9 +209,7 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
         }
         if a.loading_card {
             v.spacer("before", .Fill, .Fixed(gap))
-            quiet(mut v, "loading", "Loading…", t)
-            v.describe(0, STATUS)
-            return
+            return waiting_ring(mut v)
         }
         // The confirmation uses the space of the bar and its margins, so no button jumps.
         if place > 0 {

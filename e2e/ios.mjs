@@ -58,6 +58,7 @@ Dialogue: 0,0:00:00.00,0:06:40.00,Default,,0,0,0,,{\an7\pos(500,26)}South
 `)
 const { server, admin } = await readyServer(media), door = await openDoor(server.url)
 const green = await admin.movie('A Green Sea')
+door.lag(new RegExp(`/${(await admin.episodes())[1].Id}/PlaybackInfo`, 'i'), 5000)
 const clip = readFileSync(join(media, 'movies/A Green Sea (2005)/A Green Sea (2005).mp4'))
 let partial = false
 const hold = createServer(async (request, response) => {

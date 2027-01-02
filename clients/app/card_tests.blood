@@ -4,6 +4,7 @@ test "APP-17 an iPhone show opens with its plot, episodes and artwork" {
     let a = at_home()
     a.host.overlays = true
     a.host.under = true
+    a.host.readies = true
     a.avatar = ""
     a.stock("latest", [Item { id: "s1", title: "Fin Tales", kind: "Series", poster: "/Items/s1/Images/Primary?tag=p", wide: "/Items/s1/Images/Backdrop/0?tag=sky" }], 0)
     let w = ui.Scene.open<Msg>(256, 402.0, 874.0)
@@ -23,7 +24,7 @@ test "APP-17 an iPhone show opens with its plot, episodes and artwork" {
                     a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"s1","Type":"Series","Name":"Fin Tales","Overview":"A journey","ImageTags":{"Primary":"p"},"BackdropImageTags":["sky"]}]}"# })
                 } else if url.contains("/Shows/s1/Episodes") {
                     shows += 1
-                    a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"e1","Name":"The bay","Type":"Episode","SeriesId":"s1","ImageTags":{"Primary":"water"}}]}"# })
+                    a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"e1","Name":"The bay","Type":"Episode","SeriesId":"s1","RunTimeTicks":9000000000,"ImageTags":{"Primary":"water"}}]}"# })
                 }
             }
             if d is .Picture { url, .. } {
@@ -34,6 +35,7 @@ test "APP-17 an iPhone show opens with its plot, episodes and artwork" {
     }
     assert batch == 1 && shows == 1
     assert images.len() == 3 && images.any({ path => path.contains("tag=water") })
+    assert asked_how(a).is_empty()
     for n in 0..2 {
         press(mut a, .Show("s1"))
         w.invalidate()
@@ -44,7 +46,19 @@ test "APP-17 an iPhone show opens with its plot, episodes and artwork" {
         let work = a.take()
         assert !work.any({ d => d is .Picture { .. } })
         assert work.any({ d => d is .Fetch { url, .. } && url.contains("/Items/s1?") })
-        press(mut a, .Back)
+        let probes = asked_how(a)
+        assert probes.len() == 1 && probes[0].path.contains("/Items/e1/PlaybackInfo")
+        assert probes[0].body.contains("\"IsPlayback\":false")
+        a.hear(.Reply { id: probes[0].id, status: 200, body: STREAM.replace("f1", "e1") })
+        assert a.take().any({ d => d is .Ready { hls: true, at, .. } && at == 0.0 })
+        if n == 0 {
+            press(mut a, .Back)
+            assert a.take().any({ d => d is .Unready })
+        } else {
+            press(mut a, .Play { id: "e1", from: 0 })
+            assert a.take().any({ d => d is .Play { hls: true, url, .. } && url.contains("/e1/") })
+            assert !a.expects(.Stream)
+        }
     }
 }
 
@@ -62,9 +76,15 @@ test "APP-17 a prepared show follows direct playback and the next live position"
         }
     }
     a.left_at("e1", ticks(300.0))
+    a.host.readies = true
     press(mut a, .Show("s1"))
     assert a.shelf("show/s1") is .Some(s) && s.items[0].position == ticks(300.0)
+    let probes = asked_how(a)
+    assert probes.len() == 1 && probes[0].body.contains("\"StartTimeTicks\":3000000000")
     press(mut a, .Play { id: "e1", from: ticks(300.0) })
+    assert a.player.joining == probes[0].id && !a.expects(.Stream)
+    a.hear(.Reply { id: probes[0].id, status: 200, body: r#"{"MediaSources":[{"Id":"e1","SupportsDirectPlay":true}]}"# })
+    assert a.take().any({ d => d is .Play { hls: false, at, .. } && at == 300.0 })
     a.stock("show/s1", [Item { position: ticks(405.0), ..first }], a.last_id)
     assert a.player.at == 405.0
 }
@@ -81,17 +101,26 @@ test "APP-17 a newer Resume position wins even when the preview arrives last" {
         press(mut a, .Show("f1"))
         press(mut a, .Back)
         let .Some(resume) = a.waiting.find({ r => r.want == .Shelf { key: "resume" } }) else { assert false; return }
+        a.host.readies = true
+        a.likes.shows = [ShowTracks { show: "s1", audio: "eng" }]
         press(mut a, .Show("s1"))
         for first in [late, !late] {
             if first {
-                a.hear(.Reply { id: resume.id, status: 200, body: r#"{"Items":[{"Id":"f1","Type":"Movie","UserData":{"PlaybackPositionTicks":12000000000}},{"Id":"e1","Type":"Episode","SeriesId":"s1","UserData":{"PlaybackPositionTicks":4050000000}}]}"# })
+                a.hear(.Reply { id: resume.id, status: 200, body: r#"{"Items":[{"Id":"f1","Type":"Movie","UserData":{"PlaybackPositionTicks":12000000000}},{"Id":"e1","Type":"Episode","SeriesId":"s1","UserData":{"PlaybackPositionTicks":4050000000,"LastPlayedDate":"2026-01-01"}}]}"# })
             } else {
                 a.hear(.Reply { id: batch.id, status: 200, body: r#"{"Items":[{"Id":"f1","Name":"Reef","Type":"Movie","Overview":"A bay"}]}"# })
-                a.hear(.Reply { id: episodes.id, status: 200, body: r#"{"Items":[{"Id":"e1","Type":"Episode","SeriesId":"s1","UserData":{"PlaybackPositionTicks":600000000}}]}"# })
+                a.hear(.Reply { id: episodes.id, status: 200, body: r#"{"Items":[{"Id":"e1","Type":"Episode","SeriesId":"s1","RunTimeTicks":9000000000,"UserData":{"PlaybackPositionTicks":600000000}},{"Id":"e2","Type":"Episode","SeriesId":"s1","RunTimeTicks":9000000000,"UserData":{"PlaybackPositionTicks":700000000}}]}"# })
+                if !late { assert a.expects(.Readied { id: "e2", quality: 0, at: ticks(70.0) }) }
             }
         }
         assert a.shelf("show/s1") is .Some(s) && s.items[0].position == ticks(405.0)
+        let probes = asked_how(a)
+        assert probes.len() == 1 && probes[0].want == .Readied { id: "e1", quality: 0, at: ticks(405.0) }
+        a.hear(.Reply { id: probes[0].id, status: 200, body: r#"{"MediaSources":[{"Id":"e1","DefaultAudioStreamIndex":1,"MediaStreams":[{"Type":"Audio","Index":2,"Language":"eng"}]}]}"# })
+        let dub = asked_how(a)
+        assert dub.len() == 1 && dub[0].want == probes[0].want && dub[0].body.contains("\"AudioStreamIndex\":2")
         press(mut a, .Back)
+        assert asked_how(a).is_empty()
         press(mut a, .Show("f1"))
         assert a.item("f1") is .Some(i) && i.credits.is_some() && i.position == ticks(1200.0)
     }
@@ -120,4 +149,46 @@ test "APP-17 a lost connection during preparation requires a server check" {
     press(mut a, .Show("s1"))
     assert a.held.any({ w => w.want is .Shelf { key: "page/s1" } })
     assert a.expects(.Check)
+}
+
+test "APP-17 each show in Recently added opens with its own backdrop on iPhone" {
+    let a = at_home()
+    a.host.overlays = true
+    a.host.under = true
+    a.avatar = ""
+    a.stock("resume", [Item { id: "e1", title: "Pilot", kind: "Episode", series: "Bay", show: "s1", wide: "/Items/season/Images/Backdrop/0?tag=season" }], 0)
+    a.stock("latest", [
+        Item { id: "s1", title: "Bay", kind: "Series", wide: "/Items/s1/Images/Backdrop/0?tag=sky" }
+        Item { id: "s2", title: "Reef", kind: "Series", wide: "/Items/s2/Images/Backdrop/0?tag=reef" }
+    ], 0)
+    let w = ui.Scene.open<Msg>(256, 402.0, 874.0)
+    let sh = ui.Window.headless(.Dark)
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    let _ = a.follow(mut w)
+    for d in a.take() {
+        if d is .Picture { url, .. } {
+            let id: u32 = if url.contains("tag=sky") { 7 } else if url.contains("tag=reef") { 8 } else { 9 }
+            a.hear(.Picture { url: url.clone(), id })
+        } else if d is .Fetch { id, url, .. } {
+            if url.contains("ids=") {
+                a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"s1","Name":"Bay","Type":"Series","Overview":"Sailing"},{"Id":"s2","Name":"Reef","Type":"Series","Overview":"Diving"}]}"# })
+            } else if url.contains("/Episodes?") { a.hear(.Reply { id, status: 200, body: r#"{"Items":[]}"# }) }
+        }
+    }
+    for (n, image, plot) in [(0u64, 7u32, "Sailing"), (1, 8, "Diving")] {
+        w.invalidate()
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+        let card = a.home_lines().0[2][n]
+        w.input_with(mut a, .Activate { id: card }, draw, on)
+        assert !a.opening_card()
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+        assert seen(w).any({ b => b.name == plot })
+        assert sh.core.fb.images.any({ p => p.image == image })
+        assert a.card_status(true, true)
+        w.invalidate()
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+        assert sh.core.fb.images.any({ p => p.image == image })
+        let _ = a.card_status(false, false)
+        press(mut a, .Back)
+    }
 }

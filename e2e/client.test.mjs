@@ -2116,6 +2116,10 @@ const boxed = async words => {
 scenario('APP-760 dragging the slider shows the film at that place', () => striped(async ({ at, green, blue, red, sheets, bar }) => {
   assert.ok(bar.h >= 40, `the time line only hears presses over ${bar.h} points`)
   await app.hold(at(2), at(30), at(60)); await until('a green preview', () => green(60), 10000)
+  for (const second of [1, 118]) {
+    await app.pull(at(second + 0.5))
+    await until(`the slider to show ${second} s near the edge`, async () => await app.position() === second, 2000)
+  }
   await app.pull(at(100)); await until('a blue preview', () => blue(100), 2000)
   assert.ok(red(await app.picture()), 'the film stays where it was'); assert.equal(sheets(), 1, 'one sheet is enough')
   await app.release(); await until('the jump', async () => Math.abs(await app.position() - 100) <= 2, 5000); await until('the preview to go', async () => !(await green(60)), 3000)
