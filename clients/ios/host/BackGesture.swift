@@ -13,6 +13,11 @@ final class BackGesture: NSObject, UIGestureRecognizerDelegate {
     private let arrow = UIImageView(image: UIImage(systemName: "chevron.left",
         withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .bold)))
     private var width: CGFloat = 0
+    private var transition: UIViewPropertyAnimator?
+    private let pan = UIPanGestureRecognizer()
+    var onCard = false {
+        didSet { if onCard != oldValue { pan.delaysTouchesBegan = !onCard } }
+    }
 
     init(page: UIViewController, surface: UIView, back: @escaping (Bool) -> Bool) {
         self.page = page
@@ -25,21 +30,61 @@ final class BackGesture: NSObject, UIGestureRecognizerDelegate {
         arrow.backgroundColor = UIColor(red: 0.18, green: 0.48, blue: 0.47, alpha: 1)
         arrow.tintColor = .white
         overlay.addSubview(arrow)
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(drag))
+        pan.addTarget(self, action: #selector(drag))
         pan.maximumNumberOfTouches = 1
-        // Wait before sending Down. Cancelling a Down can blur a field or move a row.
+        // Cards stop a glide on contact. Elsewhere a Down can blur a field or move a row.
         pan.delaysTouchesBegan = true
         pan.delegate = self
         page.view.addGestureRecognizer(pan)
     }
 
+    func slide(opening: Bool) {
+        guard let surface, let view = surface.superview else { return }
+        transition?.stopAnimation(false)
+        transition?.finishAnimation(at: .end)
+        guard let previous = surface.snapshotView(afterScreenUpdates: false) else { return }
+        previous.frame = surface.frame
+        previous.isUserInteractionEnabled = false
+        previous.accessibilityElementsHidden = true
+        let card = opening ? surface : previous
+        let underneath = opening ? previous : surface
+        card.layer.cornerRadius = 24
+        card.clipsToBounds = true
+        let outside = CGAffineTransform(translationX: view.bounds.width, y: 0)
+        let behind = CGAffineTransform(translationX: -view.bounds.width * 0.28, y: 0)
+        if opening {
+            view.insertSubview(previous, belowSubview: surface)
+            card.transform = outside
+        } else {
+            view.insertSubview(previous, aboveSubview: surface)
+            underneath.transform = behind
+            underneath.alpha = 0.65
+        }
+        let animator = UIViewPropertyAnimator(duration: opening ? 0.30 : 0.20,
+            controlPoint1: CGPoint(x: 0.18, y: 0.85), controlPoint2: CGPoint(x: 0.32, y: 1))
+        animator.isUserInteractionEnabled = opening
+        animator.addAnimations {
+            card.transform = opening ? .identity : outside
+            underneath.transform = opening ? behind : .identity
+            underneath.alpha = opening ? 0.65 : 1
+        }
+        animator.addCompletion { [weak self] _ in
+            previous.removeFromSuperview()
+            card.layer.cornerRadius = 0
+            card.clipsToBounds = false
+            self?.transition = nil
+        }
+        transition = animator
+        animator.startAnimation()
+    }
+
     private var canBegin: Bool {
-        overlay.superview == nil && page?.presentedViewController == nil &&
-            surface?.perform(Selector(("finger"))) == nil
+        transition == nil && overlay.superview == nil && page?.presentedViewController == nil
     }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        touch.startsAtLeftEdge && canBegin && back(false)
+        (touch.startsAtLeftEdge || onCard && touch.type == .direct) && canBegin &&
+            surface?.perform(Selector(("finger"))) == nil && back(false)
     }
 
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
@@ -74,6 +119,11 @@ final class BackGesture: NSObject, UIGestureRecognizerDelegate {
             let finish = distance >= 32 && speed > -250 && distance + speed * 0.15 >= target
             if pan.state == .ended && finish && width == view.bounds.width && page?.presentedViewController == nil && back(true) {
                 surface.perform(Selector(("tick:")), with: nil)
+                if transition != nil {
+                    film?.transform = .identity
+                    overlay.removeFromSuperview()
+                    return
+                }
             }
             UIView.animate(withDuration: reduced ? 0.1 : 0.2, delay: 0, options: .curveEaseOut) {
                 surface.transform = .identity

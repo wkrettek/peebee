@@ -73,13 +73,21 @@ fn next_of(all: Vec<Item>) -> Option<u64> {
 
 /// Goes on with the show. Its place is kept until the episodes are in.
 fn next(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
-    v.row("next", ui.Box { h: .Fixed(FIELD_H), gap: 12.0, align: .Center }) { mut v =>
-        let .Some(s) = a.shelf("show/$id") else { return }
-        let .Some(n) = next_of(s.items) else { return }
-        let e = s.items[n]
-        let label = if e.position > 0 { "Resume from ${clock(e.position)}" } else { "Play" }
-        let wide = std.num.max(width(mut v, label, WATCH_FONT).ceil() + AROUND, 120.0)
-        action_button(mut v, "play", label, .Fixed(wide), FIELD_H, if e.position > 0 { .Resume } else { .Play }, .Play { id: e.id.clone(), from: e.position }, "", "", 0, false, .Some(a.plays(e)))
+    let card = a.host.ios() && !a.inline_open()
+    let group = if card { v.open_col("next", ui.Box { min_h: FIELD_H, gap: 8.0, align: .Center }) }
+        else { v.open_row("next", ui.Box { h: .Fixed(FIELD_H), gap: 12.0, align: .Center }) }
+    defer v.end(move group)
+    let .Some(s) = a.shelf("show/$id") else { return }
+    let .Some(n) = next_of(s.items) else { return }
+    let e = s.items[n]
+    let label = if e.position > 0 { "Resume from ${clock(e.position)}" } else { "Play" }
+    let wide = std.num.max(width(mut v, label, WATCH_FONT).ceil() + AROUND, 120.0)
+    if card { wide = std.num.min(room, wide + 48.0) }
+    action_button(mut v, "play", label, .Fixed(wide), FIELD_H, if e.position > 0 { .Resume } else { .Play }, .Play { id: e.id.clone(), from: e.position }, "", "", 0, false, .Some(a.plays(e)))
+    if card {
+        let font = ui.Font.sized(15.0, ui.FACE_MEDIUM)
+        say_lines(mut v, "which", wrap(mut v, e.episode_caption(true), font, room, 2), ui.Style { font, color: .Some(t.muted) })
+    } else {
         quiet(mut v, "which", wrap(mut v, e.title, ui.Font.sized(13.0, ui.FACE_REGULAR), room - wide - 12.0, 1)[0], t)
     }
 }

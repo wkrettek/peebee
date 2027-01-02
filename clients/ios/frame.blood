@@ -1,10 +1,16 @@
 /// The iPhone host and BloodViewController call the shared app here.
 namespace peebee.ios
 
+@repr(C) @derive(Copy)
+pub struct Card { pub visible: bool = false, pub slide: i32 = 0 }
+
 struct State {
     app: peebee.app.App
     surface: ui.ios.Surface<peebee.app.Msg>
+    scroll_origin: ui.canvas.Pt = ui.canvas.Pt.new(0.0, 0.0)
     card_until: u64 = 0
+    depth: u64 = 0
+    card: Card = Card {}
     back_from: Option<(peebee.app.Screen, peebee.app.Msg, str, peebee.app.Choosing)> = .None
     /// Text waiting for the host to copy it out.
     out: str = ""
@@ -74,6 +80,12 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         }
         let activate = route == ui.engine.EV_UP || route == ui.engine.EV_A11Y_ACTION || route == ui.engine.EV_KEY && a == ui.engine.HOST_KEY_ENTER
         let previous: Option<peebee.app.Screen> = if activate && s.app.browsing() is .Home | .Library { .. } { .Some(s.app.screen()) } else { .None }
+        // A drag cancels the press at its origin. Only the scroll needs that point.
+        if route == ui.engine.EV_BLUR { s.scroll_origin = ui.canvas.Pt.new(a.to_f32() / 16.0, b.to_f32() / 16.0) }
+        if route == ui.engine.EV_SCROLL {
+            s.surface.window.eph.pointer_x = s.scroll_origin.x
+            s.surface.window.eph.pointer_y = s.scroll_origin.y
+        }
         if kind == ui.engine.EV_COMMIT {
             typed(mut s, text, now_ns)
         } else if kind != ui.engine.EV_PREEDIT {
@@ -81,6 +93,10 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         }
         if route == ui.engine.EV_UP || route == ui.engine.EV_BLUR || route == ui.engine.EV_RESIZE || route == ui.engine.EV_SCROLL {
             s.app.end_touch()
+            if s.surface.window.eph.pointer is .Away {
+                s.surface.window.eph.pointer_x = -1.0
+                s.surface.window.eph.pointer_y = -1.0
+            }
         }
         // Keep a pressed card briefly. For longer waits show its title and Back.
         if previous is .Some(was) && s.app.screen() is .Page { .. } && was != s.app.screen() { s.card_until = now_ns + 200_000_000 }
@@ -96,7 +112,20 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
             }
         }
         // Present the movie through UIKit without flashing the shared controls underneath.
-        if !s.app.native_video() && (s.card_until == 0 || s.app.loading_card) { s.surface.show_single_line(handle, 0.0, 0) }
+        s.card.slide = 0
+        if !s.app.native_video() && (s.card_until == 0 || s.app.loading_card) {
+            let depth = s.app.screens.len()
+            let detail = s.app.detail_card()
+            if !reduced && kind != ui.engine.EV_RESIZE {
+                if detail && depth > s.depth && s.depth > 0 { s.card.slide = 1 }
+                if s.card.visible && depth < s.depth && s.app.browsing() is .Home | .Library { .. } | .Page { .. } { s.card.slide = -1 }
+            }
+            s.card.visible = detail
+            s.depth = depth
+            // Present the new Metal frame and the UIKit animation in the same transaction.
+            if s.card.slide != 0 { s.surface.shell.core.pending_onscreen.sync_surfaces = true }
+            s.surface.show_single_line(handle, 0.0, 0)
+        }
         let field = ui.engine.current_field(s.surface.window, s.surface.window.focused())
         let requests = s.surface.requests(if field.is_some() { MOST_TYPED } else { 0 }, false)
         // The two free bits below the editor size go to peebee_stepped.
@@ -133,6 +162,11 @@ priv fn difference(old: [u8], new: [u8]) -> Option<(u64, u64, str)> {
     let last = ui.snap_utf8_cluster(old, 0, old.len(), old.len() - tail)
     if last < old.len() - tail { tail = old.len() - ui.next_utf8_cluster(old, last, old.len()) }
     .Some((head, old.len() - tail, std.text.from_utf8_slice(new[head..new.len() - tail]) ?? return .None))
+}
+
+@export("app_card")
+pub fn card(handle: u64) -> Card {
+    std.hot.try_with_box_mut<State, Card>(handle, { mut s => s.card }) ?? Card {}
 }
 
 @export("app_back")
@@ -246,6 +280,25 @@ test "typing with the keyboard, the password included" {
         assert !back(handle, false)
         assert close(handle)
     }
+}
+
+test "APP-56 scrolling a show leaves the episodes under the old touch unhighlighted" {
+    let a = peebee.app.App.start(peebee.app.Host { server: "http://s", client: "", device: "", device_id: "", version: "", saved: "", overlays: true, under: true })
+    a.screens = [.Home, .Page { id: "s1" }]
+    a.shelves.push(peebee.app.Shelf { key: "page/s1", items: [peebee.app.Item { id: "s1", title: "Tales", kind: "Series" }] })
+    let episodes: Vec<peebee.app.Item> = []
+    for n in 0..16 { episodes.push(peebee.app.Item { id: "e$n", title: "Part $n", kind: "Episode" }) }
+    a.shelves.push(peebee.app.Shelf { key: "show/s1", items: episodes })
+    let handle = std.hot.box_new<State>(State { app: a, surface: ui.ios.Surface.new<peebee.app.Msg>(256, .Dark) })
+    let _ = event(handle, ui.engine.EV_RESIZE, 0, 390 * 16, 840 * 16, 1, false, b"")
+    let _ = event(handle, ui.engine.EV_DOWN, 0, 250 * 16, 680 * 16, 2, false, b"")
+    let _ = event(handle, ui.engine.EV_BLUR, 0, 250 * 16, 680 * 16, 3, false, b"")
+    for n in 4..9 {
+        let moved = event(handle, ui.engine.EV_SCROLL, 0, 0, -110 * 16, n, false, b"")
+        assert (moved & 32) != 0
+        assert std.hot.try_with_box_mut<State, bool>(handle, { mut s => s.surface.window.eph.hover.is_none() && s.surface.window.eph.press.is_none() }) ?? false
+    }
+    assert close(handle)
 }
 
 priv fn poster(top: f32, mut v: ui.View<peebee.app.Msg>) {

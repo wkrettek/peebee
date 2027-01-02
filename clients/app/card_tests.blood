@@ -24,7 +24,7 @@ test "APP-17 an iPhone show opens with its plot, episodes and artwork" {
                     a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"s1","Type":"Series","Name":"Fin Tales","Overview":"A journey","ImageTags":{"Primary":"p"},"BackdropImageTags":["sky"]}]}"# })
                 } else if url.contains("/Shows/s1/Episodes") {
                     shows += 1
-                    a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"e1","Name":"The bay","Type":"Episode","SeriesId":"s1","RunTimeTicks":9000000000,"ImageTags":{"Primary":"water"}}]}"# })
+                    a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"e1","Name":"The bay","Type":"Episode","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":2,"RunTimeTicks":9000000000,"ImageTags":{"Primary":"water"}}]}"# })
                 }
             }
             if d is .Picture { url, .. } {
@@ -43,6 +43,7 @@ test "APP-17 an iPhone show opens with its plot, episodes and artwork" {
         assert !a.opening_card()
         let names = seen(w)
         assert names.any({ b => b.name == "A journey" }) && names.any({ b => b.name == "The bay" })
+        assert names.any({ b => b.name == "S1E2 - The bay" })
         let work = a.take()
         assert !work.any({ d => d is .Picture { .. } })
         assert work.any({ d => d is .Fetch { url, .. } && url.contains("/Items/s1?") })
@@ -72,13 +73,18 @@ test "APP-17 a prepared show follows direct playback and the next live position"
     for n in 0..3 { frame(mut a, mut w, n, []) }
     for (id, _, path) in asked(mut a) {
         if path.contains("/Shows/s1/Episodes") {
-            a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"e1","SeriesId":"s1","Type":"Episode","RunTimeTicks":9000000000,"UserData":{"PlaybackPositionTicks":600000000}},{"Id":"e2","SeriesId":"s1","Type":"Episode"}]}"# })
+            a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"e1","SeriesId":"s1","Type":"Episode","Name":"Bay","ParentIndexNumber":2,"IndexNumber":3,"RunTimeTicks":9000000000,"UserData":{"PlaybackPositionTicks":600000000}},{"Id":"e2","SeriesId":"s1","Type":"Episode"}]}"# })
         }
     }
     a.left_at("e1", ticks(300.0))
     a.host.readies = true
     press(mut a, .Show("s1"))
     assert a.shelf("show/s1") is .Some(s) && s.items[0].position == ticks(300.0)
+    w.invalidate()
+    frame(mut a, mut w, 3, [])
+    let controls = seen(w)
+    let .Some(r) = controls.find({ b => b.name == "Resume from 5:00" }) else { assert false; return }
+    assert controls.any({ b => b.name == "S2E3 - Bay" && b.y > r.y && (b.x + b.w / 2.0 - r.x - r.w / 2.0).abs() < 1.0 })
     let probes = asked_how(a)
     assert probes.len() == 1 && probes[0].body.contains("\"StartTimeTicks\":3000000000")
     press(mut a, .Play { id: "e1", from: ticks(300.0) })

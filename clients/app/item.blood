@@ -31,8 +31,7 @@ pub struct Item {
     wide: str = "", still: str = ""
     /// Where an episode is in its season.
     number: Option<i64> = .None
-    /// Where an episode is in its show, as S1 E3.
-    spot: str = ""
+    season_number: Option<i64> = .None
     /// Whether this person may delete it, which only its own page says.
     deletes: bool = false
     /// How many of the same come before it in its list.
@@ -155,7 +154,7 @@ fn item_in(v: std.json.Value) -> Item {
     if i.kind == "Episode" {
         if number(v, "IndexNumber") > 0 {
             i.number = .Some(number(v, "IndexNumber"))
-            i.spot = episode_caption(i, number(v, "ParentIndexNumber"), number(v, "IndexNumber"))
+            if v.get_view("ParentIndexNumber") is .Some(parent) { i.season_number = parent.as_i64() }
         }
         if v.get_view("ImageTags") is .Some(tags) && !text(tags, "Primary").is_empty() { i.still = "/Items/${i.id}/Images/Primary?tag=${text(tags, "Primary")}&wide" }
     }
@@ -174,13 +173,20 @@ fn first_of(v: std.json.Value, key: str) -> Option<str> { v.get_view(key)?.at_vi
 
 
 /// A file name may repeat the series and numbers already on the card. Keep its actual title.
-fn episode_caption(i: Item, season: i64, episode: i64) -> str {
-    let place = "S$season E$episode"
+fn Item.episode_parts(i: Item, compact: bool = false) -> (str, str) {
+    let .Some(episode) = i.number else { return ("", i.title.clone()) }
+    let .Some(season) = i.season_number else { return ("", i.title.clone()) }
+    let place = if compact { "S${season}E$episode" } else { "S$season E$episode" }
     let prefix = "${i.series} S${two(season)}E${two(episode)}"
-    if i.title == prefix || i.title.is_empty() { return place }
+    if i.title == prefix { return (place, "") }
     let start = "$prefix - "
-    let title = if i.title.starts_with(start) { i.title[start.len()..i.title.len()].trim() } else { i.title.clone() }
-    if title.is_empty() { place } else { "$place · $title" }
+    (place, if i.title.starts_with(start) { i.title[start.len()..i.title.len()].trim() } else { i.title.clone() })
+}
+
+fn Item.episode_caption(i: Item, compact: bool = false) -> str {
+    let (place, title) = i.episode_parts(compact)
+    if place.is_empty() { title } else if title.is_empty() { place }
+    else if compact { "$place - $title" } else { "$place · $title" }
 }
 
 /// How much of it was watched, from 0 to 1.

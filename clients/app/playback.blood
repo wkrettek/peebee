@@ -106,9 +106,8 @@ fn App.choose_next(mut a: App, play: bool) {
 }
 
 fn Item.next_info(i: Item) -> (str, str, str) {
-    let (place, title) = if (try i.spot.find(" · ")) is .Ok(n) {
-        (i.spot[..n].clone(), i.spot[n + " · ".len()..i.spot.len()].clone())
-    } else { (i.spot.clone(), i.title.clone()) }
+    let (place, title) = i.episode_parts()
+    if title.is_empty() { title = i.title.clone() }
     let info: Vec<str> = [i.series.clone(), place.clone()]
     if i.ticks > 0 { info.push(length(i.ticks)) }
     info.retain { s => !s.is_empty() }

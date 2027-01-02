@@ -238,6 +238,15 @@ final class PeebeeTests: XCTestCase {
         see("Play")
         sleep(1)
         picture("4 film")
+        let backX = thing("Back").frame.midX
+        XCTAssertLessThan(backX, 64)
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.35))
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 40, dy: 0)),
+                     withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(thing("Play").isHittable)
+        middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: app.frame.width * 0.45, dy: 0)))
+        see("A Green Sea")
+        tap("Long Drift")
 
         tap("Play")
         // APP-20: Close returns to the film page.
@@ -272,6 +281,23 @@ final class PeebeeTests: XCTestCase {
         // APP-20: the second episode's stream is delayed. Only Close is available until it starts.
         tap("Shows")
         tap("Fin Tales")
+        see("Play")
+        XCTAssertEqual(thing("Back").frame.midX, backX, accuracy: 1)
+        let play = thing("Play").frame
+        XCTAssertEqual(play.midX, app.frame.midX, accuracy: 1)
+        XCTAssertGreaterThan(play.width, 120)
+        picture("5 show")
+        // A finger resting on a moving episode stops the list immediately, even if held.
+        let season = thing("Season 1")
+        let before = season.frame.minY
+        let row = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.8))
+        row.press(forDuration: 0.1, thenDragTo: row.withOffset(CGVector(dx: 0, dy: -110)),
+                  withVelocity: XCUIGestureVelocity(rawValue: 1150), thenHoldForDuration: 0)
+        row.press(forDuration: 1.2)
+        XCTAssertTrue(thing("Season 2").isHittable)
+        XCTAssertLessThan(before - season.frame.minY, 520)
+        picture("5 stopped show")
+        app.swipeDown()
         tap("Play")
         let next = system.buttons["Next episode"].firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 10))

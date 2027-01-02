@@ -655,7 +655,7 @@ fn going_words(i: Item) -> str {
     if i.position > 0 && i.ticks > i.position { words.push("${length(i.ticks - i.position)} left") }
     else if !i.series.is_empty() { words.push("Next episode") }
     if !i.series.is_empty() {
-        words.push(if i.spot.is_empty() { i.title.clone() } else { i.spot.clone() })
+        words.push(i.episode_caption())
     } else if i.year is .Some(y) { words.push("$y") }
     std.text.join(words, " · ")
 }
