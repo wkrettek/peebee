@@ -215,7 +215,8 @@ import VideoToolbox
         case "Drop": if let id = d["id"] as? UInt32 { ui_metal_release_image(peebee_renderer(surface), id) }
         case "Ready":
             film.prepare(url, at: at, hls: d["hls"] as? Bool ?? false, tag: d["tag"] as? String ?? "",
-                         size: d["size"] as? Int64 ?? 0, container: d["container"] as? String ?? "")
+                         size: d["size"] as? Int64 ?? 0, container: d["container"] as? String ?? "",
+                         remux: Remux(url, original: d["original"] as? [String: Any]))
         case "Only": VideoRanges.clear()
         case "Unready": system.unprepare(); film.unprepare()
         case "Stage": film.stage(url, audio: Film.Audio(d))
@@ -223,7 +224,8 @@ import VideoToolbox
         case "Play":
             let going = !background && (d["going"] as? Bool ?? true)
             resumeWhenVisible = going && !visible
-            film.play(url, at: at, going: going && !resumeWhenVisible, audio: Film.Audio(d))
+            film.play(url, at: at, going: going && !resumeWhenVisible, audio: Film.Audio(d),
+                      remux: Remux(url, original: d["original"] as? [String: Any]))
         case "NativePlayer":
             pendingSystem = true
             presentPlayer()

@@ -131,6 +131,7 @@ c84a038ab0ae1798 DIFF-2021 a film that breaks off ends there
 ac2a00ac04b3aaf6 PICK-8 AV1 is played as it is by a device that takes it
 4535756f907c03d9 HLS-9 av1 is repacked, not encoded
 ef33db7518ecb7d9 HLS-9 hevc is repacked, not encoded
+930de63a74777c53 HLS-9 a device that plays hvc1 gets hev1 repackaged
 962f875de993a5ff HLS-9 vp9 is repacked, not encoded
 d925f8dcdbb52728 HLS-9 a 4K film in HDR is repacked
 336d93742f366541 HLS-10 a late piece of a repacked film can be asked for first

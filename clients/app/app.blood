@@ -8,6 +8,10 @@ namespace peebee.app
 fn Host.web(h: Host) -> bool { h.overlays && !h.under }
 fn Host.ios(h: Host) -> bool { h.overlays && h.under }
 
+/// The original tracks, for choosing a copy from a streaming playlist.
+@derive(std.Json, Eq, Show)
+pub struct Original { pub codec: str, pub hdr: bool, pub audio: bool }
+
 /// Something only the host can do.
 @derive(std.Json, Eq, Show)
 pub enum Do {
@@ -42,7 +46,7 @@ pub enum Do {
     /// tells a playlist from a file. `sound` is which of the file's own streams should be heard, or -1 if the server didn't say. Answer with [[Event.Media]] from
     /// now on.
     Play {
-        url: str, hls: bool, at: f64, going: bool, sound: i64
+        url: str, hls: bool, at: f64, going: bool, sound: i64, original: Option<Original> = .None
         @std.Json(rename: "audioCount") audio_count: i64, @std.Json(rename: "audioOrdinal") audio_ordinal: i64
     }
     /// Decode alongside the current film until the pictures match its clock.
@@ -66,8 +70,8 @@ pub enum Do {
     /// about `at`. Get as far with it as can be without showing or playing anything, and say nothing of it. After
     /// [[Do.Unready]] it won't come. Only for hosts that said they want to know. With `keep` its start stays on the disk, so
     /// that a later start needs no server. Say [[Event.Laid]] when that is done, or can't be.
-    /// With `hls`, get only the playlist unless the server explicitly permits preloading.
-    Ready { url: str, at: f64, sound: i64, keep: bool = false, hls: bool = false, tag: str = "", size: i64 = 0, container: str = "" }
+    /// With `hls`, get only the playlist unless the server can copy the picture and sound.
+    Ready { url: str, at: f64, sound: i64, keep: bool = false, hls: bool = false, tag: str = "", size: i64 = 0, container: str = "", original: Option<Original> = .None }
     Unready
     /// Of all that [[Do.Ready]] kept on the disk, only the starts of these may stay.
     Only { urls: Vec<str> }
@@ -846,6 +850,10 @@ fn is_id(s: str) -> bool {
 
 fn App.ask(mut a: App, move want: Want, method: str, path: str, body: str) {
     // An answer that comes late must not replace a newer one.
+    if !a.host.overlays && want is .Readied { id, .. } {
+        if a.waiting.any({ w => w.want == want && w.body == body }) || a.held.any({ w => w.want == want && w.body == body }) { return }
+        a.disregard { old => old is .Readied { id: item, .. } && item == id }
+    }
     if want is .Shelf { .. } | .Views | .People | .Plugins | .Inside { .. } | .Collected {
         a.disregard { old => old == want }
         a.failed.retain { w => w.want != want }
@@ -1161,9 +1169,9 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         return a.cannot_play("Check your connection to the server and try again.")
     }
     // Then the film only starts a little later.
-    if w.want is .Readied { .. } && status != 200 && status != 401 {
+    if w.want is .Readied { id: item, .. } && status != 200 && status != 401 {
         // Without a line all the others would fail too.
-        if status != 0 { a.laid_one() }
+        if status != 0 { if a.laying == item { a.laid_one() } else { a.lay_next() } }
         return
     }
     // This only helps to choose the first screen, and signing in says what is wrong.

@@ -440,7 +440,12 @@ fn App.page_start(a: App, id: str) -> Option<Item> {
     a.item(id)
 }
 fn App.offers(a: App, id: str, item: str) -> bool {
-    id == item || a.host.ios() && a.page_start(id) is .Some(i) && i.id == item
+    if id == item { return true }
+    if !a.host.ios() { return false }
+    if a.shelf("show/$id").is_none() && a.expects(.Shelf { key: "show/$id" }) {
+        return a.laying == item && a.item(item) is .Some(i) && i.show == id
+    }
+    a.page_start(id) is .Some(i) && i.id == item
 }
 /// The film that the host gets ready isn't wanted once its page is left, except for the film itself.
 fn App.tidy_ready(mut a: App) {
@@ -454,7 +459,7 @@ fn App.tidy_ready(mut a: App) {
 fn App.ready_for(a: App, id: str, at: i64) -> bool {
     if a.ready != id { return false }
     if a.prepared is .Some(p) { return p.item == id && p.quality == a.likes.quality && (!a.host.overlays || p.at == at) }
-    a.host.ios() && a.how.any({ k => k.item == id && k.most == a.likes.quality && k.at == at })
+    a.how.any({ k => k.item == id && k.most == a.likes.quality && k.at == at })
 }
 /// Asks how the film would be played. The server mustn't convert anything for somebody who only looks. It only says how
 /// it would, and begins with the first piece that is asked for.
@@ -482,9 +487,10 @@ fn App.got_ready(mut a: App, item: str, at: i64, v: std.json.Value) {
     let follows = (a.screen() is .Player || a.browsing_video()) && a.player.next == item && a.player.laid
     let hovered = !a.player.open && a.is_hovered(item)
     let offered = !a.browsing_video() && a.screen() is .Page { id } && a.offers(id, item)
-    if !lays && !follows && !hovered && !offered { return }
-    let .Some(s) = first_source(v) else { return }
+    if !lays && !follows && !hovered && !offered { return a.lay_next() }
+    let .Some(s) = first_source(v) else { if lays { a.laid_one() }; return }
     let direct = truth(s, "SupportsDirectPlay")
+    if lays && !a.host.overlays && a.going_on().any({ i => i.id == item && i.position != at }) { return a.lay_next() }
     if !direct && lays && !a.host.overlays { return a.laid_one() }
     let (usual, liked) = (number(s, "DefaultAudioStreamIndex"), a.liked_sound(item, s))
     if a.usual.item != item && (direct && !a.ours && unsure_of_sound(s) || liked >= 0 && liked != usual) {
@@ -512,13 +518,32 @@ fn App.direct_start(mut a: App, source: view std.json.Value, move url: str, at: 
 /// A film as the server would convert it, at the quality `quality`, and the whole `answer` that said so.
 struct Prepared { item: str, quality: i64, at: i64, answer: str }
 
+fn App.original(a: App, source: view std.json.Value) -> Option<Original> {
+    if !a.host.overlays || a.ours || a.selected_quality() > 0 || text(source, "TranscodingContainer") != "mp4" { return .None }
+    let streams = source.get_view("MediaStreams") ?? return .None
+    let (codec, hdr, audio) = ("", false, false)
+    for n in 0..streams.len() {
+        let .Some(t) = streams.at_view(n) else { continue }
+        match text(t, "Type") {
+            "Video" if codec.is_empty() => {
+                codec = text(t, "Codec")
+                hdr = text(t, "VideoRange") == "HDR"
+            }
+            "Audio" => audio = true
+            "Subtitle" if text(t, "DeliveryMethod") == "Encode" && number(t, "Index") == usual_stream(source, "DefaultSubtitleStreamIndex") => return .None
+            _ => {}
+        }
+    }
+    if codec.is_empty() { .None } else { .Some(Original { codec, hdr, audio }) }
+}
+
 /// Has the host fetch the list of the pieces, so that Play only has to wait for the first of them.
 fn App.prepare(mut a: App, item: str, at: i64, source: view std.json.Value, v: view std.json.Value) {
     let stream = text(source, "TranscodingUrl")
     if stream.is_empty() { return }
     a.prepared = .Some(Prepared { item: item.clone(), quality: a.likes.quality, at, answer: v.encode() })
     a.ready = item.clone()
-    a.todo.push(.Ready { url: "${a.me.server}$stream", at: in_seconds(at), sound: -1, hls: true })
+    a.todo.push(.Ready { url: "${a.me.server}$stream", at: in_seconds(at), sound: -1, hls: true, original: a.original(source) })
 }
 /// Whether the prepared answer started playback or requested a stream for the chosen tracks.
 fn App.start_prepared(mut a: App) -> bool {
@@ -623,7 +648,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
         a.direct_start(s, url.clone(), a.player.at, -1, false)
     }
     let (sound, audio_count, audio_ordinal) = a.file_sound(a.player.direct, a.player.tongue)
-    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, sound, audio_count, audio_ordinal })
+    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, sound, audio_count, audio_ordinal, original: if a.player.encoded || burn { .None } else { a.original(s) } })
     if a.system_player() && a.player.system_controls { a.todo.push(.NativePlayer) }
     a.ready = ""
     // After a film that had to be converted after all, they are here or on their way.

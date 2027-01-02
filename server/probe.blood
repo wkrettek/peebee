@@ -53,6 +53,10 @@ priv fn media(v: std.json.Value) -> peebee.Media {
         let .Some(s) = streams.at_view(i) else { continue }
         let kind = match peebee.field(s, "codec_type") { "video" => "Video", "audio" => "Audio", "subtitle" => "Subtitle", _ => continue }
         let t = peebee.Track { index: int_at(s, "index"), kind, codec: peebee.field(s, "codec_name") }
+        if t.codec == "hevc" {
+            let tag = peebee.field(s, "codec_tag_string")
+            if tag is "hev1" | "hvc1" { t.codec_tag = tag }
+        }
         t.profile = peebee.field(s, "profile")
         t.pixels = peebee.field(s, "pix_fmt")
         t.width = int_at(s, "width")

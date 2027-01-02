@@ -1,6 +1,7 @@
 // Plays films in the <video> element under the canvas, as the app asks, and says where they are.
 import { rate } from './rate.js'
 const FILM = 2_000_000_000 // `FILM` in app/player.blood
+const hdrScreen = () => matchMedia('(dynamic-range: high), (video-dynamic-range: high)').matches
 
 // What this browser can decode. It is asked, never guessed from its name.
 export function abilities() {
@@ -14,17 +15,19 @@ export function abilities() {
   for (const [Container, type] of [['mp3', 'audio/mpeg'], ['flac', 'audio/flac']]) {
     if (v.canPlayType(type)) direct.push({ Type: 'Audio', Container, AudioCodec: Container })
   }
+  const hvc1Only = sure(`video/mp4; codecs="${video.hevc}"`) && !sure(`video/mp4; codecs="${video.hevc.replace('hvc1', 'hev1')}"`)
   // More than 8 bits a colour is a different decoder.
   const deep = { h264: 'avc1.6e0028', hevc: 'hvc1.2.4.L120.90', av1: 'av01.0.08M.10', vp9: 'vp09.02.40.10' }
   const flat = Object.keys(deep).filter(c => !sure(`video/mp4; codecs="${deep[c]}"`)).join()
   // A browser may decode 10 bits and still show an HDR film pale on an ordinary screen.
-  const hdr = matchMedia('(dynamic-range: high), (video-dynamic-range: high)').matches
+  const hdr = hdrScreen()
   const h264 = sure('video/mp4; codecs="avc1.640034"') ? '52' : '41'
   // What a stream can bring as it is in the file, in pieces of MP4. `hls.js` hands them to the browser this way.
   const source = self.ManagedMediaSource ?? self.MediaSource, takes = c => source?.isTypeSupported(`video/mp4; codecs="${c}"`)
-  const newer = ['av1', 'hevc', 'vp9'].filter(c => takes(video[c])).join(), sounds = ['aac', 'ac3', 'eac3', 'flac', 'opus'].filter(c => takes(audio[c])).join()
+  // Jellyfin also uses this list when it has to encode the picture.
+  const newer = ['h264', 'av1', 'hevc', 'vp9'].filter(c => takes(video[c])).join(), sounds = ['aac', 'ac3', 'eac3', 'flac', 'opus'].filter(c => takes(audio[c])).join()
   // hls.js shows each piece at its own time, wherever the playlist says it begins.
-  return { direct, hdr, h264, flat, newer, sounds, pieces: !!source && !v.webkitSetPresentationMode }
+  return { direct, hdr, h264, hvc1Only, flat, newer, sounds, pieces: !!source && !v.webkitSetPresentationMode }
 }
 
 // `hear` gets the app's events. The jobs are the app's `Do`s of the same names.
@@ -94,7 +97,7 @@ export function player(v, hear) {
   // Nothing comes after what is loaded, and that has been shown.
   const finish = () => { if (over && on && !v.paused && v.readyState < 3) { over = false; say('Ended') } }
   const jobs = {
-    async Play({ url, hls: list, at, going }) {
+    async Play({ url, hls: list, at, going, original }) {
       clear(); on = true; start = at; wanted = going; wait()
       const mine = turn
       // Chrome can play a playlist by itself, and starts a film sooner than `hls.js`. But a jump first waits for the
@@ -111,8 +114,17 @@ export function player(v, hear) {
         if (mine !== turn) return
         if (!Hls?.isSupported()) return say('Failed')
         const follow = rate(), have = () => { const t = v.currentTime; return Math.max(loaded(t, 0.1) - t, 0) }
-        // With minutes of film in hand, a better quality would be seen only after all of that.
-        hls = new Hls({ startPosition: start, ...(/&Follows=1\b/.test(url) && { maxMaxBufferLength: 30, xhrSetup: (x, piece) => { const other = follow.address(piece, have()); if (other !== piece) x.open('GET', other, true) } }) })
+        const config = { startPosition: start }
+        if (original?.hdr && hdrScreen()) config.videoPreference = { preferHDR: true }
+        if (/&Follows=1\b/.test(url)) {
+          // With minutes of film in hand, a better quality would be seen only after all of that.
+          config.maxMaxBufferLength = 30
+          config.xhrSetup = (x, piece) => { const other = follow.address(piece, have()); if (other !== piece) x.open('GET', other, true) }
+        } else if (original && start > 0) {
+          // Jellyfin can start a second job at zero if the header beats the resume segment.
+          config.xhrSetup = (_, piece) => { if (piece.includes('/hls1/main/-1.mp4?')) return new Promise(done => setTimeout(done, 16)) }
+        }
+        hls = new Hls(config)
         // A server that can't convert the film says 500 each time, and 404 if its file is gone. By itself this would
         // go on asking for a minute, while the person waits. A connection that is gone may well come back, though.
         let refused = 0, last = -1
