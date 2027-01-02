@@ -270,6 +270,7 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         if it.x > row.x { a.resume_from += 1 }
         a.glide = Glide {}
         a.moved = true
+        a.lay_next()
     }
     // The header and mini-player are outside the scrolling list.
     let mini = a.player.song && !(a.screen() is .Player)
@@ -464,6 +465,7 @@ fn App.step(mut a: App, way: Way) -> bool {
             if way == .Right && at + 1 == a.wide && start + a.wide < count || way == .Left && at == 0 && start > 0 {
                 a.glide = Glide {}
                 a.resume_from = if way == .Right { start + 1 } else { start - 1 }
+                a.lay_next()
                 a.going = a.home_lines().0[line][at]
                 a.going_line = line
                 return true

@@ -4,8 +4,12 @@ namespace peebee.app
 const IOS_FILES: str = "mp4,m4v,mov"
 const IOS_AUDIO: str = "aac,ac3,eac3,mp3,flac,alac"
 
+// Older libraries can lack a tag. Repackage those MP4s too, keeping the original picture.
+const HVC1: str = r#"{"Type":"Video","Codec":"hevc","Container":"mp4,m4v,mov","Conditions":[{"Condition":"NotEquals","Property":"VideoCodecTag","Value":"hev1","IsRequired":true}]}"#
+
 priv fn stream_profile(container: str, video: str, audio: str, channels: u64 = 2) -> str {
-    "{\"Container\":\"$container\",\"Type\":\"Video\",\"Protocol\":\"hls\",\"Context\":\"Streaming\",\"VideoCodec\":${std.json.encode<str>(video)},\"AudioCodec\":${std.json.encode<str>(audio)},\"MaxAudioChannels\":\"$channels\"}"
+    let length = if container == "mp4" { "\"SegmentLength\":3," } else { "" }
+    "{\"Container\":\"$container\",$length\"Type\":\"Video\",\"Protocol\":\"hls\",\"Context\":\"Streaming\",\"VideoCodec\":${std.json.encode<str>(video)},\"AudioCodec\":${std.json.encode<str>(audio)},\"MaxAudioChannels\":\"$channels\"}"
 }
 
 priv fn profile(name: str, direct: str, rules: str, pieces: Option<bool>, streams: str) -> str {
@@ -30,6 +34,7 @@ fn capabilities(host: std.json.Value) -> str {
         let audio = "aac,ac3,eac3"
         let direct = "[{\"Container\":\"$IOS_FILES\",\"Type\":\"Video\",\"VideoCodec\":\"$video\",\"AudioCodec\":\"$IOS_AUDIO\"}]"
         let rules = video_rule("h264", "${limit("VideoLevel", "52")},$depth")
+        rules.push(",$HVC1")
         // Jellyfin uses the first profile for forced conversion.
         let streams = "${stream_profile("ts", "h264", audio, 6)},${stream_profile("mp4", video, audio, 6)}"
         return profile("Peebee iOS", direct, rules, .None, streams)
@@ -40,9 +45,10 @@ fn capabilities(host: std.json.Value) -> str {
     // A browser plays the first audio track and shows both fields of interlaced video at once.
     rules.push("{\"Type\":\"VideoAudio\",\"Conditions\":[${limit("IsSecondaryAudio", "false", "Equals")}]}")
     rules.push(video_rule("h264", "${limit("VideoLevel", text(c, "h264"))},${limit("IsInterlaced", "true", "NotEquals")}"))
+    if truth(c, "hvc1Only") { rules.push(HVC1.clone()) }
     let flat = text(c, "flat")
     if !flat.is_empty() { rules.push(video_rule(flat, depth)) }
     let newer = text(c, "newer")
-    let extra = if newer.is_empty() { "" } else { "${stream_profile("mp4", newer, text(c, "sounds"))}," }
-    profile("Peebee Web", direct.encode(), std.text.join(rules, ","), .Some(truth(c, "pieces")), "$extra${stream_profile("ts", "h264", "aac")}")
+    let extra = if newer.is_empty() { "" } else { ",${stream_profile("mp4", newer, text(c, "sounds"))}" }
+    profile("Peebee Web", direct.encode(), std.text.join(rules, ","), .Some(truth(c, "pieces")), "${stream_profile("ts", "h264", "aac")}$extra")
 }

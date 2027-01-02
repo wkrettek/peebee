@@ -152,6 +152,7 @@ pub fn begin(mut j: peebee.J, t: peebee.Track, index: i64, path: str) {
     let video = t.kind == "Video"
     j.open("{")
     j.s("Codec", known_as(t.codec))
+    if !t.codec_tag.is_empty() { j.s("CodecTag", t.codec_tag) }
     if !t.lang.is_empty() { j.s("Language", language_code(t.lang) ?? t.lang) }
     if !t.title.is_empty() { j.s("Title", t.title) }
     j.s("DisplayTitle", if path.is_empty() { title(t) } else { "${title(t)} - External" })

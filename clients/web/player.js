@@ -1,6 +1,7 @@
 // Plays films in the <video> element under the canvas, as the app asks, and says where they are.
 import { rate } from './rate.js'
 const FILM = 2_000_000_000 // `FILM` in app/player.blood
+const hdrScreen = () => matchMedia('(dynamic-range: high), (video-dynamic-range: high)').matches
 
 // What this browser can decode. It is asked, never guessed from its name.
 export function abilities() {
@@ -14,17 +15,19 @@ export function abilities() {
   for (const [Container, type] of [['mp3', 'audio/mpeg'], ['flac', 'audio/flac']]) {
     if (v.canPlayType(type)) direct.push({ Type: 'Audio', Container, AudioCodec: Container })
   }
+  const hvc1Only = sure(`video/mp4; codecs="${video.hevc}"`) && !sure(`video/mp4; codecs="${video.hevc.replace('hvc1', 'hev1')}"`)
   // More than 8 bits a colour is a different decoder.
   const deep = { h264: 'avc1.6e0028', hevc: 'hvc1.2.4.L120.90', av1: 'av01.0.08M.10', vp9: 'vp09.02.40.10' }
   const flat = Object.keys(deep).filter(c => !sure(`video/mp4; codecs="${deep[c]}"`)).join()
   // A browser may decode 10 bits and still show an HDR film pale on an ordinary screen.
-  const hdr = matchMedia('(dynamic-range: high), (video-dynamic-range: high)').matches
+  const hdr = hdrScreen()
   const h264 = sure('video/mp4; codecs="avc1.640034"') ? '52' : '41'
   // What a stream can bring as it is in the file, in pieces of MP4. `hls.js` hands them to the browser this way.
   const source = self.ManagedMediaSource ?? self.MediaSource, takes = c => source?.isTypeSupported(`video/mp4; codecs="${c}"`)
-  const newer = ['av1', 'hevc', 'vp9'].filter(c => takes(video[c])).join(), sounds = ['aac', 'ac3', 'eac3', 'flac', 'opus'].filter(c => takes(audio[c])).join()
+  // Jellyfin also uses this list when it has to encode the picture.
+  const newer = ['h264', 'av1', 'hevc', 'vp9'].filter(c => takes(video[c])).join(), sounds = ['aac', 'ac3', 'eac3', 'flac', 'opus'].filter(c => takes(audio[c])).join()
   // hls.js shows each piece at its own time, wherever the playlist says it begins.
-  return { direct, hdr, h264, flat, newer, sounds, pieces: !!source && !v.webkitSetPresentationMode }
+  return { direct, hdr, h264, hvc1Only, flat, newer, sounds, pieces: !!source && !v.webkitSetPresentationMode }
 }
 
 // `hear` gets the app's events. The jobs are the app's `Do`s of the same names.
@@ -72,6 +75,7 @@ export function player(v, hear) {
   function clear() {
     on = false; turn++; alert = -1; ready(); clearTimeout(alarm); clearTimeout(patience); times = 0
     hls?.destroy(); hls = null; over = false
+    v.onloadedmetadata = null
     v.pause(); v.removeAttribute('src'); v.load()
   }
   const go = () => v.play().catch(e => { if (e.name === 'NotAllowedError') say('Paused') }) // Other failures come as `error`.
@@ -94,7 +98,7 @@ export function player(v, hear) {
   // Nothing comes after what is loaded, and that has been shown.
   const finish = () => { if (over && on && !v.paused && v.readyState < 3) { over = false; say('Ended') } }
   const jobs = {
-    async Play({ url, hls: list, at, going }) {
+    async Play({ url, hls: list, at, going, original }) {
       clear(); on = true; start = at; wanted = going; wait()
       const mine = turn
       // Chrome can play a playlist by itself, and starts a film sooner than `hls.js`. But a jump first waits for the
@@ -111,11 +115,27 @@ export function player(v, hear) {
         if (mine !== turn) return
         if (!Hls?.isSupported()) return say('Failed')
         const follow = rate(), have = () => { const t = v.currentTime; return Math.max(loaded(t, 0.1) - t, 0) }
-        // With minutes of film in hand, a better quality would be seen only after all of that.
-        hls = new Hls({ startPosition: start, ...(/&Follows=1\b/.test(url) && { maxMaxBufferLength: 30, xhrSetup: (x, piece) => { const other = follow.address(piece, have()); if (other !== piece) x.open('GET', other, true) } }) })
+        const config = { startPosition: start }
+        if (original?.hdr && hdrScreen()) config.videoPreference = { preferHDR: true }
+        if (/&Follows=1\b/.test(url)) {
+          // With minutes of film in hand, a better quality would be seen only after all of that.
+          config.maxMaxBufferLength = 30
+          config.xhrSetup = (x, piece) => { const other = follow.address(piece, have()); if (other !== piece) x.open('GET', other, true) }
+        } else if (original) {
+          // Jellyfin can start a second job at zero if the header beats the resume segment.
+          let release
+          const first = new Promise(done => { release = done })
+          const ready = () => { release?.(); release = null }
+          config.xhrSetup = (xhr, piece) => {
+            if (!release || !start || !piece.includes('/hls1/main/')) return
+            if (piece.includes('/-1.mp4?')) { setTimeout(ready, 500); return first }
+            xhr.addEventListener('readystatechange', () => { if (xhr.readyState >= 2) ready() })
+          }
+        }
+        hls = new Hls(config)
         // A server that can't convert the film says 500 each time, and 404 if its file is gone. By itself this would
         // go on asking for a minute, while the person waits. A connection that is gone may well come back, though.
-        let refused = 0, last = -1
+        let refused = 0, last = -1, blockedAt = -1
         hls.on(Hls.Events.FRAG_LOADED, (_, e) => {
           refused = 0
           clearTimeout(patience)
@@ -128,7 +148,12 @@ export function player(v, hear) {
         })
         hls.on(Hls.Events.ERROR, (_, e) => {
           const httpErr = e.response?.code >= 400
-          if (e.fatal || httpErr && ++refused === 3) {
+          // Firefox can play HEVC from the beginning yet buffer no frames at a later keyframe.
+          const noProgress = e.details === Hls.ErrorDetails.BUFFER_APPEND_NO_PROGRESS
+          if (noProgress) blockedAt = v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0
+          const missed = noProgress && (v.seeking || v.readyState < 2) && !loaded(at(), 0.1)
+          const blocked = e.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR && Math.abs(at() - blockedAt) < 0.1
+          if (e.fatal || missed || blocked || httpErr && ++refused === 3) {
             clearTimeout(patience); patience = 0
             hls?.stopLoad()
             return say('Failed')
@@ -144,9 +169,13 @@ export function player(v, hear) {
     Resume() { wanted = true; go() },
     Seek({ at }) {
       start = at; alert = -1; clearTimeout(alarm); clearTimeout(patience); times = 0
-      // Nobody needs the piece that is on its way any more. While the place is loaded already, there is nothing to hurry.
+      // Keep the first header request alive. WebKit can forget an earlier seek when that header arrives.
+      if (hls && !v.readyState) {
+        hls.config.startPosition = at
+        v.onloadedmetadata = () => { v.onloadedmetadata = null; v.currentTime = start }
+        return
+      }
       const again = hls?.levels.length && (!loaded(at, 0, 0.1) || over); over = false
-      // Until the list is here there is nothing else to stop, and it wouldn't be asked for again.
       if (again) hls.stopLoad(); else if (hls) hls.config.startPosition = at
       v.currentTime = at
       if (again) hls.startLoad(at)

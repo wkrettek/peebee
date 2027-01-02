@@ -436,6 +436,7 @@ priv fn mp4_track(b: [u8], trak: Part, index: i64, clock: u64) -> Option<(peebee
     match t.kind {
         "Video" => {
             t.codec = if is_box(entry.name, "avc1") { "h264" } else if is_box(entry.name, "hvc1") || is_box(entry.name, "hev1") { "hevc" } else if is_box(entry.name, "av01") { "av1" } else { return .None }
+            if t.codec == "hevc" { t.codec_tag = if is_box(entry.name, "hev1") { "hev1" } else { "hvc1" } }
             t.width = number(eb, 24, 2)?.to_i64()
             t.height = number(eb, 26, 2)?.to_i64()
             t.fps = if time > 0 { tidy(frames.to_f64() * 10_000_000.0 / time.to_f64()) } else { 0.0 }

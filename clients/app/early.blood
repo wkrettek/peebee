@@ -59,21 +59,48 @@ fn App.start_alone(mut a: App) {
     let _ = a.start_known()
 }
 
+fn App.continue_moving(a: App) -> bool {
+    a.glide.until != 0 || a.pan is .Some(p) && p.row is .Continue
+}
+
+fn App.going_order(a: App, all: Vec<Item>) -> Vec<u64> {
+    let count = std.num.min(all.len(), LAID)
+    let order: Vec<u64> = []
+    if count == 0 { return order }
+    let start = a.resume_start(all.len(), a.wide)
+    let end = a.resume_end(all.len(), a.wide)
+    for n in start..end { if order.len() < count { order.push(n) } }
+    for n in 0..all.len() {
+        if order.len() >= count { break }
+        if n < start || n >= end { order.push(n) }
+    }
+    order
+}
+
 /// The next film on Home whose start isn't kept yet. One after the other, and only while nothing else goes on.
 fn App.lay_next(mut a: App) {
-    if !a.host.readies || !(a.screen() is .Home) || a.player.open || a.is_old("resume") || a.is_old("next") { return }
+    if !a.host.readies || !a.signed_in() || !(a.screen() is .Home) || a.player.open || a.is_old("resume") || a.is_old("next") || a.continue_moving() { return }
+    if a.hover is .Some(h) && a.is_hovered(h.item) {
+        if a.shows_card(h.item) { return }
+        a.hover = .None
+        a.tidy_ready()
+    }
     if a.host.overlays { return a.lay_first() }
-    if !a.ready.is_empty() || a.waiting.any({ w => w.want is .Readied { .. } }) { return }
+    let busy = a.waiting.any({ w => w.want is .Readied { .. } }) || a.held.any({ w => w.want is .Readied { .. } })
+    if !a.ready.is_empty() || busy && !a.laying.is_empty() { return }
     let all = a.going_on()
-    for n in 0..std.num.min(all.len(), LAID) {
+    for n in a.going_order(all) {
         let i = all[n]
         if i.ticks == 0 || a.laid.contains(a.place_of(i)) { continue }
+        if busy && !a.expects(.Readied { id: i.id.clone(), quality: a.likes.quality, at: i.position }) { return }
         a.laying = i.id.clone()
         a.laying_at = i.position
+        if busy { return }
         a.usual = Usual {}
         return a.ask_how(i.id, i.position)
     }
     a.laying = ""
+    a.laying_at = 0
     // Home is up to date, and all of it is ready. What isn't on it any more is watched, or was taken from this person.
     if a.shelf("resume") is .Some(_) && a.shelf("next") is .Some(_) {
         let urls: Vec<str> = []
@@ -83,6 +110,11 @@ fn App.lay_next(mut a: App) {
 }
 
 fn App.cancel_probes(mut a: App) {
+    for w in a.waiting {
+        if w.id == a.player.joining || !(w.want is .Readied { .. }) { continue }
+        let request = w.id
+        a.todo.retain { d => !(d is .Fetch { id, .. } && id == request || d is .Wake { id, .. } && id == WAKE_PREPARE + request) }
+    }
     a.waiting.retain { w => w.id == a.player.joining || !(w.want is .Readied { .. }) }
     a.held.retain { w => !(w.want is .Readied { .. }) }
 }
@@ -91,17 +123,29 @@ fn App.forget_preparation(mut a: App) {
     a.usual = Usual {}
     a.laid.clear()
     a.laying = ""
+    a.laying_at = 0
     a.player.laid = false
     if !a.ready.is_empty() { a.drop_following() }
 }
 
-/// On a phone only the first Continue Watching title is buffered.
+/// On a phone only one Continue Watching title is buffered at a time, starting with the first visible title.
 fn App.lay_first(mut a: App) {
     if a.expects(.Shelf { key: "resume" }) && a.shelf("resume") is .None { return }
     let all = a.going_on()
-    if !all.is_empty() && a.laying == all[0].id && a.laying_at == all[0].position {
-        if a.ready_for(a.laying, a.laying_at) { return }
-        if a.expects(.Readied { id: a.laying.clone(), quality: a.likes.quality, at: a.laying_at }) { return }
+    let order = a.going_order(all)
+    let target = order.find({ n => all[n].ticks > 0 })
+    if target is .Some(n) {
+        let i = all[n]
+        if a.ready_for(i.id, i.position) {
+            a.laying = i.id.clone()
+            a.laying_at = i.position
+            a.cancel_probes()
+            return
+        }
+        if a.laying == i.id && a.laying_at == i.position
+            && a.expects(.Readied { id: i.id.clone(), quality: a.likes.quality, at: i.position }) {
+            return
+        }
     }
     if !a.ready.is_empty() {
         a.ready = ""
@@ -110,9 +154,12 @@ fn App.lay_first(mut a: App) {
     }
     a.cancel_probes()
     a.laying = ""
-    if all.is_empty() || all[0].ticks == 0 || a.laid.contains(a.place_of(all[0])) { return }
-    a.laying = all[0].id.clone()
-    a.laying_at = all[0].position
+    a.laying_at = 0
+    let .Some(n) = target else { return }
+    let i = all[n]
+    if a.laid.contains(a.place_of(i)) { return }
+    a.laying = i.id.clone()
+    a.laying_at = i.position
     a.usual = Usual {}
     a.ask_how(a.laying.clone(), a.laying_at)
 }
@@ -155,8 +202,11 @@ fn hears(p: Plays, mut v: ui.View<Msg>, row: Option<Carousel> = .None) {
 /// It goes before the films on Home whose starts are still to be kept. They have their turn after it.
 fn App.ready_hovered(mut a: App) {
     let .Some(h) = a.hover else { return }
-    if !a.is_hovered(h.item) || a.player.open || a.ready == h.item && a.laying.is_empty() { return }
+    if !a.is_hovered(h.item) || a.player.open || a.ready_for(h.item, h.from) { return }
+    if a.screen() is .Home && a.continue_moving() { return a.unhover() }
+    if a.expects(.Readied { id: h.item.clone(), quality: a.likes.quality, at: h.from }) { return }
     a.laying = ""
+    a.laying_at = 0
     a.usual = Usual {}
     a.ask_how(h.item, h.from)
 }
@@ -171,11 +221,18 @@ fn App.place_of(a: App, i: Item) -> str { "${i.id} ${i.position} ${a.likes.quali
 /// that has its turn again.
 fn App.laid_one(mut a: App) {
     if a.laying.is_empty() { return }
+    if !a.signed_in() || !(a.screen() is .Home) || a.player.open {
+        a.laying = ""
+        a.laying_at = 0
+        return
+    }
     let _ = a.laid.insert("${a.laying} ${a.laying_at} ${a.likes.quality}")
-    if a.ready == a.laying {
+    if a.ready == a.laying && !a.is_hovered(a.ready) {
         a.ready = ""
+        a.prepared = .None
         a.todo.push(.Unready)
     }
     a.laying = ""
+    a.laying_at = 0
     a.lay_next()
 }

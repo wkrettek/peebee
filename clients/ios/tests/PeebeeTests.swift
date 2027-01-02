@@ -15,6 +15,16 @@ final class PeebeeTests: XCTestCase {
         }
     }
     private func tap(_ name: String) { see(name); thing(name).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+    private func media(_ path: String, _ expected: String) throws {
+        let base = try XCTUnwrap(ProcessInfo.processInfo.environment["PEEBEE_HOLD"])
+        let url = try XCTUnwrap(URL(string: base + path))
+        let done = expectation(description: "media server \(path)")
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            XCTAssertEqual(data, Data(expected.utf8))
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 12)
+    }
     private func fill(_ name: String, _ text: String) {
         tap(name)
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard for \(name)")
@@ -356,6 +366,21 @@ final class PeebeeTests: XCTestCase {
         tap("Back")
         tap("Back")
 
+        // APP-4730: the server withholds the resume segment after preparation.
+        if #available(iOS 26, *) {
+            try media("/resume", "ready")
+            tap("Movies")
+            tap("Deep Trench")
+            see("Resume from 2:03")
+            try media("/remux", "held")
+            tap("Resume from 2:03")
+            XCTAssertTrue(system.buttons["Pause"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertEqual(position.normalizedSliderPosition, 123.0 / 360.0, accuracy: 0.02)
+            close.tap()
+            tap("Back")
+            tap("Back")
+        }
+
         // Peebee controls are an explicit choice, including after a relaunch.
         tap("Settings")
         if !thing("Use Peebee player").isHittable { app.swipeUp() }
@@ -442,13 +467,7 @@ final class PeebeeTests: XCTestCase {
         tap("Movies")
         tap("A Green Sea")
         see("Play")
-        let hold = try XCTUnwrap(URL(string: try XCTUnwrap(env["PEEBEE_HOLD"])))
-        let held = expectation(description: "server holds media requests")
-        URLSession.shared.dataTask(with: hold) { data, _, _ in
-            XCTAssertEqual(data, Data("held".utf8))
-            held.fulfill()
-        }.resume()
-        wait(for: [held], timeout: 12)
+        try media("/", "held")
         app.terminate()
         app.launch()
         tap("Movies")

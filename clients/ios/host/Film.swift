@@ -29,8 +29,23 @@ final class Film: UIView {
     private(set) var picture = AVPlayerLayer()
     private var priming: NSKeyValueObservation?
     private let network = NWPathMonitor()
-    private var prepared: (url: URL, item: AVPlayerItem, ranges: VideoRanges?, streamAt: Double?)?
-    private var reading: (url: URL, ranges: VideoRanges, going: Bool, audio: Audio)?
+    private struct Preparation {
+        let url: URL, ranges: VideoRanges?
+        var item: AVPlayerItem
+        var streamAt: Double?
+        var remux: Remux?
+        var playlist: Playlist?
+
+        @MainActor func prime(at: Double) {
+            if let playlist, let segment = playlist.segment(at: at) { playlist.waiting = remux?.start(segment) }
+        }
+    }
+    private var prepared: Preparation?
+    private var resolving: Task<Void, Never>?
+    private var dwell: Task<Void, Never>?
+    private var opening: (at: Double, going: Bool, audio: Audio)?
+    private var speculative: Remux?, starting: Remux?
+    private var reading: (url: URL, ranges: VideoRanges?, playlist: Playlist?, going: Bool, audio: Audio)?
     private var pending: AVPlayerLayer?
     private var pendingWatches: [NSKeyValueObservation] = []
     private var seeking = false, lead = 0.0
@@ -40,9 +55,9 @@ final class Film: UIView {
     private var on = false, over = false, start = 0.0
 
     var preparing: Bool { !on && prepared != nil }
-    var wantsPlayback: Bool { playWhenVisible || player.timeControlStatus != .paused }
+    var wantsPlayback: Bool { opening?.going ?? (playWhenVisible || player.timeControlStatus != .paused) }
     var displayable: Bool { picture.isReadyForDisplay || system?.inPicture == true || player.isExternalPlaybackActive }
-    var position: Double { displayable ? now : start }
+    var position: Double { opening?.at ?? (displayable ? now : start) }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -82,12 +97,33 @@ final class Film: UIView {
         guard let prepared else { return }
         let allowed = mayBuffer(prepared.url)
         if let ranges = prepared.ranges { return ranges.allowPreload(allowed) }
-        guard !on, let at = prepared.streamAt else { return }
-        if allowed && player.currentItem !== prepared.item {
-            buffer(prepared.item, at: at)
-        } else if !allowed && player.currentItem === prepared.item {
-            priming = nil
-            player.replaceCurrentItem(with: nil)
+        guard let at = prepared.streamAt else { return }
+        if !allowed || airPlay {
+            dwell?.cancel()
+            dwell = nil
+            if opening == nil {
+                resolving?.cancel()
+                resolving = nil
+            }
+            if !on && player.currentItem === prepared.item {
+                priming = nil
+                player.replaceCurrentItem(with: nil)
+                finishPreload()
+            }
+            return
+        }
+        if let remux = prepared.remux, prepared.playlist == nil { return resolve(remux, prepared.item) }
+        guard !on, player.currentItem !== prepared.item, dwell == nil else { return }
+        guard let remux = prepared.remux else { return buffer(prepared.item, at: at) }
+        // A brief visit to a card shouldn't start a server job. Play skips the wait.
+        dwell = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            guard let self, self.prepared?.item === prepared.item else { return }
+            self.dwell = nil
+            guard !self.on, self.mayBuffer(prepared.url), !self.airPlay else { return }
+            self.speculative = remux
+            prepared.prime(at: at)
+            self.buffer(prepared.item, at: at)
         }
     }
 
@@ -101,14 +137,14 @@ final class Film: UIView {
             (path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet))
     }
 
-    func prepare(_ address: String, at: Double, hls: Bool, tag: String, size: Int64, container: String) {
+    func prepare(_ address: String, at: Double, hls: Bool, tag: String, size: Int64, container: String, remux: Remux?) {
         unprepare()
         guard let url = URL(string: address) else { return }
         let allowed = mayBuffer(url)
         let ranges = tag.isEmpty ? nil : VideoRanges(url: url, tag: tag, size: size, container: container)
         let asset = ranges?.asset ?? AVURLAsset(url: url)
         let item = Self.item(asset)
-        prepared = (url, item, ranges, nil)
+        prepared = Preparation(url: url, ranges: ranges, item: item)
         if !on { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
         if let ranges {
             ranges.allowPreload(allowed)
@@ -122,11 +158,14 @@ final class Film: UIView {
                 return
             }
         }
-        if hls {
+        if hls, !airPlay, let remux {
+            prepared?.streamAt = at
+            prepared?.remux = remux
+            updatePreload()
+        } else if hls {
             Task { [weak self] in
                 _ = try? await asset.load(.duration)
                 #if compiler(>=6.2)
-                // Even a remux can process the whole film. Only preload when the server opts in.
                 guard #available(iOS 26, *), let variants = try? await asset.load(.variants),
                       variants.count == 1, let query = URLComponents(url: variants[0].url, resolvingAgainstBaseURL: true)?.queryItems,
                       query.contains(URLQueryItem(name: "PeebeePreload", value: "1")),
@@ -140,37 +179,96 @@ final class Film: UIView {
         }
     }
 
+    private func resolve(_ remux: Remux, _ item: AVPlayerItem) {
+        guard resolving == nil else { return }
+        resolving = Task { [weak self] in
+            let media = await remux.playlist()
+            guard !Task.isCancelled, let self, self.prepared?.item === item else { return }
+            var playlist: Playlist?
+            if let media, !self.airPlay { playlist = await remux.load(media) }
+            guard !Task.isCancelled, let ready = self.prepared, ready.item === item else { return }
+            self.resolving = nil
+            if let playlist, !self.airPlay {
+                self.prepared?.item = Self.item(playlist.asset)
+                self.prepared?.playlist = playlist
+            } else {
+                if let media, !self.airPlay { self.prepared?.item = Self.item(AVURLAsset(url: media)) }
+                self.prepared?.remux = nil
+                self.prepared?.streamAt = nil
+            }
+            if let opening = self.opening {
+                self.opening = nil
+                self.startPlayback(ready.url, at: opening.at, going: opening.going, audio: opening.audio)
+            } else { self.updatePreload() }
+        }
+    }
+
     private func buffer(_ item: AVPlayerItem, at: Double) {
-        item.preferredForwardBufferDuration = 10
+        item.preferredForwardBufferDuration = speculative == nil ? 10 : 3
         player.replaceCurrentItem(with: item)
         start = at
         if at > 0 { seek(to: at) }
         priming = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            DispatchQueue.main.async { self?.prime(item) }
+        }
+    }
+
+    private func prime(_ item: AVPlayerItem) {
+        guard priming != nil, prepared?.item === item, player.currentItem === item, !on else { return }
+        if item.status == .failed { priming = nil; return finishPreload() }
+        guard target == nil, player.rate == 0, player.status == .readyToPlay, item.status == .readyToPlay else { return }
+        priming = nil
+        player.preroll(atRate: player.defaultRate) { [weak self, weak item] _ in
             DispatchQueue.main.async {
-                guard let self, self.prepared?.item === item, self.player.currentItem === item, !self.on, self.player.rate == 0,
-                      self.player.status == .readyToPlay, item.status == .readyToPlay else { return }
-                self.priming = nil
-                self.player.preroll(atRate: self.player.defaultRate) { _ in }
+                guard let self, let item, self.prepared?.item === item, self.player.currentItem === item, !self.on else { return }
+                self.finishPreload()
             }
         }
     }
 
+    private func finishPreload() {
+        speculative?.finish()
+        speculative = nil
+    }
+
     func unprepare() {
+        dwell?.cancel()
+        dwell = nil
+        resolving?.cancel()
+        resolving = nil
+        opening = nil
         priming = nil
         if !on { target = nil; player.replaceCurrentItem(with: nil) }
         prepared?.ranges?.cancel()
         prepared?.item.asset.cancelLoading()
         prepared = nil
+        finishPreload()
     }
 
-    func play(_ address: String, at: Double, going: Bool, audio: Audio) {
+    func play(_ address: String, at: Double, going: Bool, audio: Audio, remux: Remux? = nil) {
         guard let url = URL(string: address) else {
             stop()
             return Host.shared.hear(["Media": ["now": "Failed", "at": at]])
         }
-        if prepared?.url != url || prepared?.item.status == .failed || (prepared?.ranges != nil && airPlay) {
+        let failed = prepared?.url == url && prepared?.item.status == .failed
+        if prepared?.url != url || failed || airPlay && (prepared?.ranges != nil || prepared?.remux != nil) {
+            if prepared?.url == url { speculative = nil }
             unprepare()
         }
+        if prepared == nil, !failed, !airPlay, let remux {
+            prepare(address, at: at, hls: true, tag: "", size: 0, container: "", remux: remux)
+        }
+        if let ready = prepared, let remux = ready.remux, ready.playlist == nil {
+            opening = (at, going, audio)
+            return resolve(remux, ready.item)
+        }
+        startPlayback(url, at: at, going: going, audio: audio)
+    }
+
+    private func startPlayback(_ url: URL, at: Double, going: Bool, audio: Audio) {
+        dwell?.cancel()
+        dwell = nil
+        speculative = nil
         priming = nil
         let ready = prepared
         prepared = nil
@@ -179,11 +277,13 @@ final class Film: UIView {
         if player.currentItem !== item {
             // AirPlay and a failed cache read reopen the same file during a switch.
             stop(keepingStage: reading?.url == url)
+            ready?.prime(at: at)
             player.replaceCurrentItem(with: item)
         }
-        if let ranges = ready?.ranges {
-            reading = (url, ranges, going, audio)
-            ranges.play()
+        starting = ready?.remux
+        if let ready, ready.ranges != nil || ready.playlist != nil {
+            reading = (url, ready.ranges, ready.playlist, going, audio)
+            ready.ranges?.play()
         }
         if at != start { seek(to: at) }
         // AVPlayer activates the session when playback starts.
@@ -254,7 +354,7 @@ final class Film: UIView {
             if let self, self.player.currentItem === item, self.player.timeControlStatus == .playing { self.say() }
         }
         endings = [
-            // An AirPlay receiver can open the server URL but not the phone's cached asset.
+            // An AirPlay receiver needs the server URL for both files and playlists.
             NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self, self.player.currentItem === item, let reading = self.reading, self.airPlay else { return }
                 self.play(reading.url.absoluteString, at: self.now, going: reading.going, audio: reading.audio)
@@ -401,6 +501,7 @@ final class Film: UIView {
     }
 
     func pause() {
+        if opening != nil { opening?.going = false; return }
         playWhenVisible = false
         reading?.going = false
         clearWait()
@@ -409,12 +510,15 @@ final class Film: UIView {
     }
 
     func resume() {
+        if opening != nil { opening?.going = true; return }
         reading?.going = true
         playWhenVisible = choosingAudio
         if choosingAudio { say() } else { player.play() }
     }
 
     func seek(to at: Double) {
+        if opening != nil { opening?.at = at; return }
+        if on { starting?.cancelStart() }
         start = at
         over = false
         drop(&bell)
@@ -427,6 +531,7 @@ final class Film: UIView {
             DispatchQueue.main.async {
                 guard let self, self.player.currentItem === item, self.seekID == id else { return }
                 self.target = nil
+                self.prime(item)
                 self.say()
             }
         }
@@ -443,6 +548,7 @@ final class Film: UIView {
     }
 
     func stop(keepingStage: Bool = false) {
+        if opening != nil { unprepare() }
         if !keepingStage { unstage() }
         on = false
         target = nil
@@ -450,7 +556,7 @@ final class Film: UIView {
         choosingAudio = false
         clearWait()
         playWhenVisible = false
-        reading?.ranges.cancel()
+        reading?.ranges?.cancel()
         reading = nil
         drop(&clock)
         drop(&bell)
@@ -459,6 +565,8 @@ final class Film: UIView {
         watches.removeAll()
         player.pause()
         player.replaceCurrentItem(with: nil)
+        if keepingStage { starting?.cancelStart() } else { starting?.finish() }
+        starting = nil
         if let startupVolume { player.volume = startupVolume }
         startupVolume = nil
     }
@@ -480,9 +588,10 @@ final class Film: UIView {
     private func tell(_ what: String) {
         guard on else { return }
         let at = now
+        if what == "Playing" { starting?.cancelStart(); starting = nil }
         if what == "Failed" { clearWait() }
         if what == "Failed", let reading {
-            // Retry the original file before asking the server to convert it.
+            // Retry the server URL before asking for conversion.
             return play(reading.url.absoluteString, at: at, going: reading.going, audio: reading.audio)
         }
         if player.currentItem?.status == .readyToPlay, what == "Playing" || what == "Paused" {

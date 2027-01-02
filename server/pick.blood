@@ -81,6 +81,7 @@ priv fn property(name: str, t: peebee.Track, second: bool) -> Option<str> {
         "videobitrate" | "audiobitrate" => t.bitrate, "audiochannels" => t.channels, "audiosamplerate" => t.rate
         "videoframerate" => t.fps.ceil().to_i64()
         "videoprofile" | "audioprofile" => return if t.profile.is_empty() { .None } else { .Some(t.profile.clone()) }
+        "videocodectag" => return if t.codec_tag.is_empty() { .None } else { .Some(t.codec_tag.clone()) }
         "videorangetype" => return .Some(t.range.clone())
         "isinterlaced" => return .Some(if t.laced { "true" } else { "false" })
         "isanamorphic" => return .Some(if peebee.tracks.is_stretched(t) { "true" } else { "false" })
@@ -188,7 +189,12 @@ pub fn choose(i: peebee.Item, profile: Option<view std.json.Value>, w: Wish) -> 
 /// first, wherever the device lists it: the only other way is to encode the picture, which takes far more work
 /// and loses its colours.
 priv fn repack(p: std.json.Value, list: view std.json.Value, v: peebee.Track, audio: Option<view peebee.Track>, w: Wish, too_much: bool) -> Option<Recipe> {
-    if !mp4_only(v.codec) || !w.copy_video || w.draw is .Some(_) || too_much || !allowed(p, "Video", "mp4", v) { return .None }
+    if !mp4_only(v.codec) || !w.copy_video || w.draw is .Some(_) || too_much { return .None }
+    // The MP4 muxer writes hvc1 even when the file uses hev1.
+    let fits = if v.codec == "hevc" && v.codec_tag != "hvc1" {
+        allowed(p, "Video", "mp4", peebee.Track { codec_tag: "hvc1", ..v.clone() })
+    } else { allowed(p, "Video", "mp4", v) }
+    if !fits { return .None }
     for n in 0..list.len() {
         let .Some(t) = list.at_view(n) else { continue }
         if peebee.field(t, "Type") != "Video" || !peebee.field(t, "Protocol").eq_ignore_ascii_case("hls") || !has(peebee.field(t, "Container"), "mp4") { continue }

@@ -241,8 +241,8 @@ priv fn takes_stills(options: std.json.Value, kind: str) -> bool {
 struct Job {
     secret: peebee.Secret
     libraries: Vec<peebee.Library>
-    /// The size and time of each file when its header was last read.
-    known: Map<str, (i64, i64, peebee.Id)>
+    /// Size, modification time, item and whether the header needs another read.
+    known: Map<str, (i64, i64, peebee.Id, bool)>
     /// The subtitle files that were there, by where they are.
     subtitles: Map<str, peebee.Beside>
     /// The other files of films that have several, by where they are.
@@ -341,6 +341,11 @@ priv fn sift(move found: Vec<peebee.Found>, state: std.sync.Shared<std.sync.Mute
 /// Whether a scan should end early: the server stops, or someone has stopped the scan of everything.
 priv fn Round.ends(r: Round) -> bool { r.bell.is_closed() || r.job.only.is_empty() && std.sync.Shared.with_mutex(r.state, { mut st => st.task.halted }) }
 
+// Older scans kept the HEVC codec but not the MP4 tag that decides direct play.
+priv fn missing_tag(m: peebee.Media) -> bool {
+    m.container.contains("mp4") && m.tracks.any({ t => t.codec == "hevc" && t.codec_tag.is_empty() })
+}
+
 /// `None` if an earlier scan has done it all.
 priv fn begin(mut st: peebee.State, mut out: Haul) -> Option<Job> needs { std.sys.Clock } {
     let all = std.mem.take(mut st.everything)
@@ -393,9 +398,10 @@ priv fn begin(mut st: peebee.State, mut out: Haul) -> Option<Job> needs { std.sy
         st.task.began = std.sys.Clock.wall().ns
     }
     out.seen = st.notice.brief()
-    let known: Map<str, (i64, i64, peebee.Id)> = Map.new()
-    // A file that couldn't be read is tried again.
-    for i in st.items { if i.media.ticks > 0 && wanted(i.path, only) { known.insert(i.path.clone(), (i.size, i.modified, i.id)) } }
+    let known: Map<str, (i64, i64, peebee.Id, bool)> = Map.new()
+    for i in st.items {
+        if i.media.ticks > 0 && wanted(i.path, only) { known.insert(i.path.clone(), (i.size, i.modified, i.id, missing_tag(i.media))) }
+    }
     let subtitles: Map<str, peebee.Beside> = Map.new()
     for i in st.items {
         for b in i.beside { subtitles.insert(b.path.clone(), b.clone()) }
@@ -635,12 +641,15 @@ priv fn add(move i: peebee.Item, texts: Map<str, Vec<str>>, r: Round, mut out: H
         i.beside = beside(i.path, texts, r.job)
         i.still = i.poster.is_empty() && r.job.libraries.any({ l => l.id == i.library && l.stills })
     }
-    let same = r.job.known.get_view(i.path) is .Some(k) && k.0 == i.size && k.1 == i.modified && k.2 == i.id
-    if !same {
+    let (same, refresh) = if r.job.known.get_view(i.path) is .Some(k) && k.0 == i.size && k.1 == i.modified && k.2 == i.id {
+        (true, k.3)
+    } else { (false, false) }
+    if !same || refresh {
         if i.kind is .Audio {
             peebee.probe.song(mut i, r.bell, mut out.again)
         } else { i.media = measure(i.path, st.len, r.bell, mut out.again) }
         if i.media.ticks == 0 && stuck(i.path) { out.again = true }
+        if refresh && i.media.ticks > 0 { same = false }
     }
     out.found.push(peebee.Found { item: move i, same })
 }
@@ -976,7 +985,10 @@ priv fn measure(path: str, size: u64, bell: std.sync.Channel<()>, mut again: boo
 priv fn version(path: str, texts: Map<str, Vec<str>>, r: Round, mut again: bool) -> Option<peebee.Version> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let st = peebee.stat(path) catch { std.sys.IoError { .. } => return .None }
     let v = peebee.Version { key: r.job.secret.id("Version", path).hex(), path: path.clone(), size: st.len.to_i64(), modified: st.modified.ns, media: peebee.Media {}, beside: beside(path, texts, r.job) }
-    if r.job.versions.get_view(path) is .Some(old) && old.media.ticks > 0 && old.size == v.size && old.modified == v.modified { v.media = old.media.clone() } else { v.media = measure(path, st.len, r.bell, mut again) }
+    if r.job.versions.get_view(path) is .Some(old) && old.size == v.size && old.modified == v.modified {
+        if missing_tag(old.media) { v.media = measure(path, st.len, r.bell, mut again) }
+        if v.media.ticks == 0 { v.media = old.media.clone() }
+    } else { v.media = measure(path, st.len, r.bell, mut again) }
     .Some(v)
 }
 

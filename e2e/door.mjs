@@ -63,6 +63,7 @@ export async function openDoor(target, { port = 0 } = {}) {
   const wait = (r, ms) => new Promise(ok => { const done = () => { clearTimeout(t); r.off('close', done); ok() }, t = ms === Infinity ? null : setTimeout(done, ms); r.on('close', done) })
 
   async function pass(q, r) {
+    if (door.playback?.(q, r)) return
     const path = q.url.split('?')[0], isFilm = own || FILM.test(path), how = isFilm ? planned.shift() ?? usual() : {}
     // Without what follows the `?`, because a token can be in there.
     const line = { n: log.length, t: performance.now(), method: q.method, path, rate: +(/[?&]VideoBitrate=(\d+)/.exec(q.url)?.[1] ?? 0), joined: /&Joined=1/.test(q.url), range: q.headers.range, status: 0, from: 0, given: 0, ended: 'left' }

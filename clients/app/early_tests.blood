@@ -1,0 +1,70 @@
+namespace peebee.app
+
+fn resume_items(count: u64) -> Vec<Item> {
+    let items: Vec<Item> = []
+    for n in 0..count {
+        items.push(Item { id: "f$n", title: "Film $n", kind: "Movie", ticks: ticks(400.0), position: ticks((n + 1).to_f64() * 10.0) })
+    }
+    items
+}
+
+test "APP-4730 iOS prepares the first visible title after a swipe" {
+    let a = at_home()
+    a.host.readies = true
+    a.host.overlays = true
+    a.host.under = true
+    a.stock("resume", resume_items(3), 0)
+    let (first, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: first, status: 200, body: FILE.replace("f1", "f0") })
+    assert a.ready == "f0"
+    let w = ui.Scene.open<Msg>(256, 390.0, 844.0)
+    for n in 0..3 { frame(mut a, mut w, n, []) }
+    let _ = a.take()
+    let .Some(cards) = w.rect_of(in_rows().child("resume").child("cards")) else { assert false; return }
+    assert a.grab_row(w, cards.x + cards.w / 2.0, cards.y + cards.h / 2.0, false)
+    a.drag_row(-60.0)
+    a.release_row(-400.0, 1_100_000_000, false)
+    assert a.pan.is_some() && a.ready == "f0" && asked_how(a).is_empty() && a.take().is_empty()
+    assert !a.grab_row(w, -1.0, -1.0, true) && a.pan.is_none()
+    let .Some(pending) = asked_how(a).get_cloned(0) else { assert false; return }
+    assert pending.path.contains("/f1/PlaybackInfo") && pending.body.contains("\"StartTimeTicks\":200000000")
+    press(mut a, .ResumePage(2))
+    assert asked_how(a).len() == 1
+    let next = asked_how(a)[0]
+    let _ = a.take()
+    a.hear(.Reply { id: pending.id, status: 200, body: FILE.clone() })
+    assert a.take().is_empty() && a.ready.is_empty()
+    a.hear(.Reply { id: next.id, status: 200, body: STREAM.replace("f1", "f2") })
+    assert a.take().any({ d => d is .Ready { hls: true, at, .. } && at == 30.0 }) && a.ready == "f2"
+    a.lay_next()
+    assert a.take().is_empty() && asked_how(a).is_empty()
+}
+
+test "APP-5871 the visible titles go first when scrolling stops, even with a pending hover" {
+    for web in [true, false] {
+        let a = at_home()
+        a.host.readies = true
+        a.host.overlays = web
+        a.stock("resume", resume_items(14), 0)
+        let w = ui.Scene.open<Msg>(256, 800.0, 640.0)
+        for n in 0..3 { frame(mut a, mut w, n, []) }
+        let (first, _, _, _, _) = request(mut a)
+        let .Some(cards) = w.rect_of(in_rows().child("resume").child("cards")) else { assert false; return }
+        let (x, y) = (cards.x + 40.0, cards.y + 40.0)
+        let pitch = cards.w / 2.0 + GAP / 2.0
+        w.input_with(mut a, .Move { x, y }, draw, on)
+        assert a.hover is .Some(h) && h.item == "f0"
+        w.input_with(mut a, .Wheel { x, y, dx: pitch * 4.0, dy: 0.0, precise: true }, draw, on)
+        frame(mut a, mut w, 3, [])
+        assert a.resume_from == 4 && a.glide.until > 0
+        a.hear(.Awake { id: WAKE_HOVER })
+        assert asked_how(a).len() == 1
+        a.hear(.Reply { id: first, status: 200, body: FILE.replace("f1", "f0") })
+        if !web { a.hear(.Laid) }
+        assert asked_how(a).is_empty()
+        w.input_with(mut a, .Tick { now_ns: a.glide.until + 230_000_000 }, draw, on)
+        let _ = a.follow(mut w)
+        assert a.glide.until == 0 && asked_how(a).len() == 1
+        assert asked_how(a)[0].want == .Readied { id: "f4", quality: 0, at: ticks(50.0) }
+    }
+}

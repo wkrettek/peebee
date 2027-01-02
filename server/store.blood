@@ -141,7 +141,7 @@ pub fn Kind.plays(k: Kind) -> bool { k is .Movie | .Episode | .Video }
 /// One video, audio or subtitle track. `kind` is `Video`, `Audio` or `Subtitle`.
 @derive(std.Json, Eq)
 pub struct Track {
-    pub index: i64, pub kind: str, pub codec: str
+    pub index: i64, pub kind: str, pub codec: str, pub codec_tag: str = ""
     pub lang: str = "", pub title: str = "", pub profile: str = "", pub pixels: str = ""
     pub width: i64 = 0, pub height: i64 = 0, pub fps: f64 = 0.0, pub level: i64 = 0, pub bits: i64 = 0
     pub channels: i64 = 0, pub rate: i64 = 0, pub bitrate: i64 = 0, pub default: bool = false, pub forced: bool = false, pub hearing: bool = false
