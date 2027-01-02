@@ -12,7 +12,11 @@ final class Remux: Sendable {
 
     // Jellyfin starts a different remux when the User-Agent changes.
     static let agent = "Peebee"
-    private static let http = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+    private static let http: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = 8
+        return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+    }()
     private let master: URL
     private let media: URLComponents
     private let codec: String
@@ -65,7 +69,7 @@ final class Remux: Sendable {
     }
 
     private func list(_ url: URL, limit: Int) async -> [Substring] {
-        let request = URLRequest(url: url, timeoutInterval: 3)
+        let request = URLRequest(url: url, timeoutInterval: url == master ? 3 : 8)
         guard let (data, response) = try? await Self.http.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200, response.url == url,
               data.count <= limit, let text = String(data: data, encoding: .utf8) else { return [] }
@@ -93,13 +97,22 @@ final class Remux: Sendable {
         Playlist(await list(url, limit: 4 << 20), from: url)
     }
 
-    @MainActor func start(_ segment: URL) {
-        var request = URLRequest(url: segment, timeoutInterval: 3)
-        request.setValue(Self.agent, forHTTPHeaderField: "User-Agent")
-        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-        primer = Task.detached(priority: .userInitiated) { [request] in
+    @MainActor func start(_ segment: URL) -> Task<Void, Never> {
+        let task = Task.detached(priority: .userInitiated) {
+            var request = URLRequest(url: segment, timeoutInterval: 0.5)
+            request.setValue(Self.agent, forHTTPHeaderField: "User-Agent")
+            request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+            if let (bytes, response) = try? await Self.http.bytes(for: request) {
+                bytes.task.cancel()
+                if (response as? HTTPURLResponse)?.statusCode != 416 { return }
+            }
+            guard !Task.isCancelled else { return }
+            request.setValue(nil, forHTTPHeaderField: "Range")
+            request.timeoutInterval = 0.25
             if let (bytes, _) = try? await Self.http.bytes(for: request) { bytes.task.cancel() }
         }
+        primer = task
+        return task
     }
 
     @MainActor func cancelStart() {
@@ -115,6 +128,7 @@ final class Remux: Sendable {
 
 /// Serve the checked VOD playlist from memory. AVPlayer fetches its media over HTTP as usual.
 final class Playlist: NSObject, AVAssetResourceLoaderDelegate {
+    @MainActor var waiting: Task<Void, Never>?
     let asset = AVURLAsset(url: URL(string: "peebee://local/\(UUID().uuidString).m3u8")!,
                            options: [AVURLAssetHTTPUserAgentKey: Remux.agent])
     private let body: Data
@@ -153,6 +167,7 @@ final class Playlist: NSObject, AVAssetResourceLoaderDelegate {
                 header = true
             } else if line.hasPrefix("#EXTINF:") {
                 guard header, duration == nil, let value = line.dropFirst(8).split(separator: ",").first,
+                      value.allSatisfy({ $0.isNumber || $0 == "." }),
                       let length = Double(value), length.isFinite, length > 0 else { return nil }
                 duration = length
                 data.append(contentsOf: line.utf8)
@@ -185,6 +200,14 @@ final class Playlist: NSObject, AVAssetResourceLoaderDelegate {
 
     func resourceLoader(_ loader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest) -> Bool {
         guard request.request.url == asset.url else { return false }
+        Task { @MainActor in
+            await waiting?.value
+            if !request.isCancelled { respond(to: request) }
+        }
+        return true
+    }
+
+    private func respond(to request: AVAssetResourceLoadingRequest) {
         if let info = request.contentInformationRequest {
             info.contentType = UTType.m3uPlaylist.identifier
             info.contentLength = Int64(body.count)
@@ -192,11 +215,10 @@ final class Playlist: NSObject, AVAssetResourceLoaderDelegate {
         }
         if let data = request.dataRequest {
             let start = Int(data.currentOffset)
-            guard start >= 0, start <= body.count else { return false }
+            guard start >= 0, start <= body.count else { return request.finishLoading(with: URLError(.badServerResponse)) }
             let count = data.requestsAllDataToEndOfResource ? body.count - start : min(data.requestedLength, body.count - start)
             data.respond(with: body[start..<(start + count)])
         }
         request.finishLoading()
-        return true
     }
 }

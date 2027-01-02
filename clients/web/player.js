@@ -75,6 +75,7 @@ export function player(v, hear) {
   function clear() {
     on = false; turn++; alert = -1; ready(); clearTimeout(alarm); clearTimeout(patience); times = 0
     hls?.destroy(); hls = null; over = false
+    v.onloadedmetadata = null
     v.pause(); v.removeAttribute('src'); v.load()
   }
   const go = () => v.play().catch(e => { if (e.name === 'NotAllowedError') say('Paused') }) // Other failures come as `error`.
@@ -120,14 +121,21 @@ export function player(v, hear) {
           // With minutes of film in hand, a better quality would be seen only after all of that.
           config.maxMaxBufferLength = 30
           config.xhrSetup = (x, piece) => { const other = follow.address(piece, have()); if (other !== piece) x.open('GET', other, true) }
-        } else if (original && start > 0) {
+        } else if (original) {
           // Jellyfin can start a second job at zero if the header beats the resume segment.
-          config.xhrSetup = (_, piece) => { if (piece.includes('/hls1/main/-1.mp4?')) return new Promise(done => setTimeout(done, 16)) }
+          let release
+          const first = new Promise(done => { release = done })
+          const ready = () => { release?.(); release = null }
+          config.xhrSetup = (xhr, piece) => {
+            if (!release || !start || !piece.includes('/hls1/main/')) return
+            if (piece.includes('/-1.mp4?')) { setTimeout(ready, 500); return first }
+            xhr.addEventListener('readystatechange', () => { if (xhr.readyState >= 2) ready() })
+          }
         }
         hls = new Hls(config)
         // A server that can't convert the film says 500 each time, and 404 if its file is gone. By itself this would
         // go on asking for a minute, while the person waits. A connection that is gone may well come back, though.
-        let refused = 0, last = -1
+        let refused = 0, last = -1, blockedAt = -1
         hls.on(Hls.Events.FRAG_LOADED, (_, e) => {
           refused = 0
           clearTimeout(patience)
@@ -140,7 +148,12 @@ export function player(v, hear) {
         })
         hls.on(Hls.Events.ERROR, (_, e) => {
           const httpErr = e.response?.code >= 400
-          if (e.fatal || httpErr && ++refused === 3) {
+          // Firefox can play HEVC from the beginning yet buffer no frames at a later keyframe.
+          const noProgress = e.details === Hls.ErrorDetails.BUFFER_APPEND_NO_PROGRESS
+          if (noProgress) blockedAt = v.buffered.length ? v.buffered.end(v.buffered.length - 1) : 0
+          const missed = noProgress && (v.seeking || v.readyState < 2) && !loaded(at(), 0.1)
+          const blocked = e.details === Hls.ErrorDetails.BUFFER_STALLED_ERROR && Math.abs(at() - blockedAt) < 0.1
+          if (e.fatal || missed || blocked || httpErr && ++refused === 3) {
             clearTimeout(patience); patience = 0
             hls?.stopLoad()
             return say('Failed')
@@ -156,9 +169,13 @@ export function player(v, hear) {
     Resume() { wanted = true; go() },
     Seek({ at }) {
       start = at; alert = -1; clearTimeout(alarm); clearTimeout(patience); times = 0
-      // Nobody needs the piece that is on its way any more. While the place is loaded already, there is nothing to hurry.
+      // Keep the first header request alive. WebKit can forget an earlier seek when that header arrives.
+      if (hls && !v.readyState) {
+        hls.config.startPosition = at
+        v.onloadedmetadata = () => { v.onloadedmetadata = null; v.currentTime = start }
+        return
+      }
       const again = hls?.levels.length && (!loaded(at, 0, 0.1) || over); over = false
-      // Until the list is here there is nothing else to stop, and it wouldn't be asked for again.
       if (again) hls.stopLoad(); else if (hls) hls.config.startPosition = at
       v.currentTime = at
       if (again) hls.startLoad(at)

@@ -37,7 +37,7 @@ final class Film: UIView {
         var playlist: Playlist?
 
         @MainActor func prime(at: Double) {
-            if let segment = playlist?.segment(at: at) { remux?.start(segment) }
+            if let playlist, let segment = playlist.segment(at: at) { playlist.waiting = remux?.start(segment) }
         }
     }
     private var prepared: Preparation?
@@ -101,6 +101,10 @@ final class Film: UIView {
         if !allowed || airPlay {
             dwell?.cancel()
             dwell = nil
+            if opening == nil {
+                resolving?.cancel()
+                resolving = nil
+            }
             if !on && player.currentItem === prepared.item {
                 priming = nil
                 player.replaceCurrentItem(with: nil)
@@ -179,10 +183,10 @@ final class Film: UIView {
         guard resolving == nil else { return }
         resolving = Task { [weak self] in
             let media = await remux.playlist()
-            guard let self, self.prepared?.item === item else { return }
+            guard !Task.isCancelled, let self, self.prepared?.item === item else { return }
             var playlist: Playlist?
             if let media, !self.airPlay { playlist = await remux.load(media) }
-            guard let ready = self.prepared, ready.item === item else { return }
+            guard !Task.isCancelled, let ready = self.prepared, ready.item === item else { return }
             self.resolving = nil
             if let playlist, !self.airPlay {
                 self.prepared?.item = Self.item(playlist.asset)

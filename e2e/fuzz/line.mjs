@@ -95,7 +95,7 @@ while (Date.now() < end && finds < 5) {
     }
     bad = 0; note('the line is good again'); await sleep(3500)
     // Home, from wherever this is, and a film that plays.
-    for (let n = 0; n < 12 && !(await app.find('Movies', 'button')); n++) {
+    for (let n = 0; n < 12 && !(await app.find('Home', 'heading')); n++) {
       await app.check(); const all = await app.controls(), b = all.find(c => ['Back', 'Cancel', 'Close'].includes(c.name) && c.role === 'button'), again = all.find(c => c.name === 'Try again')
       if (all.some(c => c.name === 'Password')) { await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button') } else if (b ?? again) await app.clickAt((b ?? again).x + 5, (b ?? again).y + 5)
       await sleep(700)

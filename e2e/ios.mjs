@@ -127,10 +127,14 @@ main.m3u8?${searchParams}
   const part = pathname.match(/\/hls1\/main\/(-1|[0-5]?\d)\.mp4$/)
   if (!part) return
   if (part[1] === '20' && request.headers.range === 'bytes=0-0') {
-    primed = session
-    agent = request.headers['user-agent']
-    const bytes = readFileSync(join(media, '20.mp4'))
-    return response.writeHead(206, { 'Content-Range': 'bytes 0-0/' + bytes.length }).end(bytes.subarray(0, 1))
+    // The header takes a faster connection than the request at 2:03.
+    setTimeout(() => {
+      primed = session
+      agent = request.headers['user-agent']
+      const bytes = readFileSync(join(media, '20.mp4'))
+      response.writeHead(206, { 'Content-Range': 'bytes 0-0/' + bytes.length }).end(bytes.subarray(0, 1))
+    }, 200)
+    return true
   }
   if (!prepared && (session !== primed || request.headers['user-agent'] !== agent || !['-1', '20'].includes(part[1]))) converted = true
   if (part[1] === '20') {

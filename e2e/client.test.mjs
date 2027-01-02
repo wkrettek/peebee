@@ -1728,9 +1728,14 @@ scenario('APP-34954 a jump before the stream is there', async () => {
     // A pause while the player's own script is on its way must hold when it comes.
     door.hold(/hls\.js/); await app.click('Play', 'button'); await until('the script to be asked for', () => door.queue.length > 0, 5000)
     await app.click('Pause', 'button'); await app.see('Play', { role: 'button' }); door.open()
+    door.hold(/\/hls1\/main\/1\.mp4/)
     const video = () => app.page.evaluate(() => { const v = document.querySelector('video'); return { ready: v.readyState, paused: v.paused, at: v.currentTime } })
     await until('the film to load', async () => (await video()).ready >= 2, 15000); await sleep(500) // sleep: long enough to start by itself
     const { paused, at } = await video(); assert.deepEqual({ paused, at }, { paused: true, at: 0 }); await app.see('Play', { role: 'button' })
+    await app.click('Forward 10 seconds', 'button'); door.open()
+    await until('a paused picture past a missing segment', async () => {
+      const v = await video(); return v.ready >= 2 && v.paused && v.at >= 10 && v.at < 11
+    }, 10000)
     await app.key('escape'); await app.see('Play', { role: 'button' }); await app.gone('Position')
   }
   door.hold(/master\.m3u8/); const n = door.log.length; await app.click('Play', 'button'); await app.see('Pause', { role: 'button' })
