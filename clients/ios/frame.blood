@@ -5,6 +5,9 @@ struct State {
     app: peebee.app.App
     surface: ui.ios.Surface<peebee.app.Msg>
     card_until: u64 = 0
+    depth: u64 = 0
+    detail: bool = false
+    slide: i32 = 0
     back_from: Option<(peebee.app.Screen, peebee.app.Msg, str, peebee.app.Choosing)> = .None
     /// Text waiting for the host to copy it out.
     out: str = ""
@@ -96,7 +99,20 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
             }
         }
         // Present the movie through UIKit without flashing the shared controls underneath.
-        if !s.app.native_video() && (s.card_until == 0 || s.app.loading_card) { s.surface.show_single_line(handle, 0.0, 0) }
+        s.slide = 0
+        if !s.app.native_video() && (s.card_until == 0 || s.app.loading_card) {
+            let depth = s.app.screens.len()
+            let detail = s.app.browsing() is .Page { .. }
+            if !reduced && kind != ui.engine.EV_RESIZE {
+                if detail && depth > s.depth && s.depth > 0 { s.slide = 1 }
+                if s.detail && depth < s.depth && s.app.browsing() is .Home | .Library { .. } | .Page { .. } { s.slide = -1 }
+            }
+            s.detail = detail
+            s.depth = depth
+            // Present the new Metal frame and the UIKit animation in the same transaction.
+            if s.slide != 0 { s.surface.shell.core.pending_onscreen.sync_surfaces = true }
+            s.surface.show_single_line(handle, 0.0, 0)
+        }
         let field = ui.engine.current_field(s.surface.window, s.surface.window.focused())
         let requests = s.surface.requests(if field.is_some() { MOST_TYPED } else { 0 }, false)
         // The two free bits below the editor size go to peebee_stepped.
@@ -133,6 +149,11 @@ priv fn difference(old: [u8], new: [u8]) -> Option<(u64, u64, str)> {
     let last = ui.snap_utf8_cluster(old, 0, old.len(), old.len() - tail)
     if last < old.len() - tail { tail = old.len() - ui.next_utf8_cluster(old, last, old.len()) }
     .Some((head, old.len() - tail, std.text.from_utf8_slice(new[head..new.len() - tail]) ?? return .None))
+}
+
+@export("app_slide")
+pub fn slide(handle: u64) -> i32 {
+    std.hot.try_with_box_mut<State, i32>(handle, { mut s => s.slide }) ?? 0
 }
 
 @export("app_back")

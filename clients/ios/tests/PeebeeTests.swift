@@ -238,6 +238,13 @@ final class PeebeeTests: XCTestCase {
         see("Play")
         sleep(1)
         picture("4 film")
+        let backX = thing("Back").frame.midX
+        XCTAssertLessThan(backX, 64)
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 40, dy: 0)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(thing("Play").isHittable)
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: app.frame.width * 0.6, dy: 0)))
+        tap("Long Drift")
 
         tap("Play")
         // APP-20: Close returns to the film page.
@@ -272,6 +279,12 @@ final class PeebeeTests: XCTestCase {
         // APP-20: the second episode's stream is delayed. Only Close is available until it starts.
         tap("Shows")
         tap("Fin Tales")
+        see("Play")
+        XCTAssertEqual(thing("Back").frame.midX, backX, accuracy: 1)
+        let play = thing("Play").frame
+        XCTAssertEqual(play.midX, app.frame.midX, accuracy: 1)
+        XCTAssertGreaterThan(play.width, 120)
+        picture("5 show")
         tap("Play")
         let next = system.buttons["Next episode"].firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 10))

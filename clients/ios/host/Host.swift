@@ -132,6 +132,8 @@ import VideoToolbox
     }
 
     private func stepped(showing: Bool, secret: Bool, input: UITextField, field: UIAccessibilityElement?) {
+        let slide = app_slide(handle)
+        if slide != 0 { backGesture?.slide(opening: slide > 0) }
         jobs()
         if showing && system.controller == nil && app_native_video(handle) { pendingSystem = true }
         if pendingSystem || resumeWhenVisible { presentPlayer() }
