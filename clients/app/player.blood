@@ -932,9 +932,11 @@ fn App.stop_playing(mut a: App) {
         for n in depth..a.screens.len() {
             if at > 0 && a.screens[n] == a.screens[at - 1] { count = n - at + 1 }
         }
+        // Only covered pages have a saved place. Keep the newer visit's place.
+        let place = if count > 1 { at - 1 } else { at }
         for _ in 0..count {
             let _ = a.screens.try_remove(at)
-            let _ = a.behind.try_remove(at)
+            let _ = a.behind.try_remove(place)
         }
     } else if a.screen() is .Player { a.close_screen() }
     if missed { a.enter() }

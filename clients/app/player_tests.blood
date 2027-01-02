@@ -1083,11 +1083,16 @@ test "APP-1110 the system player offers the next episode and Play now finishes t
 }
 
 test "APP-20 the show stays open through autoplay and after the last episode" {
-    for shared in [true, false] {
+    for (shared, start) in [(true, "home"), (false, "home"), (false, "show"), (false, "switch")] {
         let a = two_episodes()
         a.host.overlays = true
         a.host.under = true
         a.likes.peebee_player = shared
+        a.focus_y = 64.0
+        if start != "home" {
+            press(mut a, .Show("s1"))
+            a.focus_y = 320.0
+        }
         press(mut a, .Play { id: "e1", from: 0 })
         a.player.started = true
         a.player.next = "e2"
@@ -1099,12 +1104,19 @@ test "APP-20 the show stays open through autoplay and after the last episode" {
         assert a.video_page()
         press(mut a, .Show("s1"))
         a.player.started = true
-        a.hear(.Media { now: .Ended, at: 400.0 })
+        if start == "switch" {
+            press(mut a, .Play { id: "e1", from: 0 })
+            assert a.screen() == .Player && a.behind.len() + 1 == a.screens.len()
+            a.hear(.Remote { press: .Stop })
+        } else { a.hear(.Media { now: .Ended, at: 400.0 }) }
         assert a.screen() == .Page { id: "s1" } && !a.player.open
+        assert a.behind.len() + 1 == a.screens.len()
         press(mut a, .Back)
-        assert a.screen() == .Page { id: "e2" }
-        press(mut a, .Back)
-        assert a.screen() == .Home && a.behind.is_empty()
+        if start == "home" {
+            assert a.screen() == .Page { id: "e2" }
+            press(mut a, .Back)
+        }
+        assert a.screen() == .Home && a.behind.is_empty() && a.focus_y == 64.0
     }
 }
 
