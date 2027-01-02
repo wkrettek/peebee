@@ -1092,17 +1092,17 @@ describe('newer pictures', 120000, ({ test, before, after }) => {
     const make = (name, ...how) => { const d = join(root, `${name} (2024)`); mkdirSync(d, { recursive: true }); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=20', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', '-g', '48', ...how, join(d, `${name} (2024).mkv`)], { stdio: 'ignore' }) }
     make('Aurora', '-c:v', 'libsvtav1', '-preset', '12', '-pix_fmt', 'yuv420p10le', '-c:a', 'libopus')
     make('Heron', '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=48:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc', '-pix_fmt', 'yuv420p10le', '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc', '-c:a', 'eac3')
-    for (const [name, tag] of [['Auk', 'hev1'], ['Swift', 'hvc1']]) {
+    for (const [name, tag] of [['Auk', 'hev1'], ['Swift', 'hvc1'], ['Plover', 'dvh1']]) {
       const dir = join(root, name + ' (2024)')
       mkdirSync(dir, { recursive: true })
-      execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', join(root, 'Heron (2024)/Heron (2024).mkv'), '-c', 'copy', '-tag:v', tag, '-movflags', '+faststart+write_colr', join(dir, name + ' (2024).mp4')])
+      execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', join(root, 'Heron (2024)/Heron (2024).mkv'), '-c', 'copy', '-tag:v', tag, '-strict', 'unofficial', '-movflags', '+faststart+write_colr', join(dir, name + ' (2024).mp4')])
     }
     // Some versions of SVT-AV1 drop the colour tags. Write BT.2020 and HLG into the AV1 header too.
     make('Egret', '-c:v', 'libsvtav1', '-preset', '12', '-s', '3840x2160', '-t', '2', '-pix_fmt', 'yuv420p10le', '-color_primaries', 'bt2020', '-color_trc', 'arib-std-b67', '-colorspace', 'bt2020nc', '-bsf:v', 'av1_metadata=color_primaries=9:transfer_characteristics=18:matrix_coefficients=9', '-c:a', 'libopus')
     make('Vireo', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus')
     assert.equal((await addLibrary(api, 'Newer', 'movies', root)).status, 204)
     const find = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(root) && i.RunTimeTicks > 0)
-    await scan(api, 'the newer films', async () => (await find()).length === 6); for (const i of await find()) films[plain(i.Name)] = i.Id
+    await scan(api, 'the newer films', async () => (await find()).length === 7); for (const i of await find()) films[plain(i.Name)] = i.Id
   })
   after(() => api.del('/Library/VirtualFolders?name=Newer'))
   const source = async (name, profile, more = {}) => (await api.post(`/Items/${films[name]}/PlaybackInfo`, { DeviceProfile: profile, ...more })).json.MediaSources[0]
@@ -1136,6 +1136,7 @@ describe('newer pictures', 120000, ({ test, before, after }) => {
     const conditions = [{ Condition: 'NotEquals', Property: 'VideoCodecTag', Value: 'hev1', IsRequired: true }]
     const profile = device([ts, mp4], direct, [{ Type: 'Video', Codec: 'hevc', Container: 'mp4,m4v,mov', Conditions: conditions }])
     assert.equal((await source('Swift', profile)).SupportsDirectPlay, true)
+    assert.equal((await source('Plover', profile)).SupportsDirectPlay, true)
     const film = await source('Auk', profile)
     assert.equal(film.SupportsDirectPlay, false)
     const s = await follow(film.TranscodingUrl), out = look('auk.mp4', await load(s.head, s.pieces[0]))
